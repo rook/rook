@@ -232,10 +232,9 @@ func TestIsNeedToCreateObjectStorePools(t *testing.T) {
 			name: "no need: both shared pools set",
 			args: args{
 				sharedPools: cephv1.ObjectSharedPoolsSpec{
-					MetadataPoolName:                   "meta",
-					DataPoolName:                       "data",
-					PreserveRadosNamespaceDataOnDelete: false,
-					PoolPlacements:                     []cephv1.PoolPlacementSpec{},
+					MetadataPoolName: "meta",
+					DataPoolName:     "data",
+					PoolPlacements:   []cephv1.PoolPlacementSpec{},
 				},
 			},
 			want: false,
@@ -244,9 +243,8 @@ func TestIsNeedToCreateObjectStorePools(t *testing.T) {
 			name: "no need: default placement is set",
 			args: args{
 				sharedPools: cephv1.ObjectSharedPoolsSpec{
-					MetadataPoolName:                   "",
-					DataPoolName:                       "",
-					PreserveRadosNamespaceDataOnDelete: false,
+					MetadataPoolName: "",
+					DataPoolName:     "",
 					PoolPlacements: []cephv1.PoolPlacementSpec{
 						{
 							Name:              "name",
@@ -265,10 +263,9 @@ func TestIsNeedToCreateObjectStorePools(t *testing.T) {
 			name: "need: only meta shared pool set",
 			args: args{
 				sharedPools: cephv1.ObjectSharedPoolsSpec{
-					MetadataPoolName:                   "meta",
-					DataPoolName:                       "",
-					PreserveRadosNamespaceDataOnDelete: false,
-					PoolPlacements:                     []cephv1.PoolPlacementSpec{},
+					MetadataPoolName: "meta",
+					DataPoolName:     "",
+					PoolPlacements:   []cephv1.PoolPlacementSpec{},
 				},
 			},
 			want: true,
@@ -277,10 +274,9 @@ func TestIsNeedToCreateObjectStorePools(t *testing.T) {
 			name: "need: only data shared pool set",
 			args: args{
 				sharedPools: cephv1.ObjectSharedPoolsSpec{
-					MetadataPoolName:                   "",
-					DataPoolName:                       "data",
-					PreserveRadosNamespaceDataOnDelete: false,
-					PoolPlacements:                     []cephv1.PoolPlacementSpec{},
+					MetadataPoolName: "",
+					DataPoolName:     "data",
+					PoolPlacements:   []cephv1.PoolPlacementSpec{},
 				},
 			},
 			want: true,
@@ -289,10 +285,9 @@ func TestIsNeedToCreateObjectStorePools(t *testing.T) {
 			name: "need: nothing is set",
 			args: args{
 				sharedPools: cephv1.ObjectSharedPoolsSpec{
-					MetadataPoolName:                   "",
-					DataPoolName:                       "",
-					PreserveRadosNamespaceDataOnDelete: false,
-					PoolPlacements:                     []cephv1.PoolPlacementSpec{},
+					MetadataPoolName: "",
+					DataPoolName:     "",
+					PoolPlacements:   []cephv1.PoolPlacementSpec{},
 				},
 			},
 			want: true,
@@ -301,9 +296,8 @@ func TestIsNeedToCreateObjectStorePools(t *testing.T) {
 			name: "need: no default placement is set",
 			args: args{
 				sharedPools: cephv1.ObjectSharedPoolsSpec{
-					MetadataPoolName:                   "",
-					DataPoolName:                       "",
-					PreserveRadosNamespaceDataOnDelete: false,
+					MetadataPoolName: "",
+					DataPoolName:     "",
 					PoolPlacements: []cephv1.PoolPlacementSpec{
 						{
 							Name:              "default",
@@ -341,9 +335,8 @@ func Test_getDefaultMetadataPool(t *testing.T) {
 			name: "default placement is returned",
 			args: args{
 				spec: cephv1.ObjectSharedPoolsSpec{
-					MetadataPoolName:                   "",
-					DataPoolName:                       "",
-					PreserveRadosNamespaceDataOnDelete: false,
+					MetadataPoolName: "",
+					DataPoolName:     "",
 					PoolPlacements: []cephv1.PoolPlacementSpec{
 						{
 							Name:              "some_name",
@@ -369,9 +362,8 @@ func Test_getDefaultMetadataPool(t *testing.T) {
 			name: "default placement override shared pool",
 			args: args{
 				spec: cephv1.ObjectSharedPoolsSpec{
-					MetadataPoolName:                   "meta-shared",
-					DataPoolName:                       "data-shared",
-					PreserveRadosNamespaceDataOnDelete: false,
+					MetadataPoolName: "meta-shared",
+					DataPoolName:     "data-shared",
 					PoolPlacements: []cephv1.PoolPlacementSpec{
 						{
 							Name:              "some_name",
@@ -397,9 +389,8 @@ func Test_getDefaultMetadataPool(t *testing.T) {
 			name: "shared pool returned if default placement not set",
 			args: args{
 				spec: cephv1.ObjectSharedPoolsSpec{
-					MetadataPoolName:                   "meta-shared",
-					DataPoolName:                       "data-shared",
-					PreserveRadosNamespaceDataOnDelete: false,
+					MetadataPoolName: "meta-shared",
+					DataPoolName:     "data-shared",
 					PoolPlacements: []cephv1.PoolPlacementSpec{
 						{
 							Name:              "default",
@@ -418,9 +409,8 @@ func Test_getDefaultMetadataPool(t *testing.T) {
 			name: "no pool returned",
 			args: args{
 				spec: cephv1.ObjectSharedPoolsSpec{
-					MetadataPoolName:                   "",
-					DataPoolName:                       "data-shared",
-					PreserveRadosNamespaceDataOnDelete: false,
+					MetadataPoolName: "",
+					DataPoolName:     "data-shared",
 					PoolPlacements: []cephv1.PoolPlacementSpec{
 						{
 							Name:              "default",
@@ -617,9 +607,8 @@ func Test_toZonePlacementPools(t *testing.T) {
 			name: "backward compatible with prev shared pools",
 			args: args{
 				spec: cephv1.ObjectSharedPoolsSpec{
-					MetadataPoolName:                   "meta",
-					DataPoolName:                       "data",
-					PreserveRadosNamespaceDataOnDelete: false,
+					MetadataPoolName: "meta",
+					DataPoolName:     "data",
 				},
 				ns: "rgw-instance",
 			},
@@ -643,9 +632,8 @@ func Test_toZonePlacementPools(t *testing.T) {
 			name: "shared pools not removed if default placement set",
 			args: args{
 				spec: cephv1.ObjectSharedPoolsSpec{
-					MetadataPoolName:                   "meta",
-					DataPoolName:                       "data",
-					PreserveRadosNamespaceDataOnDelete: false,
+					MetadataPoolName: "meta",
+					DataPoolName:     "data",
 					PoolPlacements: []cephv1.PoolPlacementSpec{
 						{
 							Name:              "some_name",
@@ -700,9 +688,8 @@ func Test_toZonePlacementPools(t *testing.T) {
 			name: "no default set",
 			args: args{
 				spec: cephv1.ObjectSharedPoolsSpec{
-					MetadataPoolName:                   "",
-					DataPoolName:                       "",
-					PreserveRadosNamespaceDataOnDelete: false,
+					MetadataPoolName: "",
+					DataPoolName:     "",
 					PoolPlacements: []cephv1.PoolPlacementSpec{
 						{
 							Name:              "placement",
@@ -743,9 +730,8 @@ func Test_toZonePlacementPools(t *testing.T) {
 			name: "default shared and placement",
 			args: args{
 				spec: cephv1.ObjectSharedPoolsSpec{
-					MetadataPoolName:                   "meta",
-					DataPoolName:                       "data",
-					PreserveRadosNamespaceDataOnDelete: false,
+					MetadataPoolName: "meta",
+					DataPoolName:     "data",
 					PoolPlacements: []cephv1.PoolPlacementSpec{
 						{
 							Name:              "placement",
@@ -846,9 +832,8 @@ func Test_adjustZoneDefaultPools(t *testing.T) {
     "realm_id": "29e28253-be54-4581-90dd-206020d2fcdd"
 }`,
 				spec: cephv1.ObjectSharedPoolsSpec{
-					MetadataPoolName:                   "",
-					DataPoolName:                       "",
-					PreserveRadosNamespaceDataOnDelete: false,
+					MetadataPoolName: "",
+					DataPoolName:     "",
 					PoolPlacements: []cephv1.PoolPlacementSpec{
 						{
 							Name:             "non-default",
@@ -915,9 +900,8 @@ func Test_adjustZoneDefaultPools(t *testing.T) {
     "realm_id": "29e28253-be54-4581-90dd-206020d2fcdd"
 }`,
 				spec: cephv1.ObjectSharedPoolsSpec{
-					MetadataPoolName:                   "meta-pool",
-					DataPoolName:                       "data-pool",
-					PreserveRadosNamespaceDataOnDelete: false,
+					MetadataPoolName: "meta-pool",
+					DataPoolName:     "data-pool",
 				},
 			},
 			wantJSON: `{
@@ -977,10 +961,9 @@ func Test_adjustZoneDefaultPools(t *testing.T) {
     "realm_id": "29e28253-be54-4581-90dd-206020d2fcdd"
 }`,
 				spec: cephv1.ObjectSharedPoolsSpec{
-					MetadataPoolName:                   "meta-pool",
-					DataPoolName:                       "data-pool",
-					PreserveRadosNamespaceDataOnDelete: false,
-					PoolPlacements:                     []cephv1.PoolPlacementSpec{},
+					MetadataPoolName: "meta-pool",
+					DataPoolName:     "data-pool",
+					PoolPlacements:   []cephv1.PoolPlacementSpec{},
 				},
 			},
 			wantJSON: `{
@@ -1041,9 +1024,8 @@ func Test_adjustZoneDefaultPools(t *testing.T) {
     "realm_id": "29e28253-be54-4581-90dd-206020d2fcdd"
 }`,
 				spec: cephv1.ObjectSharedPoolsSpec{
-					MetadataPoolName:                   "shared-meta-pool",
-					DataPoolName:                       "shared-data-pool",
-					PreserveRadosNamespaceDataOnDelete: false,
+					MetadataPoolName: "shared-meta-pool",
+					DataPoolName:     "shared-data-pool",
 					PoolPlacements: []cephv1.PoolPlacementSpec{
 						{
 							Name:             "some_name",
@@ -1114,9 +1096,8 @@ func Test_adjustZoneDefaultPools(t *testing.T) {
     "realm_id": "29e28253-be54-4581-90dd-206020d2fcdd"
 }`,
 				spec: cephv1.ObjectSharedPoolsSpec{
-					MetadataPoolName:                   "meta-pool",
-					DataPoolName:                       "data-pool",
-					PreserveRadosNamespaceDataOnDelete: false,
+					MetadataPoolName: "meta-pool",
+					DataPoolName:     "data-pool",
 				},
 			},
 			wantJSON: `{
@@ -1447,9 +1428,8 @@ func Test_adjustZonePlacementPools(t *testing.T) {
     ]
 }`,
 				spec: cephv1.ObjectSharedPoolsSpec{
-					MetadataPoolName:                   "",
-					DataPoolName:                       "",
-					PreserveRadosNamespaceDataOnDelete: false,
+					MetadataPoolName: "",
+					DataPoolName:     "",
 					PoolPlacements: []cephv1.PoolPlacementSpec{{
 						Name:              "fast",
 						MetadataPoolName:  "fast-meta",
@@ -1556,9 +1536,8 @@ func Test_adjustZonePlacementPools(t *testing.T) {
     ]
 }`,
 				spec: cephv1.ObjectSharedPoolsSpec{
-					MetadataPoolName:                   "",
-					DataPoolName:                       "",
-					PreserveRadosNamespaceDataOnDelete: false,
+					MetadataPoolName: "",
+					DataPoolName:     "",
 					PoolPlacements: []cephv1.PoolPlacementSpec{
 						{
 							Name:              "slow",
@@ -1631,9 +1610,8 @@ func Test_adjustZonePlacementPools(t *testing.T) {
     ]
 }`,
 				spec: cephv1.ObjectSharedPoolsSpec{
-					MetadataPoolName:                   "meta-pool",
-					DataPoolName:                       "data-pool",
-					PreserveRadosNamespaceDataOnDelete: false,
+					MetadataPoolName: "meta-pool",
+					DataPoolName:     "data-pool",
 					PoolPlacements: []cephv1.PoolPlacementSpec{
 						{
 							Name:              "slow",
@@ -1706,9 +1684,8 @@ func Test_adjustZonePlacementPools(t *testing.T) {
     ]
 }`,
 				spec: cephv1.ObjectSharedPoolsSpec{
-					MetadataPoolName:                   "",
-					DataPoolName:                       "",
-					PreserveRadosNamespaceDataOnDelete: false,
+					MetadataPoolName: "",
+					DataPoolName:     "",
 					PoolPlacements: []cephv1.PoolPlacementSpec{
 						{
 							Name:              "slow",

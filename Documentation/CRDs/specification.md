@@ -7394,7 +7394,7 @@ time.Duration
 </td>
 <td>
 <em>(Optional)</em>
-<p>DEPRECATED: PGHealthCheckTimeout is no longer implemented</p>
+<p>NOT IMPLEMENTED: This setting has no effect.</p>
 </td>
 </tr>
 <tr>
@@ -7419,7 +7419,7 @@ bool
 </td>
 <td>
 <em>(Optional)</em>
-<p>Deprecated. This enables management of machinedisruptionbudgets.</p>
+<p>NOT IMPLEMENTED: This setting has no effect.</p>
 </td>
 </tr>
 <tr>
@@ -7431,7 +7431,7 @@ string
 </td>
 <td>
 <em>(Optional)</em>
-<p>Deprecated. Namespace to look for MDBs by the machineDisruptionBudgetController</p>
+<p>NOT IMPLEMENTED: This setting has no effect.</p>
 </td>
 </tr>
 </tbody>
@@ -9723,7 +9723,7 @@ int
 </td>
 <td>
 <em>(Optional)</em>
-<p>The number of seconds between token revocation checks.</p>
+<p>NOT IMPLEMENTED: This setting has no effect.</p>
 </td>
 </tr>
 </tbody>
@@ -12074,7 +12074,7 @@ string
 </td>
 <td>
 <em>(Optional)</em>
-<p>Filters based on the object&rsquo;s metadata</p>
+<p>NOT IMPLEMENTED: This setting has no effect. See <a href="https://github.com/rook/rook/issues/18360">https://github.com/rook/rook/issues/18360</a>.</p>
 </td>
 </tr>
 <tr>
@@ -12088,7 +12088,7 @@ string
 </td>
 <td>
 <em>(Optional)</em>
-<p>Filters based on the object&rsquo;s tags</p>
+<p>NOT IMPLEMENTED: This setting has no effect. See <a href="https://github.com/rook/rook/issues/18360">https://github.com/rook/rook/issues/18360</a>.</p>
 </td>
 </tr>
 </tbody>
@@ -12445,7 +12445,7 @@ bool
 </td>
 <td>
 <em>(Optional)</em>
-<p>Whether the RADOS namespaces should be preserved on deletion of the object store</p>
+<p>NOT IMPLEMENTED: This setting has no effect. See <a href="https://github.com/rook/rook/issues/13921">https://github.com/rook/rook/issues/13921</a>.</p>
 </td>
 </tr>
 <tr>
@@ -15722,7 +15722,7 @@ string
 </td>
 <td>
 <em>(Optional)</em>
-<p>PersistentVolumeClaims to use as storage</p>
+<p>NOT IMPLEMENTED: This setting has no effect. Use storageClassDeviceSets[].volumeClaimTemplates to back OSDs with PVCs.</p>
 </td>
 </tr>
 </tbody>
@@ -16357,7 +16357,7 @@ map[string]string
 </td>
 <td>
 <em>(Optional)</em>
-<p>Provider-specific device configuration</p>
+<p>NOT IMPLEMENTED: This setting has no effect.</p>
 </td>
 </tr>
 <tr>

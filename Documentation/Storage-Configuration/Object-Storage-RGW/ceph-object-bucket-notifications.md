@@ -150,16 +150,8 @@ spec:
       # match objects with keys with only lowercase characters
       - name: regex
         value: "[a-z]*\\.*"
-    metadataFilters: [6]
-      - name: x-amz-meta-color
-        value: blue
-      - name: x-amz-meta-user-type
-        value: free
-    tagFilters: [7]
-      - name: project
-        value: brown
   # notification apply for any of the events
-  events: [8]
+  events: [6]
     - s3:ObjectCreated:Put
     - s3:ObjectCreated:Copy
 ```
@@ -169,9 +161,7 @@ spec:
 3. `topic` to which the notifications should be sent
 4. `filter` (optional) holds a list of filtering rules of different types. Only objects that match all the filters will trigger notification sending
 5. `keyFilter` (optional) are filters based on the object key. There could be up to 3 key filters defined: `prefix`, `suffix` and `regex`
-6. `metadataFilters` (optional) are filters based on the object metadata. All metadata fields defined as filters must exists in the object, with the values defined in the filter. Other metadata fields may exist in the object
-7. `tagFilters` (optional) are filters based on object tags. All tags defined as filters must exists in the object, with the values defined in the filter. Other tags may exist in the object
-8. `events` (optional) is a list of events that should trigger the notifications. The S3 API requires a non-empty list, so when this field is unset or empty Rook sends `s3:ObjectCreated:*` and `s3:ObjectRemoved:*` itself rather than deferring to RGW. Those are the same two families [RGW uses as its own default](https://docs.ceph.com/en/latest/radosgw/notifications/). The lifecycle, replication and sync events are not included in that fallback and must be listed explicitly. RGW accepts the following, which is what its parser recognizes on the Ceph releases Rook supports (`NonCurrent` and `Noncurrent` are both accepted where they appear):
+6. `events` (optional) is a list of events that should trigger the notifications. The S3 API requires a non-empty list, so when this field is unset or empty Rook sends `s3:ObjectCreated:*` and `s3:ObjectRemoved:*` itself rather than deferring to RGW. Those are the same two families [RGW uses as its own default](https://docs.ceph.com/en/latest/radosgw/notifications/). The lifecycle, replication and sync events are not included in that fallback and must be listed explicitly. RGW accepts the following, which is what its parser recognizes on the Ceph releases Rook supports (`NonCurrent` and `Noncurrent` are both accepted where they appear):
     * s3:ObjectCreated:*
     * s3:ObjectCreated:Put
     * s3:ObjectCreated:Post

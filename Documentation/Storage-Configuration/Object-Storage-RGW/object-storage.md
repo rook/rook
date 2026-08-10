@@ -168,7 +168,6 @@ spec:
   sharedPools:
     metadataPoolName: rgw-meta-pool
     dataPoolName: rgw-data-pool
-    preserveRadosNamespaceDataOnDelete: true
   gateway:
     # sslCertificateRef:
     port: 80
