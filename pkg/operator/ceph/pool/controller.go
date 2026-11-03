@@ -559,7 +559,12 @@ func createPool(context *clusterd.Context, clusterInfo *cephclient.ClusterInfo, 
 	}
 	// create the pool
 	log.NamedInfo(nsName, logger, "creating pool")
-	if err := cephclient.CreatePool(context, clusterInfo, clusterSpec, p); err != nil {
+	pgCount := cephclient.DefaultDataPoolPGCount
+	if strings.HasPrefix(p.Name, ".") {
+		// Special metadata pools (.mgr, .nfs, .nvmeof) don't require many PGs, start from 0
+		pgCount = cephclient.DefaultPGCount
+	}
+	if err := cephclient.CreatePoolWithPGs(context, clusterInfo, clusterSpec, p, pgCount); err != nil {
 		return errors.Wrapf(err, "failed to configure pool %q", p.Name)
 	}
 
