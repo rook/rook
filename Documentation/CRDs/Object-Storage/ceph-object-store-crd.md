@@ -422,7 +422,7 @@ security:
   kms:
     connectionDetails:
       KMS_PROVIDER: vault
-      VAULT_ADDR: http://vault.default.svc.cluster.local:8200
+      VAULT_ADDR: https://vault.default.svc.cluster.local:8200
       VAULT_BACKEND_PATH: rgw
       VAULT_SECRET_ENGINE: kv
       VAULT_BACKEND: v2
@@ -431,11 +431,23 @@ security:
   s3:
     connectionDetails:
       KMS_PROVIDER: vault
-      VAULT_ADDR: http://vault.default.svc.cluster.local:8200
+      VAULT_ADDR: https://vault.default.svc.cluster.local:8200
       VAULT_SECRET_ENGINE: transit
     # name of the k8s secret containing the kms authentication token
     tokenSecretName: rgw-vault-s3-token
 ```
+
+!!! warning
+    Give permission to edit these settings only to highly-trusted administrators. The Rook operator
+    connects to the Vault server with its own credentials while validating them, so these settings
+    decide where those credentials go. Use an `https://` address for the Vault server and do not
+    set `VAULT_SKIP_VERIFY`, so that the credentials and encryption keys cannot be intercepted on
+    the network. See the
+    [Vault KMS section](../../Storage-Configuration/Advanced/key-management-system.md#vault).
+
+!!! note
+    This does not apply to the pod-local Vault Agent address used with `VAULT_AUTH_METHOD: agent`,
+    described [below](#sse-s3-with-vault-agent), which stays `http://127.0.0.1:<port>`.
 
 For RGW, please note the following:
 
