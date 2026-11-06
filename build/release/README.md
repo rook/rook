@@ -86,7 +86,10 @@ Several updates are needed on `master` soon after the new release branch is crea
 
 1. Update `.mergify.yml`: add the automerge and `backport-release-1.X` rules for the new branch,
    and remove the rules for branches that are no longer supported.
-   For example: [#17369](https://github.com/rook/rook/pull/17369)
+   For example: [#17369](https://github.com/rook/rook/pull/17369).
+   Every backport rule must also carry the `base~=^(master|release-[0-9]+\.[0-9]+)$` condition,
+   which that example predates, so that only changes merged into `master` or a release branch
+   are backported.
 2. Update `.github/dependabot.yml`: add a `gomod` entry with `target-branch` set to the new branch,
    and remove the entry for the branch that is no longer supported. `target-branch` names a single
    branch, so a release branch without an entry of its own receives no dependency updates at all.
