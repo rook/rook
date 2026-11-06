@@ -8,7 +8,9 @@ Rook supports the creation of new buckets and access to existing buckets via two
 * an `Object Bucket (OB)` is a custom resource automatically generated when a bucket is provisioned. It is a global resource, typically not visible to non-admin users, and contains information specific to the bucket. It is described by an OB CRD, also shown below.
 
 An OBC references a storage class which is created by an administrator. The storage class defines whether the bucket requested is a new bucket or an existing bucket. It also defines the bucket retention policy.
-Users request a new or existing bucket by creating an OBC which is shown below. The ceph provisioner detects the OBC and creates a new bucket or grants access to an existing bucket, depending the storage class referenced in the OBC. It also generates a Secret which provides credentials to access the bucket, and a ConfigMap which contains the bucket's endpoint. Application pods consume the information in the Secret and ConfigMap to access the bucket. Please note that to make provisioner watch the cluster namespace only you need to set `ROOK_OBC_WATCH_OPERATOR_NAMESPACE` to `true` in the operator manifest, otherwise it watches all namespaces.
+A new or existing bucket is requested by creating an OBC which is shown below. The ceph provisioner detects the OBC and creates a new bucket or grants access to an existing bucket, depending the storage class referenced in the OBC. It also generates a Secret which provides credentials to access the bucket, and a ConfigMap which contains the bucket's endpoint. Application pods consume the information in the Secret and ConfigMap to access the bucket. Please note that to make provisioner watch the cluster namespace only you need to set `ROOK_OBC_WATCH_OPERATOR_NAMESPACE` to `true` in the operator manifest, otherwise it watches all namespaces.
+
+Creating, editing or deleting ObjectBucketClaims is an administrative operation, and so is creating the bucket StorageClass. Grant them only to trusted administrators; see [Admin Access](../../Getting-Started/Prerequisites/prerequisites.md#admin-access).
 
 The OBC provisioner name found in the storage class by default includes the operator namespace as a prefix. A custom prefix can be applied by the operator setting in the `rook-ceph-operator-config` configmap: `ROOK_OBC_PROVISIONER_NAME_PREFIX`.
 
@@ -99,16 +101,12 @@ If both `bucketName` and `generateBucketName` are blank or omitted then the stor
     * `bucketLifecycle`: (disabled by default) A raw JSON format string that defines an AWS S3 format bucket lifecycle configuration. Note that the rules must be sorted by `ID` in order to be idempotent.
     * `bucketOwner`: (disabled by default)  The name of a pre-existing ceph rgw user account that will own the bucket. A `CephObjectStoreUser` resource may be used to create an ceph rgw user account. If the bucket already exists and is owned by the user this OBC previously used, such as when `bucketOwner` is added to or changed on an existing OBC, the bucket will be re-linked to the specified user; a bucket owned by any other user is not re-linked, and the OBC fails to provision. Allowing this field lets OBC authors obtain the credentials of, and act as, any ceph rgw user they can name, including users that Rook manages internally, so allow it only when every OBC author is trusted with the whole object store, and in a multisite configuration with every object store in its realm.
 
-Several OBC `additionalConfig` fields are disabled by default. Default-disabled additional config
-fields may be risky for administrators to allow users control over, and they should be enabled only
-with caution.
-
-The default allowed fields are `maxObjects` and `maxSize`. These are designed to fit into the OBC
-framework's original design goals. Other fields can be allowed but exert control outside of OBC's
-original design goals and should be considered risky. At best, users may be able to break their own
-OBCs in unexpected ways. At worst, users may brick the whole S3 object store for all users
-(`bucketPolicy` in particular). Administrators should take care to enable features only when they
-are personally willing to take on the risks.
+Several OBC `additionalConfig` fields are disabled by default. The default allowed fields are
+`maxObjects` and `maxSize`, which fit the OBC framework's original design goals. Other fields exert
+control outside those goals: set by mistake, they can break an OBC in unexpected ways.
+`bucketPolicy` in particular can break the whole S3 object store. Enable them only with caution. The
+allowlist guards against such mistakes, not against untrusted OBC authors, because creating an OBC
+is already an administrative operation.
 
 OBC `additionalConfig` fields can be enabled and disabled using the `rook-ceph-operator-config`
 configmap value `ROOK_OBC_ALLOW_ADDITIONAL_CONFIG_FIELDS`.
