@@ -8,6 +8,7 @@ Rook suggests a different mechanism for making use of an [NFS service running on
 
 If you have multiple K8s clusters running, and want to use the local `rook-ceph` cluster as the central storage,
 you can export the settings from this cluster with the following steps.
+The clusters that share the storage become a single administrative domain: see [Security boundary](external-cluster.md#security-boundary).
 
 1. Copy create-external-cluster-resources.py into the directory `/etc/ceph/` of the toolbox.
 

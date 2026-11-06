@@ -61,7 +61,8 @@ logLevel: INFO
 rbacEnable: true
 
 rbacAggregate:
-  # -- If true, create a ClusterRole aggregated to [user facing roles](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#user-facing-roles) for objectbucketclaims
+  # -- If true, create a ClusterRole aggregated to [user facing roles](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#user-facing-roles) for objectbucketclaims.
+  # ObjectBucketClaims are administrative, so this grants an administrative resource to every principal bound to `admin` or `edit`
   enableOBCs: false
 
 # -- Set the priority class for the rook operator deployment if desired
@@ -221,9 +222,9 @@ enableOBCWatchOperatorNamespace: true
 # @default -- `ceph cluster namespace`
 obcProvisionerNamePrefix:
 
-# -- Many OBC additional config fields may be risky for administrators to allow users control over.
-# The safe and default-allowed fields are 'maxObjects' and 'maxSize'.
-# Other fields should be considered risky. To allow all additional configs, use this value:
+# -- Many OBC additional config fields can break an OBC or the object store if set by mistake.
+# The default-allowed fields are 'maxObjects' and 'maxSize'.
+# Enable other fields with caution. To allow all additional configs, use this value:
 #   "maxObjects,maxSize,bucketMaxObjects,bucketMaxSize,bucketPolicy,bucketLifecycle,bucketOwner"
 # @default -- "maxObjects,maxSize"
 obcAllowAdditionalConfigFields: "maxObjects,maxSize"
