@@ -46,6 +46,11 @@ issue. **Do not** create a GitHub issue. Instead, send your report privately to
 [cncf-rook-security@lists.cncf.io](mailto:cncf-rook-security@lists.cncf.io). Security reports are greatly appreciated and we will
 publicly thank you for it.
 
+Before sending a report, see [Access Control for Rook Resources](design/ceph/access-control.md) for
+which inputs Rook treats as administrative, such as creating, editing or deleting Rook custom
+resources. If a principal that holds none of those grants can obtain one, can reach data or
+privileges beyond what it was given, or you are unsure, send the report.
+
 Please provide as much information as possible, so we can react quickly. For instance, that could
 include:
 
