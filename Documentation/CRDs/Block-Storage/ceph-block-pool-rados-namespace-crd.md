@@ -18,6 +18,9 @@ Having multiple namespaces in a pool would allow multiple Kubernetes clusters
 to share one unique ceph cluster without creating a pool per kubernetes cluster
 and it will also allow to have tenant isolation between multiple tenants in a
 single Kubernetes cluster without creating multiple pools for tenants.
+Kubernetes clusters that share one Ceph cluster through Rook's external mode are
+a single administrative domain, with or without namespaces: see the external cluster
+[Security boundary](../Cluster/external-cluster/external-cluster.md#security-boundary).
 
 Rook allows creation of Ceph BlockPool
 [RadosNamespaces](https://docs.ceph.com/en/latest/man/8/rbd/) through the
