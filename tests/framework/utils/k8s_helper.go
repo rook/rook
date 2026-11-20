@@ -232,17 +232,27 @@ func downloadManifest(url string) (string, error) {
 
 // ExecToolboxWithRetry will attempt to run a toolbox command "retries" times, waiting 3s between each call. Upon success, returns the output.
 func (k8sh *K8sHelper) ExecToolboxWithRetry(retries int, namespace, command string, commandArgs []string) (string, error) {
+	return k8sh.ExecToolboxWithRetryContext(context.TODO(), retries, namespace, command, commandArgs)
+}
+
+// ExecToolboxWithRetryContext is ExecToolboxWithRetry stopped by ctx, both
+// during a call and between retries.
+func (k8sh *K8sHelper) ExecToolboxWithRetryContext(ctx context.Context, retries int, namespace, command string, commandArgs []string) (string, error) {
 	var err error
 	var output, stderr string
 	cliFinal := append([]string{command}, commandArgs...)
 	for i := range retries {
-		output, stderr, err = k8sh.remoteExecutor.ExecCommandInContainerWithFullOutput(context.TODO(), "rook-ceph-tools", "rook-ceph-tools", namespace, cliFinal...)
+		output, stderr, err = k8sh.remoteExecutor.ExecCommandInContainerWithFullOutput(ctx, "rook-ceph-tools", "rook-ceph-tools", namespace, cliFinal...)
 		if err == nil {
 			return output, nil
 		}
 		if i < retries-1 {
 			logger.Warningf("remote command %v execution failed trying again... %v", cliFinal, kerrors.ReasonForError(err))
-			time.Sleep(3 * time.Second)
+			select {
+			case <-ctx.Done():
+				return "", fmt.Errorf("remote exec command %v on pod in namespace %s stopped: %w", cliFinal, namespace, ctx.Err())
+			case <-time.After(3 * time.Second):
+			}
 		}
 	}
 	return "", fmt.Errorf("remote exec command %v failed on pod in namespace %s. %s. %s. %+v", cliFinal, namespace, output, stderr, err)
@@ -1460,9 +1470,15 @@ func (k8sh *K8sHelper) getPodsLogs(pods *v1.PodList, namespace, testName, platfo
 	}
 }
 
-func (k8sh *K8sHelper) createTestLogFile(platformName, name, namespace, testName, suffix string) (*os.File, error) {
+// TestOutputDir is the directory that collects the logs and other artifacts a
+// test writes, under the working directory.
+func TestOutputDir() string {
 	dir, _ := os.Getwd()
-	logDir := path.Join(dir, "_output/tests/")
+	return path.Join(dir, "_output/tests/")
+}
+
+func (k8sh *K8sHelper) createTestLogFile(platformName, name, namespace, testName, suffix string) (*os.File, error) {
+	logDir := TestOutputDir()
 	if _, err := os.Stat(logDir); os.IsNotExist(err) {
 		err := os.MkdirAll(logDir, 0o777)
 		if err != nil {
