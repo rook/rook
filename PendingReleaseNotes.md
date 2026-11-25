@@ -11,6 +11,10 @@ Notes for the v1.22.0 release, including breaking changes and new features.
 
 ## Breaking Changes
 
+- NVMe-oF gateway management traffic (gRPC port 5500) is now served by a shared service
+  `rook-ceph-nvmeof-<cr>-mgmt` instead of per-gateway services. Existing StorageClasses that set
+  `nvmeofGatewayAddress` to a per-gateway service (e.g. `rook-ceph-nvmeof-nvmeof-a...`) must be
+  deleted and recreated with the new `-mgmt` service address before upgrading.
 
 ## Features
 
