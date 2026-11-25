@@ -13,6 +13,11 @@ Notes for the v1.22.0 release, including breaking changes and new features.
 
 - Rook now enforces consistent deviceClass usage across all pools in a cluster. All pools must either specify a `deviceClass` or all must omit it. Existing clusters with mixed pools (some with deviceClass, some without) will fail pool reconciles with the error "pool must specify a deviceClass since the cluster is using device classes; omitting deviceClass causes overlapping CRUSH roots". To resolve, either add deviceClass to all pools that lack it, or remove deviceClass from all pools that specify it.
 
+- NVMe-oF gateway management traffic (gRPC port 5500) is now served by a shared service
+  `rook-ceph-nvmeof-<cr>-mgmt` instead of per-gateway services. Existing StorageClasses that set
+  `nvmeofGatewayAddress` to a per-gateway service (e.g. `rook-ceph-nvmeof-nvmeof-a...`) must be
+  deleted and recreated with the new `-mgmt` service address before upgrading.
+
 ## Features
 
 - `CephObjectStoreUser` gained `spec.secretTemplate`, which adds labels and annotations to the Secret that holds the

@@ -87,7 +87,7 @@ NVMe-oF Gateways: Serve NVMe-oF protocol and manage RBD backend connections
 
 * **Volume Provisioning**: CSI driver creates RBD image and configures it in NVMe-oF gateway.
 * **Gateway Management**: Rook operator manages gateway lifecycle, scaling, and health.
-* **Load Balancing/k8s Service**: Service provides single endpoint for multiple gateway instances, NVMe namespace exposed over TCP/IP fabric with port 5500.
+* **Load Balancing/k8s Service**: A per-gateway Service provides a stable endpoint for data-path traffic (IO port 4420, discovery port 8009). A shared management Service load-balances gRPC management traffic (port 5500) across all gateway instances for HA.
 * **Client Access**: External clients connect via NVMe-oF initiator to access volumes.
 
 ## CephNVMeOFGateway CRD
@@ -183,30 +183,87 @@ Multiple gateways within the same group share configuration and provide high ava
 - Gateways are load-balanced through Kubernetes service endpoints
 
 ### Service Configuration
-Rook automatically creates a Kubernetes service for gateway discovery:
+Rook creates two kinds of Services for each CephNVMeOFGateway CR:
+
+**Per-gateway Services** (`rook-ceph-nvmeof-nvmeof-a`, `-b`, ...) — one per gateway
+instance, selecting a single pod each. These expose the data-path ports:
 
 ```yaml
 apiVersion: v1
 kind: Service
 metadata:
-  name: ceph-nvmeof-gateway-group-1
-  namespace: rook-ceph
-  labels:
-    gateway-group: gateway-group-1
+  name: rook-ceph-nvmeof-nvmeof-a
 spec:
   selector:
-    app: rook-ceph-nvmeof-gateway
-    gateway-group: gateway-group-1
+    ceph_daemon_id: nvmeof-a
   ports:
-  - name: nvmeof-data
+  - name: io
     port: 4420
-    targetPort: 4420
-    protocol: TCP
-  - name: management
+  - name: monitor
+    port: 5499
+  - name: discovery
+    port: 8009
+```
+
+**Management Service** (`rook-ceph-nvmeof-nvmeof-mgmt`) — one per CR,
+selecting all gateway pods. It exposes only the gRPC management port
+and provides HA for CSI controller traffic:
+
+```yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: rook-ceph-nvmeof-nvmeof-mgmt
+spec:
+  selector:
+    app: rook-ceph-nvmeof
+    app.kubernetes.io/part-of: nvmeof
+  ports:
+  - name: gateway
     port: 5500
-    targetPort: 5500
-    protocol: TCP
-  type: ClusterIP
+```
+
+### Upgrade Procedure
+
+When upgrading from a Rook version without the management service, the
+operator handles most changes automatically. One manual step is required
+for the StorageClass.
+
+#### What the operator does automatically
+
+After updating CRDs, common resources, and the operator image:
+
+- Creates the new `-mgmt` service (port 5500, load-balancing across all gateway pods)
+- Removes port 5500 from per-gateway services
+- Adds a TCP readiness probe on port 5500
+- Changes the deployment strategy to `Recreate` (prevents a race where the
+  old pod's preStop `nvme-gw delete` removes the registration created by the
+  new pod's init container)
+- Rolls the gateway pods
+
+#### Manual step: recreate the StorageClass
+
+StorageClass `parameters` are immutable. The `nvmeofGatewayAddress` must
+point to the new `-mgmt` service. Existing PVs are not affected — only new
+provisioning uses the StorageClass.
+
+```bash
+kubectl get sc ceph-nvmeof -o yaml > /tmp/sc-nvmeof-backup.yaml
+kubectl delete sc ceph-nvmeof
+kubectl apply -f deploy/examples/csi/nvmeof/storageclass.yaml
+```
+
+```diff
+-  nvmeofGatewayAddress: "rook-ceph-nvmeof-<cr>-a.rook-ceph.svc.cluster.local"
++  nvmeofGatewayAddress: "rook-ceph-nvmeof-<cr>-mgmt.rook-ceph.svc.cluster.local"
+```
+
+#### Verify
+
+```bash
+kubectl get svc -n rook-ceph | grep nvmeof
+kubectl get endpoints -n rook-ceph | grep nvmeof-mgmt
+kubectl get sc ceph-nvmeof -o jsonpath='{.parameters.nvmeofGatewayAddress}'
 ```
 
 ### Client Connection
@@ -217,12 +274,12 @@ Basic Client Connection Steps:
 - Discover available subsystems:
 
 ```bash
-nvme discover -t tcp -a <gateway-service-ip> -s 5500
+nvme discover -t tcp -a <gateway-service-ip> -s 8009
 ```
 
 - Connect to discovered subsystem:
 ```bash
-nvme connect -t tcp -n <nqn> -a <gateway-ip> -s 5500
+nvme connect -t tcp -n <nqn> -a <gateway-ip> -s 4420
 ```
 
 - Access the NVMe namespace as a block device (/dev/nvmeXnY)
