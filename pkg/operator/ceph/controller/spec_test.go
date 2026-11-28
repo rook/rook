@@ -1008,3 +1008,49 @@ func TestRgwOpsLogSidecarRedactsQueryAuth(t *testing.T) {
 		})
 	}
 }
+
+func TestDaemonDataDirsInitContainer(t *testing.T) {
+	dpm := config.DataPathMap{ContainerDataDir: "/var/lib/ceph/mon/ceph-a"}
+	mounts := []v1.VolumeMount{{Name: "data", MountPath: "/var/lib/ceph/mon/ceph-a"}}
+	wantDirs := []string{config.VarLogCephDir, config.VarLibCephCrashDir, DaemonSocketDir, "/var/lib/ceph/mon/ceph-a"}
+
+	t.Run("default chowns as root", func(t *testing.T) {
+		t.Setenv("ROOK_CEPH_DAEMONS_RUN_AS_CEPH_USER", "")
+		c := DaemonDataDirsInitContainer(dpm, "ceph/ceph:v20", v1.PullIfNotPresent, mounts, v1.ResourceRequirements{}, "")
+		assert.Equal(t, "chown-container-data-dir", c.Name)
+		assert.Equal(t, []string{"chown"}, c.Command)
+		assert.Equal(t, append([]string{"--verbose", "--recursive", "ceph:ceph"}, wantDirs...), c.Args)
+		assert.Equal(t, int64(0), *c.SecurityContext.RunAsUser)
+	})
+
+	t.Run("run as ceph user only checks the directories", func(t *testing.T) {
+		t.Setenv("ROOK_CEPH_DAEMONS_RUN_AS_CEPH_USER", "true")
+		c := DaemonDataDirsInitContainer(dpm, "ceph/ceph:v20", v1.PullIfNotPresent, mounts, v1.ResourceRequirements{}, "")
+		assert.Equal(t, "check-container-data-dir", c.Name)
+		assert.Equal(t, "/bin/bash", c.Command[0])
+		assert.NotContains(t, strings.Join(c.Command, " "), "chown")
+		assert.Equal(t, wantDirs, c.Args)
+		assert.Equal(t, mounts, c.VolumeMounts)
+		assert.Equal(t, CephUserID, *c.SecurityContext.RunAsUser)
+		assert.Equal(t, CephUserID, *c.SecurityContext.RunAsGroup)
+	})
+}
+
+func TestDaemonContainerSecurityContext(t *testing.T) {
+	t.Setenv("ROOK_CEPH_DAEMONS_RUN_AS_CEPH_USER", "")
+	assert.Equal(t, DefaultContainerSecurityContext(), DaemonContainerSecurityContext())
+
+	t.Setenv("ROOK_CEPH_DAEMONS_RUN_AS_CEPH_USER", "true")
+	assert.Equal(t, CephSecurityContext(), DaemonContainerSecurityContext())
+}
+
+func TestUnprivilegedPortSysctls(t *testing.T) {
+	t.Setenv("ROOK_CEPH_DAEMONS_RUN_AS_CEPH_USER", "")
+	assert.Nil(t, UnprivilegedPortSysctls(false, 80, 443))
+
+	t.Setenv("ROOK_CEPH_DAEMONS_RUN_AS_CEPH_USER", "true")
+	assert.Equal(t, []v1.Sysctl{{Name: "net.ipv4.ip_unprivileged_port_start", Value: "80"}}, UnprivilegedPortSysctls(false, 443, 80))
+	assert.Equal(t, []v1.Sysctl{{Name: "net.ipv4.ip_unprivileged_port_start", Value: "443"}}, UnprivilegedPortSysctls(false, 0, 443))
+	assert.Nil(t, UnprivilegedPortSysctls(false, 8080, 0))
+	assert.Nil(t, UnprivilegedPortSysctls(true, 80))
+}

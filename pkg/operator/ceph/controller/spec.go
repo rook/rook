@@ -26,6 +26,7 @@ import (
 	"os"
 	"path"
 	"reflect"
+	"strconv"
 	"strings"
 
 	"github.com/coreos/pkg/capnslog"
@@ -568,23 +569,7 @@ func ChownCephDataDirsInitContainer(
 	securityContext *v1.SecurityContext,
 	configDir string,
 ) v1.Container {
-	args := make([]string, 0, 5)
-	args = append(
-		args,
-		"--verbose",
-		"--recursive",
-		"ceph:ceph",
-		opconfig.VarLogCephDir,
-		opconfig.VarLibCephCrashDir,
-		DaemonSocketDir,
-	)
-	if configDir != "" {
-		args = append(args, configDir)
-	}
-
-	if dpm.ContainerDataDir != "" {
-		args = append(args, dpm.ContainerDataDir)
-	}
+	args := append([]string{"--verbose", "--recursive", "ceph:ceph"}, cephDataDirs(dpm, configDir)...)
 	return v1.Container{
 		Name:            "chown-container-data-dir",
 		Command:         []string{"chown"},
@@ -625,6 +610,56 @@ func RemoveCephVolumeLogsInitContainer(
 		Resources:       resources,
 		SecurityContext: RootContainerSecurityContext(),
 	}
+}
+
+// DaemonDataDirsInitContainer returns the init container that prepares the data directories of
+// a Ceph daemon other than an OSD. By default it is the root `chown` init container. When
+// ROOK_CEPH_DAEMONS_RUN_AS_CEPH_USER is "true" it instead runs as the 'ceph' user and only checks
+// that the directories are writable, so the daemon pod needs no root container. The directories
+// must then already be owned by the 'ceph' user, for example from an earlier chown or set up
+// on the host before the daemon starts.
+func DaemonDataDirsInitContainer(
+	dpm opconfig.DataPathMap,
+	containerImage string,
+	containerImagePullPolicy v1.PullPolicy,
+	volumeMounts []v1.VolumeMount,
+	resources v1.ResourceRequirements,
+	configDir string,
+) v1.Container {
+	if !CephDaemonsRunAsCephUser() {
+		return ChownCephDataDirsInitContainer(dpm, containerImage, containerImagePullPolicy, volumeMounts, resources, RootContainerSecurityContext(), configDir)
+	}
+	return v1.Container{
+		Name:            checkDataDirsContainerName,
+		Command:         []string{"/bin/bash", "-c", checkDataDirsScript, checkDataDirsContainerName},
+		Args:            cephDataDirs(dpm, configDir),
+		Image:           containerImage,
+		ImagePullPolicy: containerImagePullPolicy,
+		VolumeMounts:    volumeMounts,
+		Resources:       resources,
+		SecurityContext: CephSecurityContext(),
+	}
+}
+
+const (
+	checkDataDirsContainerName = "check-container-data-dir"
+	checkDataDirsScript        = `for d in "$@"; do
+  if [ ! -w "$d" ]; then
+    echo "$d is not writable by uid $(id -u); with ROOK_CEPH_DAEMONS_RUN_AS_CEPH_USER it must be owned by user ceph" >&2
+    exit 1
+  fi
+done`
+)
+
+func cephDataDirs(dpm opconfig.DataPathMap, configDir string) []string {
+	dirs := []string{opconfig.VarLogCephDir, opconfig.VarLibCephCrashDir, DaemonSocketDir}
+	if configDir != "" {
+		dirs = append(dirs, configDir)
+	}
+	if dpm.ContainerDataDir != "" {
+		dirs = append(dirs, dpm.ContainerDataDir)
+	}
+	return dirs
 }
 
 // GenerateMinimalCephConfInitContainer returns an init container that will generate the most basic
@@ -799,6 +834,41 @@ func HostPathRequiresPrivileged() bool {
 
 func CephMonRunAsRoot() bool {
 	return os.Getenv("ROOK_CEPH_MON_RUN_AS_ROOT") == "true"
+}
+
+// CephDaemonsRunAsCephUser reports whether Ceph daemons other than OSDs run as the 'ceph' user
+// from the start instead of starting as root and dropping to 'ceph' with --setuser.
+func CephDaemonsRunAsCephUser() bool {
+	return os.Getenv("ROOK_CEPH_DAEMONS_RUN_AS_CEPH_USER") == "true"
+}
+
+// DaemonContainerSecurityContext returns the security context for the container of a Ceph daemon
+// other than an OSD: the 'ceph' user if CephDaemonsRunAsCephUser, otherwise the default.
+func DaemonContainerSecurityContext() *v1.SecurityContext {
+	if CephDaemonsRunAsCephUser() {
+		return CephSecurityContext()
+	}
+	return DefaultContainerSecurityContext()
+}
+
+// UnprivilegedPortSysctls returns the pod sysctl that lets a daemon running as the 'ceph' user
+// bind the lowest given port below 1024. Capabilities added to a container are not effective for
+// a non-root user, so this namespaced sysctl is the way to bind such a port. It returns nil if
+// CephDaemonsRunAsCephUser is off, the pod uses the host network, or no port is below 1024.
+func UnprivilegedPortSysctls(hostNetwork bool, ports ...int32) []v1.Sysctl {
+	if !CephDaemonsRunAsCephUser() || hostNetwork {
+		return nil
+	}
+	lowest := int32(1024)
+	for _, p := range ports {
+		if p > 0 && p < lowest {
+			lowest = p
+		}
+	}
+	if lowest == 1024 {
+		return nil
+	}
+	return []v1.Sysctl{{Name: "net.ipv4.ip_unprivileged_port_start", Value: strconv.Itoa(int(lowest))}}
 }
 
 // DefaultContainerSecurityContext detects if the container needs privileges to run

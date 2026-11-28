@@ -66,6 +66,24 @@ There is an environment variable that needs to be set in the operator spec that 
   value: "true"
 ```
 
+Optionally, the Ceph mon, mgr, rgw, exporter and crash collector daemons can run as the `ceph` user
+(uid/gid 167) instead of privileged:
+
+* `ROOK_CEPH_DAEMONS_RUN_AS_CEPH_USER`: When `true`, Rook does not add the root init container that
+    changes the ownership of the daemon data directories on every start. Instead, a non-root init
+    container checks that the directories are writable, and the daemon containers run as the `ceph`
+    user. If the rgw port is below 1024, the rgw pods set the `net.ipv4.ip_unprivileged_port_start`
+    sysctl. OSD pods are not affected and still need the privileged security context constraints.
+
+    The data directories under `dataDirHostPath` must already be owned by the `ceph` user and have an
+    SELinux label that containers may write. In an existing cluster, Rook has already set the owner. In
+    a new cluster, create the directories with that owner before creating the CephCluster.
+
+```yaml
+- name: ROOK_CEPH_DAEMONS_RUN_AS_CEPH_USER
+  value: "true"
+```
+
 Now create the security context constraints and the operator:
 
 ```console
