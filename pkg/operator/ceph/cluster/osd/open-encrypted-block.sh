@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -xe
 
-for var in ROOK_CEPH_FSID ROOK_PVC_NAME ROOK_ENCRYPTION_KEY_FILE_PATH ROOK_ENCRYPTION_BLOCK_PATH ROOK_ENCRYPTION_DM_NAME ROOK_ENCRYPTION_DM_PATH; do
+for var in ROOK_CEPH_FSID ROOK_LUKS_LABEL ROOK_ENCRYPTION_KEY_FILE_PATH ROOK_ENCRYPTION_BLOCK_PATH ROOK_ENCRYPTION_DM_NAME ROOK_ENCRYPTION_DM_PATH; do
 	if [ -z "${!var:-}" ]; then
 		echo "required environment variable $var is not set" >&2
 		exit 1
@@ -9,7 +9,7 @@ for var in ROOK_CEPH_FSID ROOK_PVC_NAME ROOK_ENCRYPTION_KEY_FILE_PATH ROOK_ENCRY
 done
 
 CEPH_FSID="$ROOK_CEPH_FSID"
-PVC_NAME="$ROOK_PVC_NAME"
+LUKS_LABEL="$ROOK_LUKS_LABEL"
 KEY_FILE_PATH="$ROOK_ENCRYPTION_KEY_FILE_PATH"
 BLOCK_PATH="$ROOK_ENCRYPTION_BLOCK_PATH"
 DM_NAME="$ROOK_ENCRYPTION_DM_NAME"
@@ -26,7 +26,7 @@ function open_encrypted_block {
 # This is done for upgraded clusters that did not have the subsystem and label set by the prepare job
 function set_luks_subsystem_and_label {
 	echo "setting LUKS label and subsystem"
-	cryptsetup config $BLOCK_PATH --subsystem ceph_fsid="$CEPH_FSID" --label pvc_name="$PVC_NAME"
+	cryptsetup config $BLOCK_PATH --subsystem ceph_fsid="$CEPH_FSID" --label "$LUKS_LABEL"
 }
 
 if [ -b "$DM_PATH" ]; then
