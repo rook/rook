@@ -131,10 +131,9 @@ func setLUKSLabelAndSubsystem(context *clusterd.Context, clusterInfo *cephclient
 		return errors.Errorf("failed to find %q environment variable", oposd.PVCNameEnvVarName)
 	}
 	subsystem := fmt.Sprintf("ceph_fsid=%s", clusterInfo.FSID)
-	label := fmt.Sprintf("pvc_name=%s", pvcName)
+	label := oposd.LUKSLabel(pvcName)
 
 	logger.Infof("setting LUKS subsystem to %q and label to %q to disk %q", subsystem, label, disk)
-	// 48 characters limit for both label and subsystem
 	args := []string{"config", disk, "--subsystem", subsystem, "--label", label}
 	output, err := context.Executor.ExecuteCommandWithCombinedOutput(cryptsetupBinary, args...)
 	if err != nil {
