@@ -222,9 +222,11 @@ func (c *clusterConfig) makeRGWPodSpec(rgwConfig *rgwConfig) (v1.PodTemplateSpec
 			controller.DaemonVolumes(c.DataPathMap, rgwConfig.ResourceName, c.clusterSpec.DataDirHostPath),
 			c.mimeTypesVolume(),
 		),
-		HostNetwork:        hostNetwork,
-		PriorityClassName:  c.store.Spec.Gateway.PriorityClassName,
-		SecurityContext:    &v1.PodSecurityContext{},
+		HostNetwork:       hostNetwork,
+		PriorityClassName: c.store.Spec.Gateway.PriorityClassName,
+		SecurityContext: &v1.PodSecurityContext{
+			Sysctls: controller.UnprivilegedPortSysctls(hostNetwork, c.store.Spec.Gateway.Port, c.store.Spec.Gateway.SecurePort),
+		},
 		ServiceAccountName: serviceAccountName,
 	}
 
@@ -424,13 +426,12 @@ func (c *clusterConfig) vaultTokenInitContainer(rgwConfig *rgwConfig, kmsEnabled
 }
 
 func (c *clusterConfig) makeChownInitContainer(rgwConfig *rgwConfig) v1.Container {
-	return controller.ChownCephDataDirsInitContainer(
+	return controller.DaemonDataDirsInitContainer(
 		*c.DataPathMap,
 		c.clusterSpec.CephVersion.Image,
 		controller.GetContainerImagePullPolicy(c.clusterSpec.CephVersion.ImagePullPolicy),
 		controller.DaemonVolumeMounts(c.DataPathMap, rgwConfig.ResourceName, c.clusterSpec.DataDirHostPath),
 		c.store.Spec.Gateway.Resources,
-		controller.RootContainerSecurityContext(),
 		"",
 	)
 }
@@ -491,7 +492,7 @@ func (c *clusterConfig) makeDaemonContainer(rgwConfig *rgwConfig) (v1.Container,
 		StartupProbe:    startupProbe,
 		LivenessProbe:   noLivenessProbe(),
 		ReadinessProbe:  readinessProbe,
-		SecurityContext: controller.DefaultContainerSecurityContext(),
+		SecurityContext: controller.DaemonContainerSecurityContext(),
 		WorkingDir:      cephconfig.VarLogCephDir,
 	}
 
