@@ -37,6 +37,7 @@ interacting with pods.
 
 import (
 	"fmt"
+	"os"
 	"testing"
 
 	"github.com/rook/rook/pkg/operator/ceph/config"
@@ -122,9 +123,16 @@ func (ps *PodSpecTester) AssertRestartPolicyAlways() {
 
 // AssertChownContainer ensures that the init container to chown the Ceph data dir is present for
 // Ceph daemons.
+// Mon, mgr and rgw daemons that run as the ceph user only check the data dirs instead.
 func (ps *PodSpecTester) AssertChownContainer(daemonType string) {
 	switch daemonType {
-	case config.MonType, config.MgrType, config.OsdType, config.MdsType, config.RgwType, config.RbdMirrorType:
+	case config.MonType, config.MgrType, config.RgwType:
+		if os.Getenv("ROOK_CEPH_DAEMONS_RUN_AS_CEPH_USER") != "false" {
+			assert.True(ps.t, containerExists("check-container-data-dir", ps.spec))
+			return
+		}
+		assert.True(ps.t, containerExists("chown-container-data-dir", ps.spec))
+	case config.OsdType, config.MdsType, config.RbdMirrorType:
 		assert.True(ps.t, containerExists("chown-container-data-dir", ps.spec))
 	}
 }

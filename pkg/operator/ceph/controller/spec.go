@@ -613,8 +613,8 @@ func RemoveCephVolumeLogsInitContainer(
 }
 
 // DaemonDataDirsInitContainer returns the init container that prepares the data directories of
-// a Ceph daemon other than an OSD. By default it is the root `chown` init container. When
-// ROOK_CEPH_DAEMONS_RUN_AS_CEPH_USER is "true" it instead runs as the 'ceph' user and only checks
+// a Ceph daemon other than an OSD. When ROOK_CEPH_DAEMONS_RUN_AS_CEPH_USER is "false" it is the
+// root `chown` init container. Otherwise it runs as the 'ceph' user and only checks
 // that the directories are writable, so the daemon pod needs no root container. The directories
 // must then already be owned by the 'ceph' user, for example from an earlier chown or set up
 // on the host before the daemon starts.
@@ -837,9 +837,10 @@ func CephMonRunAsRoot() bool {
 }
 
 // CephDaemonsRunAsCephUser reports whether Ceph daemons other than OSDs run as the 'ceph' user
-// from the start instead of starting as root and dropping to 'ceph' with --setuser.
+// from the start instead of starting as root and dropping to 'ceph' with --setuser. It is on
+// unless ROOK_CEPH_DAEMONS_RUN_AS_CEPH_USER is "false".
 func CephDaemonsRunAsCephUser() bool {
-	return os.Getenv("ROOK_CEPH_DAEMONS_RUN_AS_CEPH_USER") == "true"
+	return os.Getenv("ROOK_CEPH_DAEMONS_RUN_AS_CEPH_USER") != "false"
 }
 
 // DaemonContainerSecurityContext returns the security context for the container of a Ceph daemon

@@ -315,7 +315,7 @@ spec:
             # directories on every start. The data directories must already be owned by the ceph user.
             # OSD pods are not affected. For more details see Documentation/Getting-Started/ceph-openshift.md
             - name: ROOK_CEPH_DAEMONS_RUN_AS_CEPH_USER
-              value: "false"
+              value: "true"
             # Provide customised regex as the values using comma. For eg. regex for rbd based volume, value will be like "(?i)rbd[0-9]+".
             # In case of more than one regex, use comma to separate between them.
             # Default regex will be "(?i)dm-[0-9]+,(?i)rbd[0-9]+,(?i)nbd[0-9]+"
