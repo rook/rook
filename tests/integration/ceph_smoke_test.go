@@ -458,8 +458,8 @@ func (s *SmokeSuite) TestLeakGuardSelfTest() {
 	value := hex.EncodeToString(raw)
 	guard.Register(name, value)
 	defer guard.Expect(name)
-	logPrefix := fmt.Sprintf("logs/%s_%s_%s_", namespace, name, container)
-	defer guard.ExpectPattern(cephxKeyRule, logPrefix+"*", fmt.Sprintf("specs/%s_%s.txt", namespace, name))
+	logPrefix := fmt.Sprintf("logs/%s_%s_", namespace, name)
+	defer guard.ExpectPattern(cephxKeyRule, logPrefix+"*", fmt.Sprintf("specs/%s_%s_*.txt", namespace, name))
 	cephxKey, err := cephxShapedKey()
 	require.NoError(s.T(), err)
 

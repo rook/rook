@@ -17,16 +17,15 @@ limitations under the License.
 package leakguard
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 
 	cephv1 "github.com/rook/rook/pkg/apis/ceph.rook.io/v1"
 	rookclient "github.com/rook/rook/pkg/client/clientset/versioned"
@@ -113,19 +112,14 @@ func (s snapshotter) configMaps(ctx context.Context, cs kubernetes.Interface, ns
 	}
 	var errs []error
 	for _, cm := range list.Items {
-		errs = append(errs, s.write(ns, "ConfigMap", cm.Name, func(w io.Writer) error {
-			for _, key := range slices.Sorted(maps.Keys(cm.Data)) {
-				if err := writeField(w, "data."+key, cm.Data[key]); err != nil {
-					return err
-				}
-			}
-			for _, key := range slices.Sorted(maps.Keys(cm.BinaryData)) {
-				if err := writeField(w, "binaryData."+key, string(cm.BinaryData[key])); err != nil {
-					return err
-				}
-			}
-			return nil
-		}))
+		var fs fields
+		for _, key := range slices.Sorted(maps.Keys(cm.Data)) {
+			writeField(&fs, "data."+key, cm.Data[key])
+		}
+		for _, key := range slices.Sorted(maps.Keys(cm.BinaryData)) {
+			writeField(&fs, "binaryData."+key, string(cm.BinaryData[key]))
+		}
+		errs = append(errs, s.write(ns, "ConfigMap", cm.Name, fs))
 	}
 	return errors.Join(errs...)
 }
@@ -137,9 +131,9 @@ func (s snapshotter) events(ctx context.Context, cs kubernetes.Interface, ns str
 	}
 	var errs []error
 	for _, ev := range list.Items {
-		errs = append(errs, s.write(ns, "Event", ev.Name, func(w io.Writer) error {
-			return writeField(w, "message", ev.Message)
-		}))
+		var fs fields
+		writeField(&fs, "message", ev.Message)
+		errs = append(errs, s.write(ns, "Event", ev.Name, fs))
 	}
 	return errors.Join(errs...)
 }
@@ -174,57 +168,50 @@ func (s snapshotter) cephKind(ctx context.Context, c cephv1client.CephV1Interfac
 		if !ok || status == nil {
 			continue
 		}
-		errs = append(errs, s.write(ns, k.kind, obj.GetName(), func(w io.Writer) error {
-			return writeFlattened(w, "status", status)
-		}))
+		var fs fields
+		writeFlattened(&fs, "status", status)
+		errs = append(errs, s.write(ns, k.kind, obj.GetName(), fs))
 	}
 	return errors.Join(errs...)
 }
 
-func (s snapshotter) write(ns, kind, name string, body func(io.Writer) error) error {
+func (s snapshotter) write(ns, kind, name string, fs fields) error {
 	rel := fmt.Sprintf("%s_%s_%s.txt", ns, kind, name)
-	f, err := os.OpenFile(filepath.Join(s.dir, rel), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-	if err != nil {
-		return fmt.Errorf("writing the snapshot of %s %s/%s: %w", kind, ns, name, err)
-	}
-	w := bufio.NewWriter(f)
-	err = errors.Join(body(w), w.Flush(), f.Close())
-	if err != nil {
+	if err := os.WriteFile(filepath.Join(s.dir, rel), []byte(strings.Join(fs, "")), 0o600); err != nil {
 		return fmt.Errorf("writing the snapshot of %s %s/%s: %w", kind, ns, name, err)
 	}
 	return nil
 }
 
-// writeFlattened writes each leaf of an unstructured value as a field named
-// by its path, e.g. status.conditions[0].message, with map keys sorted.
-func writeFlattened(w io.Writer, path string, v any) error {
+// fields are rendered "name: value" fields, each a line unless its value
+// spans lines.
+type fields []string
+
+// writeFlattened adds each leaf of an unstructured value as a field named by
+// its path, e.g. status.conditions[0].message, with map keys sorted.
+func writeFlattened(fs *fields, path string, v any) {
 	switch v := v.(type) {
 	case map[string]any:
 		for _, key := range slices.Sorted(maps.Keys(v)) {
-			if err := writeFlattened(w, path+"."+key, v[key]); err != nil {
-				return err
-			}
+			writeFlattened(fs, path+"."+key, v[key])
 		}
-		return nil
 	case []any:
 		for i, elem := range v {
-			if err := writeFlattened(w, path+"["+strconv.Itoa(i)+"]", elem); err != nil {
-				return err
-			}
+			writeFlattened(fs, path+"["+strconv.Itoa(i)+"]", elem)
 		}
-		return nil
 	case string:
-		return writeField(w, path, v)
+		writeField(fs, path, v)
 	default:
-		return writeField(w, path, fmt.Sprint(v))
+		writeField(fs, path, fmt.Sprint(v))
 	}
 }
 
-func writeField(w io.Writer, name, value string) error {
-	line := name + ": " + value
-	if len(value) == 0 || value[len(value)-1] != '\n' {
-		line += "\n"
+// writeField adds the field name with value, unescaped, so a secret in it
+// reads as it would in a log.
+func writeField(fs *fields, name, value string) {
+	field := name + ": " + value
+	if !strings.HasSuffix(value, "\n") {
+		field += "\n"
 	}
-	_, err := io.WriteString(w, line)
-	return err
+	*fs = append(*fs, field)
 }

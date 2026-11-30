@@ -17,7 +17,6 @@ limitations under the License.
 package leakguard
 
 import (
-	"bufio"
 	"cmp"
 	"context"
 	"errors"
@@ -27,6 +26,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -56,13 +56,15 @@ const (
 )
 
 // Follower copies the log of every container in the watched namespaces to
-// <dir>/logs/<namespace>_<pod>_<container>_<restartCount>.log. Each container
-// instance is followed from the moment it is first seen running or terminated
-// until its stream ends, so the log of a pod deleted mid-test is kept.
+// <dir>/logs/<namespace>_<pod>_<uid>_<container>_<restartCount>.log. Each
+// container instance is followed from the moment it is first seen running or
+// terminated until its stream ends, so the log of a pod deleted mid-test is
+// kept.
 //
-// It also writes the command, args and literal env values of every container
-// of each pod it sees, once per pod, to <dir>/specs/<namespace>_<pod>.txt, and
-// keeps in memory every Secret value it sees in the watched namespaces.
+// It also records the fields of each pod that specFields renders in
+// <dir>/specs/<namespace>_<pod>_<uid>.txt, appending those each update of the
+// pod adds, and keeps in memory every Secret value it sees in the watched
+// namespaces.
 type Follower struct {
 	cs   kubernetes.Interface
 	dir  string
@@ -79,18 +81,14 @@ type Follower struct {
 	stopped    bool
 	namespaces map[string]bool
 	followed   map[followKey]bool
-	specs      map[podKey]bool
-	secrets    map[Secret]bool
-	opened     int
-	releases   []func() bool
-	errs       []error
-	dropped    int
-}
-
-type podKey struct {
-	uid       types.UID
-	namespace string
-	pod       string
+	// written holds the fields appended so far to each capture file, by its
+	// path relative to dir.
+	written  map[string]map[string]bool
+	secrets  map[Secret]bool
+	opened   int
+	releases []func() bool
+	errs     []error
+	dropped  int
 }
 
 type followKey struct {
@@ -113,7 +111,7 @@ func NewFollower(cs kubernetes.Interface, dir string) *Follower {
 		streamEndGrace: defaultStreamEndGrace,
 		namespaces:     map[string]bool{},
 		followed:       map[followKey]bool{},
-		specs:          map[podKey]bool{},
+		written:        map[string]map[string]bool{},
 		secrets:        map[Secret]bool{},
 	}
 }
@@ -292,78 +290,129 @@ func (f *Follower) podSeen(ctx context.Context, obj any) {
 	}
 }
 
-// captureSpec writes the spec of pod unless it was written before or the
-// follower is stopped.
+// captureSpec appends to the spec file of pod each field of specFields that
+// the file does not hold yet.
 func (f *Follower) captureSpec(pod *corev1.Pod) {
-	key := podKey{uid: pod.UID, namespace: pod.Namespace, pod: pod.Name}
-	f.mu.Lock()
-	if f.stopped || f.specs[key] {
-		f.mu.Unlock()
-		return
-	}
-	f.specs[key] = true
-	f.mu.Unlock()
-
-	if err := writeSpec(filepath.Join(f.dir, "specs"), pod); err != nil {
+	name := fmt.Sprintf("%s_%s_%s.txt", pod.Namespace, pod.Name, pod.UID)
+	if err := f.appendNew(filepath.Join("specs", name), specFields(pod)); err != nil {
 		f.fail(fmt.Errorf("writing the spec of pod %s/%s: %w", pod.Namespace, pod.Name, err))
 	}
 }
 
-// writeSpec appends to dir/<namespace>_<pod>.txt one "field: value" line for
-// each command and args element and each literal env value of every container
-// of pod, unescaped as in a snapshot.
-func writeSpec(dir string, pod *corev1.Pod) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+// appendNew appends to the capture file rel, a path relative to the capture
+// directory, each of fs that was never appended to it, unless the follower is
+// stopped.
+func (f *Follower) appendNew(rel string, fs fields) error {
+	f.mu.Lock()
+	if f.stopped {
+		f.mu.Unlock()
+		return nil
+	}
+	held := f.written[rel]
+	if held == nil {
+		held = map[string]bool{}
+		f.written[rel] = held
+	}
+	var add fields
+	for _, field := range fs {
+		if !held[field] {
+			held[field] = true
+			add = append(add, field)
+		}
+	}
+	f.mu.Unlock()
+	if len(add) == 0 {
+		return nil
+	}
+
+	path := filepath.Join(f.dir, rel)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	// Appending keeps both specs should a pod be recreated under the same name.
-	file, err := os.OpenFile(filepath.Join(dir, pod.Namespace+"_"+pod.Name+".txt"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return err
 	}
-	w := bufio.NewWriter(file)
-	err = writeContainers(w, "initContainers", pod.Spec.InitContainers)
-	if err == nil {
-		err = writeContainers(w, "containers", pod.Spec.Containers)
-	}
-	if err == nil {
-		ephemeral := make([]corev1.Container, 0, len(pod.Spec.EphemeralContainers))
-		for _, c := range pod.Spec.EphemeralContainers {
-			ephemeral = append(ephemeral, corev1.Container(c.EphemeralContainerCommon))
-		}
-		err = writeContainers(w, "ephemeralContainers", ephemeral)
-	}
-	return errors.Join(err, w.Flush(), file.Close())
+	_, err = file.WriteString(strings.Join(add, ""))
+	return errors.Join(err, file.Close())
 }
 
-func writeContainers(w io.Writer, kind string, containers []corev1.Container) error {
+// specFields renders the annotation values of pod and, for each of its
+// containers, the command and args elements, the literal env values, and the
+// exec command elements and HTTP header values of its probes and lifecycle
+// hooks.
+func specFields(pod *corev1.Pod) fields {
+	var fs fields
+	for _, key := range slices.Sorted(maps.Keys(pod.Annotations)) {
+		writeField(&fs, "metadata.annotations."+key, pod.Annotations[key])
+	}
+	writeContainers(&fs, "initContainers", pod.Spec.InitContainers)
+	writeContainers(&fs, "containers", pod.Spec.Containers)
+	ephemeral := make([]corev1.Container, 0, len(pod.Spec.EphemeralContainers))
+	for _, c := range pod.Spec.EphemeralContainers {
+		ephemeral = append(ephemeral, corev1.Container(c.EphemeralContainerCommon))
+	}
+	writeContainers(&fs, "ephemeralContainers", ephemeral)
+	return fs
+}
+
+func writeContainers(fs *fields, kind string, containers []corev1.Container) {
 	for _, c := range containers {
 		prefix := kind + "." + c.Name + "."
-		for _, field := range []struct {
-			name   string
-			values []string
-		}{{"command", c.Command}, {"args", c.Args}} {
-			for i, v := range field.values {
-				if err := writeField(w, fmt.Sprintf("%s%s[%d]", prefix, field.name, i), v); err != nil {
-					return err
-				}
+		writeList(fs, prefix+"command", c.Command)
+		writeList(fs, prefix+"args", c.Args)
+		for _, e := range c.Env {
+			if e.ValueFrom == nil {
+				writeField(fs, prefix+"env."+e.Name, e.Value)
 			}
 		}
-		for _, e := range c.Env {
-			if e.ValueFrom != nil {
-				continue
+		for _, p := range []struct {
+			name  string
+			probe *corev1.Probe
+		}{{"livenessProbe", c.LivenessProbe}, {"readinessProbe", c.ReadinessProbe}, {"startupProbe", c.StartupProbe}} {
+			if p.probe != nil {
+				writeHandler(fs, prefix+p.name, p.probe.Exec, p.probe.HTTPGet)
 			}
-			if err := writeField(w, prefix+"env."+e.Name, e.Value); err != nil {
-				return err
+		}
+		if c.Lifecycle == nil {
+			continue
+		}
+		for _, h := range []struct {
+			name    string
+			handler *corev1.LifecycleHandler
+		}{{"lifecycle.postStart", c.Lifecycle.PostStart}, {"lifecycle.preStop", c.Lifecycle.PreStop}} {
+			if h.handler != nil {
+				writeHandler(fs, prefix+h.name, h.handler.Exec, h.handler.HTTPGet)
 			}
 		}
 	}
-	return nil
+}
+
+// writeHandler adds the command elements of exec and the header values of
+// httpGet, either of which may be nil, under the field name prefix.
+func writeHandler(fs *fields, prefix string, exec *corev1.ExecAction, httpGet *corev1.HTTPGetAction) {
+	if exec != nil {
+		writeList(fs, prefix+".exec.command", exec.Command)
+	}
+	if httpGet != nil {
+		for _, h := range httpGet.HTTPHeaders {
+			writeField(fs, prefix+".httpGet.httpHeaders."+h.Name, h.Value)
+		}
+	}
+}
+
+func writeList(fs *fields, name string, values []string) {
+	for i, v := range values {
+		writeField(fs, fmt.Sprintf("%s[%d]", name, i), v)
+	}
 }
 
 // start follows the current instance of key's container. The kubelet keeps
 // only the instance before the current one, so an instance missed between two
-// pod events is fetched once from there and any older one is lost.
+// pod events is fetched once from there and any older one is lost. One race
+// it cannot close: a container that crashes and restarts between a pod event
+// and the log request is streamed under the earlier restart count, and the
+// instance before it is lost.
 func (f *Follower) start(ctx context.Context, key followKey) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -400,9 +449,8 @@ func (f *Follower) follow(ctx context.Context, key followKey, previous bool) {
 		f.fail(fmt.Errorf("following %s: %w", what, err))
 		return
 	}
-	name := fmt.Sprintf("%s_%s_%s_%d.log", key.namespace, key.pod, key.container, key.restarts)
-	// Appending keeps both logs should a pod be recreated under the same name.
-	file, err := os.OpenFile(filepath.Join(logs, name), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	name := fmt.Sprintf("%s_%s_%s_%s_%d.log", key.namespace, key.pod, key.uid, key.container, key.restarts)
+	file, err := os.OpenFile(filepath.Join(logs, name), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		f.fail(fmt.Errorf("following %s: %w", what, err))
 		return

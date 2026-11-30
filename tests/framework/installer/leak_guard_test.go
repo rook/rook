@@ -33,6 +33,7 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 )
 
@@ -137,7 +138,7 @@ const leakCheckNS = "rook-ceph"
 
 func runningPod(name string) *corev1.Pod {
 	return &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Namespace: leakCheckNS, Name: name},
+		ObjectMeta: metav1.ObjectMeta{Namespace: leakCheckNS, Name: name, UID: types.UID("uid-" + name)},
 		Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "main"}}},
 		Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{
 			Name:  "main",
@@ -199,7 +200,7 @@ func TestLeakCheckCoversTheTeardown(t *testing.T) {
 	cleanup.Spec.Containers[0].Env = []corev1.EnvVar{{Name: "TOKEN", Value: leaked}}
 	_, err := cs.CoreV1().Pods(leakCheckNS).Create(context.Background(), cleanup, metav1.CreateOptions{})
 	require.NoError(t, err)
-	requireFile(t, filepath.Join(f.dir, "specs", leakCheckNS+"_cleanup.txt"))
+	requireFile(t, filepath.Join(f.dir, "specs", leakCheckNS+"_cleanup_uid-cleanup.txt"))
 	assert.Empty(t, f.t.failures, "nothing fails before the check")
 	require.NoError(t, f.guardCtx.Err(), "the guard keeps running until the check")
 
@@ -213,7 +214,7 @@ func TestLeakCheckCoversTheTeardown(t *testing.T) {
 
 func TestLeakCheckPassesACleanTeardown(t *testing.T) {
 	f := prepareTestLeakCheck(t, fake.NewClientset(runningPod("mon")))
-	requireFile(t, filepath.Join(f.dir, "logs", leakCheckNS+"_mon_main_0.log"))
+	requireFile(t, filepath.Join(f.dir, "logs", leakCheckNS+"_mon_uid-mon_main_0.log"))
 
 	f.check()
 
