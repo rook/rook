@@ -14,8 +14,6 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package leakguard detects known secrets leaking into the logs and other
-// artifacts an integration test captures.
 package leakguard
 
 import (
