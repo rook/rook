@@ -97,9 +97,11 @@ fails when Rook leaks one.
 
 ### What the leak guard searches
 
-It watches the operator and cluster namespaces of the suite, and the namespaces a test adds, such as
-the ones the object tests create and the external cluster's namespace of the multi-cluster suite. In
-those namespaces it captures, from the install of Rook until the check:
+It watches the operator and cluster namespaces of the suite; `default`, where the bucket client
+creates ObjectBucketClaims and Kubernetes records the Events of cluster-scoped objects such as nodes;
+and the namespaces a test adds, such as the ones the object tests create and the external cluster's
+namespace of the multi-cluster suite. In those namespaces it captures, from the install of Rook until
+the check:
 
 * **Container logs**: the log of every container, init and ephemeral containers included, followed
     from the moment the container starts. After a restart the log of the instance before it is
@@ -129,8 +131,8 @@ It searches that capture for:
 * **Credential patterns**: the default rules of [betterleaks](https://github.com/betterleaks/betterleaks)
     and Rook's own rules for cephx keys and S3 secret keys.
 
-It does not search other namespaces (an Event about a node, for example, is in `default`), the fields
-of an Event other than its message, the pod spec fields not listed above, or the test's own output.
+It does not search other namespaces, such as `kube-system`, the fields of an Event other than its
+message, the pod spec fields not listed above, or the test's own output.
 
 ### Results
 

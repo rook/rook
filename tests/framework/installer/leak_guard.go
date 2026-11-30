@@ -55,6 +55,8 @@ func newToolboxRunner(exec toolboxExec) leakguard.ToolboxRunner {
 	}
 }
 
+const defaultNamespace = "default"
+
 // leakGuardDir is where the leak guard of the test named testName captures,
 // under outputDir.
 func leakGuardDir(outputDir, testName string) string {
@@ -72,8 +74,12 @@ func (h *CephInstaller) startLeakGuard() {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	h.leakGuardCancel = cancel
-	// Start dedupes the namespaces, which are the same in the helm suite.
-	h.leakGuard = leakguard.Start(ctx, h.k8shelper.Clientset, h.k8shelper.RookClientset, dir, knownLeaks, h.settings.OperatorNamespace, h.settings.Namespace)
+	// Start dedupes the namespaces, which are the same in the helm suite. The
+	// bucket client creates ObjectBucketClaims, and so their Secrets, in
+	// default, where Kubernetes also records the Events of cluster-scoped
+	// objects such as nodes.
+	h.leakGuard = leakguard.Start(ctx, h.k8shelper.Clientset, h.k8shelper.RookClientset, dir, knownLeaks,
+		h.settings.OperatorNamespace, h.settings.Namespace, defaultNamespace)
 	logger.Infof("leak guard capturing into %q", dir)
 }
 
