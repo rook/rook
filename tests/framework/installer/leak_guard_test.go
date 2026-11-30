@@ -175,9 +175,9 @@ func prepareTestLeakCheck(t *testing.T, cs *fake.Clientset) leakCheckFixture {
 	guardCtx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	f.guardCtx = guardCtx
-	f.guard = leakguard.Start(guardCtx, cs, f.dir, nil, leakCheckNS)
+	f.guard = leakguard.Start(guardCtx, cs, rookfake.NewSimpleClientset(), f.dir, nil, leakCheckNS)
 	var gone atomic.Bool
-	f.check = prepareGuardCheck(f.t, f.guard, cancel, rookfake.NewSimpleClientset(), toolboxUntil(&gone), []string{leakCheckNS})
+	f.check = prepareGuardCheck(f.t, f.guard, cancel, toolboxUntil(&gone), []string{leakCheckNS})
 	gone.Store(true)
 	return f
 }
@@ -242,7 +242,7 @@ func TestGuardCheckRunsWhenPrepareDoesNotReturn(t *testing.T) {
 			t.Setenv("LEAK_GUARD_MODE", "fail")
 			guardCtx, cancel := context.WithCancel(context.Background())
 			t.Cleanup(cancel)
-			guard := leakguard.Start(guardCtx, fake.NewClientset(runningPod("mon")), t.TempDir(), nil, leakCheckNS)
+			guard := leakguard.Start(guardCtx, fake.NewClientset(runningPod("mon")), rookfake.NewSimpleClientset(), t.TempDir(), nil, leakCheckNS)
 			rt := &recordingT{}
 			aborting := func(context.Context, string, ...string) (string, error) {
 				tc.abort()
@@ -253,7 +253,7 @@ func TestGuardCheckRunsWhenPrepareDoesNotReturn(t *testing.T) {
 			recovered := make(chan any)
 			go func() {
 				defer func() { recovered <- recover() }()
-				prepareGuardCheck(rt, guard, cancel, rookfake.NewSimpleClientset(), aborting, []string{leakCheckNS})
+				prepareGuardCheck(rt, guard, cancel, aborting, []string{leakCheckNS})
 				returned = true
 			}()
 

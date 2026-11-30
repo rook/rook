@@ -91,10 +91,12 @@ go test -v -timeout 1800s -run CephSmokeSuite github.com/rook/rook/tests/integra
 
 ## Leak guard
 
-From the install of Rook, the leak guard follows every container log and captures the pod specs in
-the suite's namespaces, and in the namespaces the object tests create. It keeps the value of each key of
-every Kubernetes Secret it sees, except short values and keys that are identifiers by design (see
-below), and reads the cephx keys from the toolbox before the teardown.
+From the install of Rook, the leak guard follows every container log in the suite's namespaces, and
+in the namespaces the object tests create, and records there every version it sees of the pod specs,
+ConfigMaps, Event messages and Ceph custom resource status, so that an object deleted mid-test is
+still scanned. It keeps the value of each key of every Kubernetes Secret it sees, except short values
+and keys that are identifiers by design (see below), and reads the cephx keys from the toolbox before
+the teardown.
 After the uninstall it scans everything captured for those values (exact match) and for credential
 patterns (with [betterleaks](https://github.com/betterleaks/betterleaks)).
 
@@ -105,7 +107,8 @@ secret from the cluster, found no cephx keys in the toolbox of a namespace, or h
 The evidence is under `tests/integration/_output/tests/leakguard-<test>/`, which CI uploads as the
 job artifact on failure:
 
-* `logs/`, `specs/` and `snapshots/` hold what was captured.
+* `logs/` holds the container logs, `specs/` the pod specs, and `snapshots/` the ConfigMaps, Events
+    and Ceph resource status.
 * `findings.txt` lists every finding.
 
 The report in the test log groups the findings by secret and shows a few locations of each.

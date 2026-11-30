@@ -47,14 +47,14 @@ func startTestGuard(t *testing.T, cs *fake.Clientset, namespaces ...string) (*Gu
 func startKnownGuard(t *testing.T, cs *fake.Clientset, known []KnownLeak, namespaces ...string) (*Guard, string) {
 	t.Helper()
 	dir := t.TempDir()
-	g := Start(context.Background(), cs, dir, known, namespaces...)
+	g := Start(context.Background(), cs, rookfake.NewSimpleClientset(), dir, known, namespaces...)
 	t.Cleanup(g.follower.Stop)
 	return g, dir
 }
 
 func TestCheckWritesFindingsWithNothingCaptured(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "leakguard-never-created")
-	g := Start(context.Background(), fake.NewClientset(), dir, nil)
+	g := Start(context.Background(), fake.NewClientset(), rookfake.NewSimpleClientset(), dir, nil)
 	t.Cleanup(g.follower.Stop)
 
 	r := check(t, g, canned(authLs))
@@ -73,7 +73,7 @@ func runningPod(name string) *corev1.Pod {
 // check prepares g with run as the toolbox of guardNS, then checks it.
 func check(t *testing.T, g *Guard, run ToolboxRunner) Result {
 	t.Helper()
-	g.Prepare(context.Background(), rookfake.NewSimpleClientset(), run, []string{guardNS})
+	g.Prepare(context.Background(), run, []string{guardNS})
 	return g.Check()
 }
 
@@ -213,7 +213,7 @@ func TestGuardLivenessFailsWithoutFollowersOrSecrets(t *testing.T) {
 		g.Register("registered", "a registered value")
 		g.Register("too short to search for", "short")
 
-		g.Prepare(context.Background(), rookfake.NewSimpleClientset(), canned(authLs), nil)
+		g.Prepare(context.Background(), canned(authLs), nil)
 		r := g.Check()
 
 		require.NoError(t, r.Err)
@@ -336,7 +336,7 @@ func TestCheckNowKeepsFollowing(t *testing.T) {
 	g.Register("planted", fakeLogs)
 	requireLogFile(t, logPath(dir, guardNS, "first", "main", 0), fakeLogs)
 
-	r := g.CheckNow(context.Background(), rookfake.NewSimpleClientset(), canned(emptyAuthLs), []string{guardNS})
+	r := g.CheckNow(context.Background(), canned(emptyAuthLs), []string{guardNS})
 	require.NoError(t, r.Err)
 	assert.Equal(t, 1, r.Followers)
 	assert.Len(t, r.Exact, 1)
@@ -407,10 +407,12 @@ func TestGuardCheckScansWhatPrepareCollected(t *testing.T) {
 	)
 	g, _ := startTestGuard(t, cs, guardNS)
 	toolbox := &teardownToolbox{}
-
-	g.Prepare(ctx, rookfake.NewSimpleClientset(), toolbox.run, []string{guardNS})
-	toolbox.remove()
+	// A ConfigMap deleted before the teardown, as an OSD orchestration status
+	// ConfigMap is, is still scanned.
 	require.NoError(t, cs.CoreV1().ConfigMaps(guardNS).Delete(ctx, "leaky", metav1.DeleteOptions{}))
+
+	g.Prepare(ctx, toolbox.run, []string{guardNS})
+	toolbox.remove()
 	require.NoError(t, cs.CoreV1().Secrets(guardNS).Delete(ctx, "creds", metav1.DeleteOptions{}))
 	r := g.Check()
 
@@ -434,7 +436,7 @@ func TestGuardCheckScansWhatRanAfterPrepare(t *testing.T) {
 	g, dir := startTestGuard(t, cs, guardNS)
 	secrets := cs.CoreV1().Secrets(guardNS)
 
-	g.Prepare(ctx, rookfake.NewSimpleClientset(), canned(authLs), []string{guardNS})
+	g.Prepare(ctx, canned(authLs), []string{guardNS})
 	_, err := secrets.Create(ctx, newSecret(guardNS, "rotated", map[string]string{"token": first}), metav1.CreateOptions{})
 	require.NoError(t, err)
 	requireSecret(t, g.follower, "rook-ceph/rotated:token", first)
@@ -543,7 +545,7 @@ func TestGuardDedupesNamespaces(t *testing.T) {
 		return emptyAuthLs, nil
 	}
 
-	g.Prepare(context.Background(), rookfake.NewSimpleClientset(), counting, []string{guardNS, guardNS})
+	g.Prepare(context.Background(), counting, []string{guardNS, guardNS})
 	r := g.Check()
 
 	require.NoError(t, r.Err)

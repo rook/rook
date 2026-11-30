@@ -702,9 +702,9 @@ func (h *CephInstaller) UninstallRookFromMultipleNS(manifests ...CephManifests) 
 
 	}
 
-	// The toolbox and the resources the leak guard snapshots do not survive
-	// the teardown, but the logs and Secrets of the teardown are guarded too,
-	// so the check runs on every return, once the teardown is done.
+	// The toolbox, whose cephx keys the leak guard reads now, does not survive
+	// the teardown, but the guard keeps following the cluster through it, so
+	// the check runs on every return, once the teardown is done.
 	checkLeaks := h.prepareLeakCheck(clusterNamespaces)
 	defer checkLeaks()
 
