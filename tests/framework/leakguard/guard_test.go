@@ -168,7 +168,7 @@ exact-match findings, failing unless LEAK_GUARD_MODE=report: 11
     at logs/a.log:2
     at logs/a.log:3
     and 3 more
-pattern findings, reported only: 0
+pattern findings, failing unless LEAK_GUARD_MODE=report: 0
 every finding is listed in /out/findings.txt
 `, report)
 
@@ -242,7 +242,7 @@ func TestGuardLivenessFailsWithoutFollowersOrSecrets(t *testing.T) {
 	})
 }
 
-func TestPatternFindingsNeverFail(t *testing.T) {
+func TestPatternFindingsFailUnlessReported(t *testing.T) {
 	cs := fake.NewClientset(
 		runningPod("mon"),
 		&corev1.ConfigMap{
@@ -259,10 +259,62 @@ func TestPatternFindingsNeverFail(t *testing.T) {
 	require.Len(t, r.Pattern, 1)
 	assert.Equal(t, "rook-cephx-key", r.Pattern[0].What)
 	assert.Equal(t, Location{File: "snapshots/rook-ceph_ConfigMap_leaky.txt", Line: 1}, r.Pattern[0].Location)
-	assert.False(t, r.Failed(ModeFail))
+	assert.True(t, r.Failed(ModeFail), "a credential nobody registered must fail the test")
 	assert.False(t, r.Failed(ModeReport))
 	assert.Contains(t, r.Report(), "rook-cephx-key")
 	assert.NotContains(t, r.Report(), fakeCephxKey(t, 1, 7))
+}
+
+func TestExpectPatternExcludesItsRuleInItsFiles(t *testing.T) {
+	cs := fake.NewClientset(
+		runningPod("mon"),
+		&corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Namespace: guardNS, Name: "planted"},
+			Data:       map[string]string{"keyring": fakeCephxKey(t, 1, 7)},
+		},
+		&corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Namespace: guardNS, Name: "leaky"},
+			Data:       map[string]string{"keyring": fakeCephxKey(t, 1, 8)},
+		},
+	)
+	g, _ := startTestGuard(t, cs, guardNS)
+	g.ExpectPattern("generic-api-key", "snapshots/*_leaky.txt")
+	g.ExpectPattern("rook-cephx-key", "snapshots/*_planted.txt")
+
+	r := check(t, g, canned(authLs))
+
+	require.NoError(t, r.Err)
+	require.Len(t, r.Pattern, 1, "only the expected rule in the expected file is excluded")
+	assert.Equal(t, Location{File: "snapshots/rook-ceph_ConfigMap_leaky.txt", Line: 1}, r.Pattern[0].Location)
+	assert.True(t, r.Failed(ModeFail))
+}
+
+func TestKnownLeakCoversPatternFinding(t *testing.T) {
+	cs := fake.NewClientset(
+		runningPod("mon"),
+		&corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Namespace: guardNS, Name: "leaky"},
+			Data:       map[string]string{"keyring": fakeCephxKey(t, 1, 7)},
+		},
+	)
+	known := []KnownLeak{{
+		Name:    "keyring-config-map",
+		Reason:  "a ConfigMap holds a cephx-shaped test key",
+		What:    []string{"rook-cephx-key"},
+		File:    "snapshots/*_ConfigMap_*.txt",
+		Markers: [][]string{{"data.keyring: "}},
+	}}
+	g, _ := startKnownGuard(t, cs, known, guardNS)
+
+	r := check(t, g, canned(authLs))
+
+	require.NoError(t, r.Err)
+	assert.Empty(t, r.Pattern)
+	require.Len(t, r.Known, 1)
+	assert.Equal(t, "keyring-config-map", r.Known[0].Leak)
+	assert.Equal(t, "rook-cephx-key", r.Known[0].What)
+	assert.False(t, r.Failed(ModeFail))
+	assert.NotContains(t, r.Report(), "unused known leaks, reported only: 1")
 }
 
 func TestExpectExcludesRegisteredFinding(t *testing.T) {

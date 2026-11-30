@@ -17,6 +17,7 @@ limitations under the License.
 package installer
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/rook/rook/tests/framework/leakguard"
@@ -76,6 +77,26 @@ func TestKnownLeaksMatchTheirEvidence(t *testing.T) {
 			want: "rgw-keystone-password-config-log",
 		},
 		{
+			name: "object user keys in the RGW access log, by pattern",
+			what: "rook-s3-secret-key",
+			file: rgwLog,
+			line: `debug 2026-11-21T16:00:39.519+0000 7fe1131e2640  1 beast: 0x7fded03881d0: 10.244.0.6 - admin [21/Nov/2026:16:00:39.516 +0000] "PUT /admin/user?key&uid=user1&secret-key=VALUE&format=json HTTP/1.1" 200`,
+			want: "rgw-admin-ops-access-log",
+		},
+		{
+			name: "another rule's finding in the RGW access log",
+			what: "generic-api-key",
+			file: rgwLog,
+			line: `debug 2026-11-21T16:00:39.519+0000 7fe1131e2640  1 beast: 0x7fded03881d0: 10.244.0.6 - admin [21/Nov/2026:16:00:39.516 +0000] "PUT /admin/user?key&uid=user1&secret-key=VALUE&format=json HTTP/1.1" 200`,
+		},
+		{
+			name: "keystone password set from the mon config store, by pattern",
+			what: "generic-password",
+			file: keystoneLog,
+			line: `debug  -1845> 2026-11-21T16:04:08.899+0000 7f8ed96be980 10 set_mon_vals rgw_keystone_admin_password = VALUE`,
+			want: "rgw-keystone-password-config-log",
+		},
+		{
 			name: "keypairs in an operator log",
 			what: "k8s-secret/smoke-ns/rook-ceph-object-user-store-user:SecretKey",
 			file: "logs/smoke-system_rook-ceph-operator-7fb49fdb4f-bj6r9_rook-ceph-operator_0.log",
@@ -90,7 +111,11 @@ func TestKnownLeaksMatchTheirEvidence(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f := leakguard.Finding{Detector: "exact", What: tt.what, Location: leakguard.Location{File: tt.file, Line: 1}}
+			detector := "exact"
+			if !strings.Contains(tt.what, "/") {
+				detector = "betterleaks"
+			}
+			f := leakguard.Finding{Detector: detector, What: tt.what, Location: leakguard.Location{File: tt.file, Line: 1}}
 			var matched []string
 			for _, k := range knownLeaks {
 				if k.Matches(f, []byte(tt.line)) {

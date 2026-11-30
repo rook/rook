@@ -23,6 +23,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -32,7 +33,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 )
 
-// Mode decides whether exact-match findings fail the test.
+// Mode decides whether exact-match and pattern findings fail the test.
 type Mode string
 
 const (
@@ -74,7 +75,10 @@ type Guard struct {
 	mu         sync.Mutex
 	namespaces []string
 	expected   map[string]bool
-	prepared   *collection
+	// expectedPatterns maps a pattern rule to the files its findings are
+	// expected in.
+	expectedPatterns map[string][]string
+	prepared         *collection
 }
 
 // collection is what a check reads from the cluster itself.
@@ -90,11 +94,12 @@ type collection struct {
 // earlier one has, is left out and fails every check.
 func Start(ctx context.Context, cs kubernetes.Interface, dir string, known []KnownLeak, namespaces ...string) *Guard {
 	g := &Guard{
-		ctx:      ctx,
-		cs:       cs,
-		dir:      dir,
-		follower: NewFollower(cs, dir),
-		expected: map[string]bool{},
+		ctx:              ctx,
+		cs:               cs,
+		dir:              dir,
+		follower:         NewFollower(cs, dir),
+		expected:         map[string]bool{},
+		expectedPatterns: map[string][]string{},
 	}
 	g.pattern, g.patternErr = NewBetterleaks()
 	var knownErrs []error
@@ -140,6 +145,16 @@ func (g *Guard) Expect(name string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.expected[name] = true
+}
+
+// ExpectPattern excludes the pattern findings of rule in a file matching one
+// of files from the result of a check, for a value of the rule's shape
+// leaked on purpose. files are path.Match patterns of capture-relative
+// paths, such as logs/<namespace>_<pod>_*.
+func (g *Guard) ExpectPattern(rule string, files ...string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.expectedPatterns[rule] = append(g.expectedPatterns[rule], files...)
 }
 
 // Prepare reads what is gone once the cluster is torn down: it snapshots the
@@ -201,7 +216,14 @@ func (g *Guard) scan(c collection) Result {
 	for name := range g.expected {
 		expected[sourceRegistered+"/"+name] = true
 	}
+	expectedPatterns := maps.Clone(g.expectedPatterns)
 	g.mu.Unlock()
+	patternExpected := func(f Finding) bool {
+		return slices.ContainsFunc(expectedPatterns[f.What], func(p string) bool {
+			ok, _ := path.Match(p, f.Location.File)
+			return ok
+		})
+	}
 
 	r := Result{Followers: g.follower.Started(), EmptyCephx: c.emptyCephx, KnownLeaks: slices.Clone(g.known)}
 	errs := append([]error{g.follower.Err(), g.knownErr}, c.errs...)
@@ -222,7 +244,11 @@ func (g *Guard) scan(c collection) Result {
 	for _, sub := range []string{"logs", "specs", "snapshots"} {
 		errs = append(errs, g.scanDir(sub, detectors, func(d Detector, findings []Finding) {
 			if d.Name() != exact.Name() {
-				r.Pattern = append(r.Pattern, findings...)
+				for _, f := range findings {
+					if !patternExpected(f) {
+						r.Pattern = append(r.Pattern, f)
+					}
+				}
 				return
 			}
 			for _, f := range findings {
@@ -234,6 +260,10 @@ func (g *Guard) scan(c collection) Result {
 	}
 	var knownErr error
 	r.Exact, r.Known, knownErr = g.matchKnown(r.Exact)
+	errs = append(errs, knownErr)
+	var knownPattern []KnownFinding
+	r.Pattern, knownPattern, knownErr = g.matchKnown(r.Pattern)
+	r.Known = append(r.Known, knownPattern...)
 	errs = append(errs, knownErr)
 
 	r.Err = errors.Join(errs...)
@@ -299,12 +329,14 @@ type Result struct {
 	// Exact are the exact-match findings, less the expected ones and those of
 	// known leaks.
 	Exact []Finding
-	// Known are the exact-match findings of KnownLeaks, which never fail.
+	// Known are the exact-match and pattern findings of KnownLeaks, which
+	// never fail.
 	Known []KnownFinding
 	// KnownLeaks are the known leaks the guard was started with, less the
 	// invalid ones.
 	KnownLeaks []KnownLeak
-	// Pattern are the betterleaks findings, which are reported only.
+	// Pattern are the betterleaks findings, less the expected ones and those
+	// of known leaks.
 	Pattern []Finding
 	// Followers is the number of container log streams ever opened.
 	Followers int
@@ -328,13 +360,13 @@ type Result struct {
 }
 
 // Failed reports whether the test should fail: always when the guard did not
-// run or failed, and for an exact-match finding unless m is ModeReport.
-// Pattern and known-leak findings never fail.
+// run or failed, and for an exact-match or pattern finding unless m is
+// ModeReport. Known-leak findings never fail.
 func (r Result) Failed(m Mode) bool {
 	if len(r.LivenessFailures()) > 0 || r.Err != nil {
 		return true
 	}
-	return m != ModeReport && len(r.Exact) > 0
+	return m != ModeReport && len(r.Exact)+len(r.Pattern) > 0
 }
 
 // LivenessFailures describes each way in which the guard did not run.
@@ -394,7 +426,7 @@ func (r Result) render(maxLocations int) string {
 	if len(r.KnownLeaks) > 0 {
 		r.writeKnown(&b, maxLocations)
 	}
-	writeFindings(&b, "pattern findings, reported only", r.Pattern, maxLocations)
+	writeFindings(&b, fmt.Sprintf("pattern findings, failing unless %s=%s", modeEnv, ModeReport), r.Pattern, maxLocations)
 	return b.String()
 }
 
