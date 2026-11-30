@@ -30,6 +30,8 @@ import (
 	"testing"
 	"time"
 
+	cephv1 "github.com/rook/rook/pkg/apis/ceph.rook.io/v1"
+	rookfake "github.com/rook/rook/pkg/client/clientset/versioned/fake"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -119,8 +121,13 @@ func (c *capturedLogs) get() []string {
 
 func newTestFollower(t *testing.T, cs *fake.Clientset) (*Follower, *capturedLogs, string) {
 	t.Helper()
+	return newRookFollower(t, cs, rookfake.NewSimpleClientset())
+}
+
+func newRookFollower(t *testing.T, cs *fake.Clientset, rcs *rookfake.Clientset) (*Follower, *capturedLogs, string) {
+	t.Helper()
 	dir := t.TempDir()
-	f := NewFollower(cs, dir)
+	f := NewFollower(cs, rcs, dir)
 	captured := &capturedLogs{}
 	f.logf = captured.logf
 	t.Cleanup(f.Stop)
@@ -762,10 +769,13 @@ func TestAwaitStopped(t *testing.T) {
 
 func TestStopWaits(t *testing.T) {
 	const ns = "rook-ceph"
+	ctx := context.Background()
 	cs := fake.NewClientset(testPod(ns, "mgr", nil, []testContainer{{name: "mgr", state: running}}))
-	f, captured, dir := newTestFollower(t, cs)
+	pool := readyPool(ns)
+	rcs := rookfake.NewSimpleClientset(pool)
+	f, captured, dir := newRookFollower(t, cs, rcs)
 
-	f.Watch(context.Background(), ns)
+	f.Watch(ctx, ns)
 	requireLogFile(t, logPath(dir, ns, "mgr", "mgr", 0), fakeLogs)
 
 	f.Stop()
@@ -777,9 +787,22 @@ func TestStopWaits(t *testing.T) {
 	createPod(t, cs, late)
 	restarted := testPod(ns, "mgr", nil, []testContainer{{name: "mgr", state: running, restarts: 1}})
 	restarted.Spec.Containers[0].Env = []corev1.EnvVar{{Name: "TOKEN", Value: storedValue}}
-	_, err := cs.CoreV1().Pods(ns).Update(context.Background(), restarted, metav1.UpdateOptions{})
+	_, err := cs.CoreV1().Pods(ns).Update(ctx, restarted, metav1.UpdateOptions{})
 	require.NoError(t, err)
-	_, err = cs.CoreV1().Secrets(ns).Create(context.Background(),
+	_, err = cs.CoreV1().ConfigMaps(ns).Create(ctx, &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "late"},
+		Data:       map[string]string{"token": storedValue},
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	_, err = cs.CoreV1().Events(ns).Create(ctx, &corev1.Event{
+		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "late"},
+		Message:    storedValue,
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	pool.Status.Phase = cephv1.ConditionFailure
+	_, err = rcs.CephV1().CephBlockPools(ns).Update(ctx, pool, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	_, err = cs.CoreV1().Secrets(ns).Create(ctx,
 		newSecret(ns, "late", map[string]string{"token": storedValue}), metav1.CreateOptions{})
 	require.NoError(t, err)
 	f.Watch(context.Background(), "other")

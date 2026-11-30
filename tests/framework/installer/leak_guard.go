@@ -24,7 +24,6 @@ import (
 	"time"
 
 	"github.com/pkg/errors"
-	rookclient "github.com/rook/rook/pkg/client/clientset/versioned"
 	"github.com/rook/rook/tests/framework/leakguard"
 	"github.com/rook/rook/tests/framework/utils"
 	"github.com/stretchr/testify/assert"
@@ -32,9 +31,9 @@ import (
 
 const (
 	leakGuardToolboxRetries = 3
-	// leakGuardPrepareTimeout bounds the snapshot and cephx reads before the
-	// teardown, so a stuck API call fails the guard instead of hanging the
-	// uninstall until the go test timeout loses the verdict.
+	// leakGuardPrepareTimeout bounds the cephx reads before the teardown, so a
+	// stuck API call fails the guard instead of hanging the uninstall until
+	// the go test timeout loses the verdict.
 	leakGuardPrepareTimeout = 5 * time.Minute
 )
 
@@ -74,7 +73,7 @@ func (h *CephInstaller) startLeakGuard() {
 	ctx, cancel := context.WithCancel(context.Background())
 	h.leakGuardCancel = cancel
 	// Start dedupes the namespaces, which are the same in the helm suite.
-	h.leakGuard = leakguard.Start(ctx, h.k8shelper.Clientset, dir, knownLeaks, h.settings.OperatorNamespace, h.settings.Namespace)
+	h.leakGuard = leakguard.Start(ctx, h.k8shelper.Clientset, h.k8shelper.RookClientset, dir, knownLeaks, h.settings.OperatorNamespace, h.settings.Namespace)
 	logger.Infof("leak guard capturing into %q", dir)
 }
 
@@ -98,7 +97,7 @@ func (h *CephInstaller) CheckLeaksNow(ctx context.Context, toolboxNamespaces ...
 	if h.leakGuard == nil {
 		return leakguard.Result{Err: errors.New("no leak guard is running")}
 	}
-	return h.leakGuard.CheckNow(ctx, h.k8shelper.RookClientset, h.leakGuardToolboxRunner(), toolboxNamespaces)
+	return h.leakGuard.CheckNow(ctx, h.leakGuardToolboxRunner(), toolboxNamespaces)
 }
 
 // leakGuardFailure describes a failed check in one line, pointing at the full
@@ -121,14 +120,14 @@ func (h *CephInstaller) prepareLeakCheck(toolboxNamespaces []string) (check func
 		return func() {}
 	}
 	h.leakGuard = nil
-	return prepareGuardCheck(h.T(), guard, h.leakGuardCancel, h.k8shelper.RookClientset, h.leakGuardToolboxRunner(), toolboxNamespaces)
+	return prepareGuardCheck(h.T(), guard, h.leakGuardCancel, h.leakGuardToolboxRunner(), toolboxNamespaces)
 }
 
-// prepareGuardCheck prepares guard through rcs and run, and returns its check,
-// which stops guard, logs its report, fails t on a failed result and calls
-// cancel. Should Prepare panic or end the goroutine, the check runs then, as
-// the caller never receives it.
-func prepareGuardCheck(t assert.TestingT, guard *leakguard.Guard, cancel context.CancelFunc, rcs rookclient.Interface, run leakguard.ToolboxRunner, toolboxNamespaces []string) (check func()) {
+// prepareGuardCheck prepares guard through run, and returns its check, which
+// stops guard, logs its report, fails t on a failed result and calls cancel.
+// Should Prepare panic or end the goroutine, the check runs then, as the
+// caller never receives it.
+func prepareGuardCheck(t assert.TestingT, guard *leakguard.Guard, cancel context.CancelFunc, run leakguard.ToolboxRunner, toolboxNamespaces []string) (check func()) {
 	check = func() {
 		defer cancel()
 		r := guard.Check()
@@ -145,7 +144,7 @@ func prepareGuardCheck(t assert.TestingT, guard *leakguard.Guard, cancel context
 	}()
 	ctx, cancelPrepare := context.WithTimeout(context.Background(), leakGuardPrepareTimeout)
 	defer cancelPrepare()
-	guard.Prepare(ctx, rcs, run, toolboxNamespaces)
+	guard.Prepare(ctx, run, toolboxNamespaces)
 	prepared = true
 	return check
 }

@@ -52,16 +52,15 @@ func ModeFromEnv() Mode {
 	return ModeFail
 }
 
-// Guard follows the container logs and pod specs of its namespaces from
-// Start, and on a check scans them, together with snapshots of the
-// namespaces, for the cluster's secrets: the cephx keys and every value of a
-// Secret in its namespaces since Start. Everything but the secrets is
-// captured under its directory.
+// Guard follows the container logs, pod specs, ConfigMaps, Events and Ceph
+// custom resource status of its namespaces from Start, and on a check scans
+// them for the cluster's secrets: the cephx keys and every value of a Secret
+// in its namespaces since Start. Everything but the secrets is captured under
+// its directory.
 type Guard struct {
 	// ctx bounds the following of every namespace, including those added
 	// after Start, so it is kept rather than scoped to a call.
 	ctx      context.Context
-	cs       kubernetes.Interface
 	dir      string
 	follower *Follower
 	registry Registry
@@ -88,16 +87,15 @@ type collection struct {
 	errs       []error
 }
 
-// Start follows the container logs and Secrets of namespaces until ctx is
-// done or the guard is checked with Check, capturing into dir. The findings
-// of known are reported but never fail; an invalid one, or one whose name an
-// earlier one has, is left out and fails every check.
-func Start(ctx context.Context, cs kubernetes.Interface, dir string, known []KnownLeak, namespaces ...string) *Guard {
+// Start follows namespaces through cs and rcs until ctx is done or the guard
+// is checked with Check, capturing into dir. The findings of known are
+// reported but never fail; an invalid one, or one whose name an earlier one
+// has, is left out and fails every check.
+func Start(ctx context.Context, cs kubernetes.Interface, rcs rookclient.Interface, dir string, known []KnownLeak, namespaces ...string) *Guard {
 	g := &Guard{
 		ctx:              ctx,
-		cs:               cs,
 		dir:              dir,
-		follower:         NewFollower(cs, dir),
+		follower:         NewFollower(cs, rcs, dir),
 		expected:         map[string]bool{},
 		expectedPatterns: map[string][]string{},
 	}
@@ -157,11 +155,10 @@ func (g *Guard) ExpectPattern(rule string, files ...string) {
 	g.expectedPatterns[rule] = append(g.expectedPatterns[rule], files...)
 }
 
-// Prepare reads what is gone once the cluster is torn down: it snapshots the
-// namespaces and reads the cephx keys through run in each of
-// toolboxNamespaces. Following goes on until Check.
-func (g *Guard) Prepare(ctx context.Context, rcs rookclient.Interface, run ToolboxRunner, toolboxNamespaces []string) {
-	c := g.collect(ctx, rcs, run, toolboxNamespaces)
+// Prepare reads what is gone once the cluster is torn down: the cephx keys,
+// through run in each of toolboxNamespaces. Following goes on until Check.
+func (g *Guard) Prepare(ctx context.Context, run ToolboxRunner, toolboxNamespaces []string) {
+	c := g.collect(ctx, run, toolboxNamespaces)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.prepared = &c
@@ -181,23 +178,17 @@ func (g *Guard) Check() Result {
 	return g.scan(*c)
 }
 
-// CheckNow snapshots the namespaces, reads the cephx keys through run in each
-// of toolboxNamespaces and scans what is captured so far as Check does, but
-// keeps following.
-func (g *Guard) CheckNow(ctx context.Context, rcs rookclient.Interface, run ToolboxRunner, toolboxNamespaces []string) Result {
-	return g.scan(g.collect(ctx, rcs, run, toolboxNamespaces))
+// CheckNow reads the cephx keys through run in each of toolboxNamespaces and
+// scans what is captured so far as Check does, but keeps following.
+func (g *Guard) CheckNow(ctx context.Context, run ToolboxRunner, toolboxNamespaces []string) Result {
+	return g.scan(g.collect(ctx, run, toolboxNamespaces))
 }
 
-// collect snapshots the namespaces and reads the cephx keys of each toolbox
-// namespace. Its emptyCephx lists the toolbox namespaces whose `ceph auth ls`
-// succeeded but held no key.
-func (g *Guard) collect(ctx context.Context, rcs rookclient.Interface, run ToolboxRunner, toolboxNamespaces []string) collection {
-	g.mu.Lock()
-	namespaces := slices.Clone(g.namespaces)
-	g.mu.Unlock()
-
+// collect reads the cephx keys of each toolbox namespace. Its emptyCephx
+// lists the toolbox namespaces whose `ceph auth ls` succeeded but held no
+// key.
+func (g *Guard) collect(ctx context.Context, run ToolboxRunner, toolboxNamespaces []string) collection {
 	var c collection
-	c.errs = append(c.errs, Snapshot(ctx, g.cs, rcs, namespaces, g.dir))
 	for _, ns := range slices.Compact(slices.Sorted(slices.Values(toolboxNamespaces))) {
 		cephx, err := CephxSecrets(ctx, run, ns)
 		if err == nil && searchable(cephx) == 0 {

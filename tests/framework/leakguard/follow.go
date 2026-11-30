@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/coreos/pkg/capnslog"
+	rookclient "github.com/rook/rook/pkg/client/clientset/versioned"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -46,13 +47,16 @@ var logger = capnslog.NewPackageLogger("github.com/rook/rook", "leakguard")
 const maxFollowerErrors = 10
 
 const (
-	// defaultSyncTimeout bounds how long Watch waits for the pods and Secrets
-	// already in a namespace to be listed.
+	// defaultSyncTimeout bounds how long Watch waits for the objects already
+	// in a namespace to be listed.
 	defaultSyncTimeout = 2 * time.Minute
 	// defaultStreamEndGrace bounds how long follow waits, once the stream of a
 	// running instance ends, for the pod status to show the instance stopped.
 	defaultStreamEndGrace = 30 * time.Second
 	streamEndPoll         = time.Second
+	// defaultCephKindPoll is how often a Ceph kind whose CRD is not installed
+	// is probed again.
+	defaultCephKindPoll = 5 * time.Second
 )
 
 // Follower copies the log of every container in the watched namespaces to
@@ -62,11 +66,14 @@ const (
 // kept.
 //
 // It also records the fields of each pod that specFields renders in
-// <dir>/specs/<namespace>_<pod>_<uid>.txt, appending those each update of the
-// pod adds, and keeps in memory every Secret value it sees in the watched
-// namespaces.
+// <dir>/specs/<namespace>_<pod>_<uid>.txt, and the data of each ConfigMap,
+// the message of each Event and the status of each Ceph custom resource in
+// <dir>/snapshots/<namespace>_<kind>_<name>.txt, appending the fields each
+// update of the object adds; the file of a deleted object is kept. It keeps
+// in memory every Secret value it sees in the watched namespaces.
 type Follower struct {
 	cs   kubernetes.Interface
+	rcs  rookclient.Interface
 	dir  string
 	logf func(format string, args ...any)
 
@@ -76,6 +83,7 @@ type Follower struct {
 
 	syncTimeout    time.Duration
 	streamEndGrace time.Duration
+	cephKindPoll   time.Duration
 
 	mu         sync.Mutex
 	stopped    bool
@@ -99,16 +107,20 @@ type followKey struct {
 	restarts  int32
 }
 
-func NewFollower(cs kubernetes.Interface, dir string) *Follower {
+// NewFollower returns a Follower that reads the cluster through cs and rcs
+// and captures into dir.
+func NewFollower(cs kubernetes.Interface, rcs rookclient.Interface, dir string) *Follower {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Follower{
 		cs:             cs,
+		rcs:            rcs,
 		dir:            dir,
 		logf:           logger.Warningf,
 		ctx:            ctx,
 		cancel:         cancel,
 		syncTimeout:    defaultSyncTimeout,
 		streamEndGrace: defaultStreamEndGrace,
+		cephKindPoll:   defaultCephKindPoll,
 		namespaces:     map[string]bool{},
 		followed:       map[followKey]bool{},
 		written:        map[string]map[string]bool{},
@@ -116,13 +128,16 @@ func NewFollower(cs kubernetes.Interface, dir string) *Follower {
 	}
 }
 
-// Watch follows the containers of the pods in namespace, and collects the
-// values of its Secrets, until ctx is done or Stop is called. It returns once
-// the pods and Secrets already in namespace have been seen, or earlier if ctx
-// is done; should they not be listed within the sync timeout, it records an
+// Watch follows the containers of the pods in namespace, collects the values
+// of its Secrets, and records its pod specs, ConfigMaps, Events and Ceph
+// custom resource status, until ctx is done or Stop is called. It returns
+// once the objects already in namespace have been seen, or earlier if ctx is
+// done; should they not be listed within the sync timeout, it records an
 // error and returns. A namespace that does not exist yet is not an error:
-// the pods and Secrets created in it later are seen. Watching a namespace
-// again, or after Stop, does nothing.
+// the objects created in it later are seen. A Ceph kind whose CRD is not
+// installed is neither waited for nor an error; it is probed again every
+// cephKindPoll and watched once installed. Watching a namespace again, or
+// after Stop, does nothing.
 func (f *Follower) Watch(ctx context.Context, namespace string) {
 	f.mu.Lock()
 	if f.stopped || f.namespaces[namespace] {
@@ -130,14 +145,22 @@ func (f *Follower) Watch(ctx context.Context, namespace string) {
 		return
 	}
 	f.namespaces[namespace] = true
-
 	nsCtx, cancel := context.WithCancel(f.ctx)
 	f.releases = append(f.releases, context.AfterFunc(ctx, cancel))
+	f.mu.Unlock()
 
-	podsSynced, err := f.watchPods(nsCtx, namespace)
-	var secretsSynced cache.InformerSynced
-	if err == nil {
-		secretsSynced, err = f.watchSecrets(nsCtx, namespace)
+	syncCtx, cancelSync := context.WithTimeout(nsCtx, f.syncTimeout)
+	defer cancelSync()
+	installed, missing := f.probeCephKinds(syncCtx, namespace, cephKinds)
+
+	var watches []watched
+	var err error
+	f.mu.Lock()
+	if !f.stopped {
+		watches, err = f.watchNamespace(nsCtx, namespace, installed)
+		if err == nil && len(missing) > 0 {
+			f.wg.Go(func() { f.watchCephKindsOnceInstalled(nsCtx, namespace, missing) })
+		}
 	}
 	f.mu.Unlock()
 	if err != nil {
@@ -145,21 +168,46 @@ func (f *Follower) Watch(ctx context.Context, namespace string) {
 		f.fail(fmt.Errorf("watching namespace %s: %w", namespace, err))
 		return
 	}
-
-	syncCtx, cancelSync := context.WithTimeout(nsCtx, f.syncTimeout)
-	defer cancelSync()
-	if !cache.WaitForCacheSync(syncCtx.Done(), podsSynced, secretsSynced) && nsCtx.Err() == nil {
-		f.fail(fmt.Errorf("watching namespace %s: its pods and Secrets were not listed within %s", namespace, f.syncTimeout))
-	}
+	f.awaitListed(syncCtx, nsCtx, namespace, watches)
 }
 
-// watchPods runs an informer on the pods of namespace until ctx is done;
+// watched is a running informer, named by what it lists.
+type watched struct {
+	what   string
+	synced cache.InformerSynced
+}
+
+// watchNamespace runs informers on the pods, Secrets, ConfigMaps and Events
+// of namespace, and on its resources of each of kinds, until ctx is done;
 // f.mu must be held.
-func (f *Follower) watchPods(ctx context.Context, namespace string) (cache.InformerSynced, error) {
-	informer := coreinformers.NewPodInformer(f.cs, namespace, 0, cache.Indexers{})
+func (f *Follower) watchNamespace(ctx context.Context, namespace string, kinds []cephKind) ([]watched, error) {
+	var watches []watched
+	for _, w := range []struct {
+		what     string
+		informer cache.SharedIndexInformer
+		seen     func(any)
+	}{
+		{"pods", coreinformers.NewPodInformer(f.cs, namespace, 0, cache.Indexers{}), func(obj any) { f.podSeen(ctx, obj) }},
+		{"Secrets", coreinformers.NewSecretInformer(f.cs, namespace, 0, cache.Indexers{}), f.secretSeen},
+		{"ConfigMaps", coreinformers.NewConfigMapInformer(f.cs, namespace, 0, cache.Indexers{}), recorder(f, "ConfigMap", configMapFields)},
+		{"Events", coreinformers.NewEventInformer(f.cs, namespace, 0, cache.Indexers{}), recorder(f, "Event", eventFields)},
+	} {
+		synced, err := f.run(ctx, w.informer, w.seen)
+		if err != nil {
+			return nil, err
+		}
+		watches = append(watches, watched{what: w.what, synced: synced})
+	}
+	ceph, err := f.watchCephKinds(ctx, namespace, kinds)
+	return append(watches, ceph...), err
+}
+
+// run runs informer until ctx is done, handing seen each object it adds or
+// updates; f.mu must be held.
+func (f *Follower) run(ctx context.Context, informer cache.SharedIndexInformer, seen func(any)) (cache.InformerSynced, error) {
 	registration, err := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
-		AddFunc:    func(obj any) { f.podSeen(ctx, obj) },
-		UpdateFunc: func(_, obj any) { f.podSeen(ctx, obj) },
+		AddFunc:    seen,
+		UpdateFunc: func(_, obj any) { seen(obj) },
 	})
 	if err != nil {
 		return nil, err
@@ -168,19 +216,29 @@ func (f *Follower) watchPods(ctx context.Context, namespace string) (cache.Infor
 	return registration.HasSynced, nil
 }
 
-// watchSecrets runs an informer on the Secrets of namespace until ctx is
-// done; f.mu must be held.
-func (f *Follower) watchSecrets(ctx context.Context, namespace string) (cache.InformerSynced, error) {
-	informer := coreinformers.NewSecretInformer(f.cs, namespace, 0, cache.Indexers{})
-	registration, err := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
-		AddFunc:    f.secretSeen,
-		UpdateFunc: func(_, obj any) { f.secretSeen(obj) },
-	})
-	if err != nil {
-		return nil, err
+// awaitListed waits until watches, which run until ctx is done, have listed
+// the objects of namespace. Should syncCtx be done first and ctx not, it
+// records an error naming those that have not.
+func (f *Follower) awaitListed(syncCtx, ctx context.Context, namespace string, watches []watched) {
+	synced := make([]cache.InformerSynced, 0, len(watches))
+	for _, w := range watches {
+		synced = append(synced, w.synced)
 	}
-	f.wg.Go(func() { informer.RunWithContext(ctx) })
-	return registration.HasSynced, nil
+	if cache.WaitForCacheSync(syncCtx.Done(), synced...) || ctx.Err() != nil {
+		return
+	}
+	var unlisted []string
+	for _, w := range watches {
+		if !w.synced() {
+			unlisted = append(unlisted, w.what)
+		}
+	}
+	if len(unlisted) == 0 {
+		// The deadline passed between two of WaitForCacheSync's polls,
+		// after the last watch had listed.
+		return
+	}
+	f.fail(fmt.Errorf("watching namespace %s: its %s were not listed within %s", namespace, strings.Join(unlisted, ", "), f.syncTimeout))
 }
 
 func (f *Follower) secretSeen(obj any) {
@@ -241,7 +299,7 @@ func (f *Follower) fail(err error) {
 }
 
 // Stop ends every watch and log stream and waits for them, after which no
-// log file is written.
+// capture file is written.
 func (f *Follower) Stop() {
 	f.mu.Lock()
 	f.stopped = true
