@@ -98,10 +98,9 @@ below), and reads the cephx keys from the toolbox before the teardown.
 After the uninstall it scans everything captured for those values (exact match) and for credential
 patterns (with [betterleaks](https://github.com/betterleaks/betterleaks)).
 
-An exact-match finding fails the test, unless `LEAK_GUARD_MODE=report` is set, which only reports
-it. Pattern findings are only reported. The test fails in either mode if the guard captured no
-container log, collected no secret from the cluster, found no cephx keys in the toolbox of a
-namespace, or hit an error.
+An exact-match or pattern finding fails the test, unless `LEAK_GUARD_MODE=report` is set, which
+only reports it. The test fails in either mode if the guard captured no container log, collected no
+secret from the cluster, found no cephx keys in the toolbox of a namespace, or hit an error.
 
 The evidence is under `tests/integration/_output/tests/leakguard-<test>/`, which CI uploads as the
 job artifact on failure:
@@ -122,18 +121,23 @@ that expires during the teardown loses the verdict.
 To investigate a finding, open the named file at the named line and decide whether the value is
 really a secret or an identifier. A value that is public by design, such as the cluster FSID, or
 that only identifies a credential, such as an S3 access key ID, is listed in `k8sSecretKeysSkipped`
-in [sources.go](https://github.com/rook/rook/blob/master/tests/framework/leakguard/sources.go).
-That list applies to the key in every Secret, so read its comment before adding to it.
+in [sources.go](https://github.com/rook/rook/blob/master/tests/framework/leakguard/sources.go). That
+list applies to the key in every Secret, so read its comment before adding to it. A pattern finding
+on a value that is not a secret is excluded by the `filter` in
+[betterleaks.toml](https://github.com/rook/rook/blob/master/tests/framework/leakguard/betterleaks.toml),
+keyed on the rule, the shape of the value and the text around it. Never exclude a whole line, which
+a real secret can share.
 
 A real leak that the change exposing it cannot fix, such as one in Ceph, can be listed as a known
 leak in `knownLeaks` in
 [known_leaks.go](https://github.com/rook/rook/blob/master/tests/framework/installer/known_leaks.go).
-An entry matches a finding by the name of the secret, the file, and constant text on the line. Its
-findings do not fail the test, but the report and `findings.txt` still list them under the entry's
-name and reason. The report also lists each entry that matched nothing in that test as unused. A
-suite that never exercises an entry's leak, such as one without RGW users or keystone, lists it as
-unused on every run, so an entry is stale only once no suite uses it; remove it then. A new entry
-must name the leak it covers and say in its reason where the leak comes from.
+An entry matches a finding by the name of the secret, or the rule of a pattern finding, the file,
+and constant text on the line. Its findings do not fail the test, but the report and `findings.txt`
+still list them under the entry's name and reason. The report also lists each entry that matched
+nothing in that test as unused. A suite that never exercises an entry's leak, such as one without
+RGW users or keystone, lists it as unused on every run, so an entry is stale only once no suite uses
+it; remove it then. A new entry must name the leak it covers and say in its reason where the leak
+comes from.
 
 ## Assertions
 

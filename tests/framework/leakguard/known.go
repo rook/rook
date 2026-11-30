@@ -29,10 +29,11 @@ import (
 	"slices"
 )
 
-// KnownLeak is a leak that cannot be fixed yet, whose exact-match findings
-// are reported but never fail. A finding is the leak's when its What matches
-// one of What, its file matches File, and its line holds every marker of one
-// of Markers. What and File are path.Match patterns.
+// KnownLeak is a leak that cannot be fixed yet, whose findings are reported
+// but never fail. A finding is the leak's when its What matches one of What,
+// its file matches File, and its line holds every marker of one of Markers.
+// What matches a secret's name for an exact-match finding and a rule ID for
+// a pattern finding. What and File are path.Match patterns.
 type KnownLeak struct {
 	Name string
 	// Reason says what leaks and where it comes from, never the value.
@@ -85,7 +86,7 @@ func (k KnownLeak) Matches(f Finding, line []byte) bool {
 	return k.locates(f) && k.marks(line)
 }
 
-// locates reports whether f is of one of k's secrets in one of k's files.
+// locates reports whether f is of one of k's secrets or rules in k's files.
 func (k KnownLeak) locates(f Finding) bool {
 	if ok, _ := path.Match(k.File, f.Location.File); !ok {
 		return false
@@ -114,7 +115,7 @@ func holdsAll(line []byte, markers []string) bool {
 	return true
 }
 
-// KnownFinding is an exact-match finding of the known leak named Leak.
+// KnownFinding is a finding of the known leak named Leak.
 type KnownFinding struct {
 	Finding
 	Leak string
@@ -123,7 +124,7 @@ type KnownFinding struct {
 // matchKnown splits findings into those of no known leak and those of one,
 // reading the line of each finding a known leak locates from the capture to
 // test its markers. A finding whose line was not read is of no known leak.
-func (g *Guard) matchKnown(findings []Finding) (exact []Finding, known []KnownFinding, err error) {
+func (g *Guard) matchKnown(findings []Finding) (unknown []Finding, known []KnownFinding, err error) {
 	// byFile maps a file to the line numbers of its findings a known leak
 	// locates, and each line number to the indexes of those findings.
 	byFile := map[string]map[int][]int{}
@@ -153,12 +154,12 @@ func (g *Guard) matchKnown(findings []Finding) (exact []Finding, known []KnownFi
 
 	for i, f := range findings {
 		if leakOf[i] == "" {
-			exact = append(exact, f)
+			unknown = append(unknown, f)
 			continue
 		}
 		known = append(known, KnownFinding{Finding: f, Leak: leakOf[i]})
 	}
-	return exact, known, errors.Join(errs...)
+	return unknown, known, errors.Join(errs...)
 }
 
 // eachLine calls fn with each index byLine holds for a line of the file at

@@ -21,6 +21,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -121,7 +122,11 @@ func TestKnownLeakNeedsWhatFileAndMarkers(t *testing.T) {
 }
 
 func TestKnownFindingsNeverFail(t *testing.T) {
-	g, dir := startKnownGuard(t, fake.NewClientset(runningPod("mon")), []KnownLeak{rgwAccessLog}, guardNS)
+	// The set_mon_vals line also matches betterleaks' generic-password rule,
+	// so the leak names that rule as well.
+	leak := rgwAccessLog
+	leak.What = append(slices.Clone(rgwAccessLog.What), "generic-password")
+	g, dir := startKnownGuard(t, fake.NewClientset(runningPod("mon")), []KnownLeak{leak}, guardNS)
 	g.Register("rgw-key", knownValue)
 	requireLogFile(t, logPath(dir, guardNS, "mon", "main", 0), fakeLogs)
 	writeCapture(t, dir, rgwLog, rgwLogLines[0], rgwLogLines[3])
@@ -130,7 +135,15 @@ func TestKnownFindingsNeverFail(t *testing.T) {
 
 	require.NoError(t, r.Err)
 	assert.Empty(t, r.Exact)
-	assert.Equal(t, knownAt(rgwAccessLog.Name, sourceRegistered+"/rgw-key", rgwLog, 1, 2), r.Known)
+	assert.Empty(t, r.Pattern, "the pattern findings on the leak's lines are the leak's too")
+	var exactKnown []KnownFinding
+	for _, k := range r.Known {
+		if k.What != "generic-password" {
+			exactKnown = append(exactKnown, k)
+		}
+	}
+	assert.Equal(t, knownAt(leak.Name, sourceRegistered+"/rgw-key", rgwLog, 1, 2), exactKnown)
+	assert.Greater(t, len(r.Known), len(exactKnown), "the generic-password finding must be known, not dropped")
 	assert.False(t, r.Failed(ModeFail))
 	assert.False(t, r.Failed(ModeReport))
 }
@@ -199,7 +212,7 @@ known-leak findings, reported only: 5
       at logs/o.log:1
 unused known leaks, reported only: 1
   unused-leak
-pattern findings, reported only: 0
+pattern findings, failing unless LEAK_GUARD_MODE=report: 0
 every finding is listed in /out/findings.txt
 `, r.Report())
 	assert.Contains(t, r.render(-1), "      at logs/r.log:4\n")

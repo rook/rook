@@ -435,11 +435,11 @@ func (s *SmokeSuite) TestCreateRBDMirrorClient() {
 	require.NoError(s.T(), err)
 }
 
-// TestLeakGuardSelfTest leaks a registered secret and an unregistered
-// cephx-shaped key into a pod's log on purpose, and requires the leak guard to
-// find the first by exact match and the second by pattern there. It then
-// expects the exact-match finding so that the check at teardown does not fail
-// the suite on it; pattern findings never fail.
+// TestLeakGuardSelfTest proves the leak guard works by leaking two values from
+// a pod on purpose, into its log and its spec: a registered secret, which the
+// guard must find by exact match, and an unregistered cephx-shaped key, which
+// it must find by pattern. Once both are found, they are marked expected, so
+// the check at teardown does not fail the suite on the leak the test made.
 func (s *SmokeSuite) TestLeakGuardSelfTest() {
 	const (
 		name         = "leakguard-self-test"
@@ -457,6 +457,8 @@ func (s *SmokeSuite) TestLeakGuardSelfTest() {
 	value := hex.EncodeToString(raw)
 	guard.Register(name, value)
 	defer guard.Expect(name)
+	logPrefix := fmt.Sprintf("logs/%s_%s_%s_", namespace, name, container)
+	defer guard.ExpectPattern(cephxKeyRule, logPrefix+"*", fmt.Sprintf("specs/%s_%s.txt", namespace, name))
 	cephxKey, err := cephxShapedKey()
 	require.NoError(s.T(), err)
 
@@ -493,7 +495,6 @@ func (s *SmokeSuite) TestLeakGuardSelfTest() {
 
 	// The pod completing does not mean its log has been followed yet.
 	what := "registered/" + name
-	logPrefix := fmt.Sprintf("logs/%s_%s_%s_", namespace, name, container)
 	found := func(findings []leakguard.Finding, want string) bool {
 		return slices.ContainsFunc(findings, func(f leakguard.Finding) bool {
 			return f.What == want && strings.HasPrefix(f.Location.File, logPrefix)
