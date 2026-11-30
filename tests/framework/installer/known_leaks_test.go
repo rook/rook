@@ -37,9 +37,9 @@ func TestKnownLeaksAreValid(t *testing.T) {
 // on, with VALUE in place of each secret and the fields after it shortened.
 func TestKnownLeaksMatchTheirEvidence(t *testing.T) {
 	const (
-		rgwLog      = "logs/object-ns_rook-ceph-rgw-sharedstore-a-79b6f44759-rzvqh_rgw_0.log"
-		keystoneLog = "logs/keystoneauth-ns_rook-ceph-rgw-default-a-569dfc54f5-4pvqm_rgw_0.log"
-		cleanupSpec = "specs/smoke-ns_cluster-cleanup-job-kind-control-plane-s547l.txt"
+		rgwLog      = "logs/object-ns_rook-ceph-rgw-sharedstore-a-79b6f44759-rzvqh_5c3e1f7a-2b4d-4e8f-9a1c-6d7e8f9a0b1c_rgw_0.log"
+		keystoneLog = "logs/keystoneauth-ns_rook-ceph-rgw-default-a-569dfc54f5-4pvqm_8a9b0c1d-3e4f-4a5b-8c6d-7e8f9a0b1c2d_rgw_0.log"
+		cleanupSpec = "specs/smoke-ns_cluster-cleanup-job-kind-control-plane-s547l_0f1e2d3c-4b5a-4968-8776-a5b4c3d2e1f0.txt"
 	)
 	tests := []struct {
 		name string
@@ -99,7 +99,7 @@ func TestKnownLeaksMatchTheirEvidence(t *testing.T) {
 		{
 			name: "keypairs in an operator log",
 			what: "k8s-secret/smoke-ns/rook-ceph-object-user-store-user:SecretKey",
-			file: "logs/smoke-system_rook-ceph-operator-7fb49fdb4f-bj6r9_rook-ceph-operator_0.log",
+			file: "logs/smoke-system_rook-ceph-operator-7fb49fdb4f-bj6r9_d4c3b2a1-9f8e-4d7c-b6a5-0e1f2a3b4c5d_rook-ceph-operator_0.log",
 			line: `2026-11-21 16:02:12.800171 D | ceph-object-store-user-controller: [smoke-ns/user] reducing user "user" keypairs to [{user a VALUE    <nil>}]`,
 		},
 		{

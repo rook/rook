@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -81,8 +82,13 @@ func (c testContainer) status() corev1.ContainerStatus {
 	return s
 }
 
+// testUID is the UID testPod gives the pod named name.
+func testUID(name string) types.UID {
+	return types.UID("uid-" + name)
+}
+
 func testPod(ns, name string, initContainers, containers []testContainer) *corev1.Pod {
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name}}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name, UID: testUID(name)}}
 	for _, c := range initContainers {
 		pod.Spec.InitContainers = append(pod.Spec.InitContainers, corev1.Container{Name: c.name})
 		pod.Status.InitContainerStatuses = append(pod.Status.InitContainerStatuses, c.status())
@@ -121,8 +127,13 @@ func newTestFollower(t *testing.T, cs *fake.Clientset) (*Follower, *capturedLogs
 	return f, captured, dir
 }
 
+// logPath is the log file of a container of the pod testPod names pod.
 func logPath(dir, ns, pod, container string, restarts int) string {
-	return filepath.Join(dir, "logs", fmt.Sprintf("%s_%s_%s_%d.log", ns, pod, container, restarts))
+	return uidLogPath(dir, ns, pod, testUID(pod), container, restarts)
+}
+
+func uidLogPath(dir, ns, pod string, uid types.UID, container string, restarts int) string {
+	return filepath.Join(dir, "logs", fmt.Sprintf("%s_%s_%s_%s_%d.log", ns, pod, uid, container, restarts))
 }
 
 func requireLogFile(t *testing.T, path, want string) {
@@ -131,6 +142,13 @@ func requireLogFile(t *testing.T, path, want string) {
 		got, err := os.ReadFile(path)
 		return err == nil && string(got) == want
 	}, waitFor, pollTick, "%s never held %q", path, want)
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	got, err := os.ReadFile(path)
+	require.NoError(t, err)
+	return string(got)
 }
 
 func createPod(t *testing.T, cs *fake.Clientset, pod *corev1.Pod) {
@@ -145,19 +163,21 @@ func updatePodStatus(t *testing.T, cs *fake.Clientset, pod *corev1.Pod) {
 	require.NoError(t, err)
 }
 
-func listLogDir(t *testing.T, dir string) map[string]int64 {
+// listCaptured returns the size of every file under dir by its path.
+func listCaptured(t *testing.T, dir string) map[string]int64 {
 	t.Helper()
-	entries, err := os.ReadDir(filepath.Join(dir, "logs"))
-	if errors.Is(err, os.ErrNotExist) {
-		return map[string]int64{}
-	}
-	require.NoError(t, err)
-	files := make(map[string]int64, len(entries))
-	for _, e := range entries {
+	files := map[string]int64{}
+	require.NoError(t, filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
+		if err != nil || e.IsDir() {
+			return err
+		}
 		info, err := e.Info()
-		require.NoError(t, err)
-		files[e.Name()] = info.Size()
-	}
+		if err != nil {
+			return err
+		}
+		files[path] = info.Size()
+		return nil
+	}))
 	return files
 }
 
@@ -398,36 +418,52 @@ func TestFollowerCapsRecordedErrors(t *testing.T) {
 	assert.Equal(t, fmt.Sprintf("%d more follower errors", extra), lines[maxFollowerErrors])
 }
 
-func specPath(dir, ns, pod string) string {
-	return filepath.Join(dir, "specs", fmt.Sprintf("%s_%s.txt", ns, pod))
+func specPath(dir, ns, pod string, uid types.UID) string {
+	return filepath.Join(dir, "specs", fmt.Sprintf("%s_%s_%s.txt", ns, pod, uid))
 }
 
-// specPod is a pod with command, args and env in each kind of container.
+func execAction(command ...string) *corev1.ExecAction {
+	return &corev1.ExecAction{Command: command}
+}
+
+func httpGetAction(name, value string) *corev1.HTTPGetAction {
+	return &corev1.HTTPGetAction{HTTPHeaders: []corev1.HTTPHeader{{Name: name, Value: value}}}
+}
+
+// specPod is a pod with value in every kind of field specFields renders. Only
+// its regular container has probes and lifecycle hooks, as the API allows,
+// and it has no ephemeral container, which only an update can add.
 func specPod(uid types.UID, value string) *corev1.Pod {
 	pod := testPod("rook-ceph", "cleanup",
 		[]testContainer{{name: "setup", state: terminated}},
 		[]testContainer{{name: "main", state: running}})
 	pod.UID = uid
+	pod.Annotations = map[string]string{"example.com/token": value, "example.com/owner": "storage"}
 	pod.Spec.InitContainers[0].Command = []string{"/bin/sh", "-c"}
 	pod.Spec.InitContainers[0].Args = []string{"echo " + value}
-	pod.Spec.Containers[0].Args = []string{"--secret", value}
-	pod.Spec.Containers[0].Env = []corev1.EnvVar{
+	main := &pod.Spec.Containers[0]
+	main.Args = []string{"--secret", value}
+	main.Env = []corev1.EnvVar{
 		{Name: "ROOK_MON_SECRET", Value: value},
 		{Name: "FROM_SECRET", ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
 			LocalObjectReference: corev1.LocalObjectReference{Name: "creds"}, Key: "token",
 		}}},
 		{Name: "MULTI", Value: "first\nsecond\n"},
 	}
-	pod.Spec.EphemeralContainers = []corev1.EphemeralContainer{{EphemeralContainerCommon: corev1.EphemeralContainerCommon{
-		Name:    "debug",
-		Command: []string{"sleep"},
-		Env:     []corev1.EnvVar{{Name: "DEBUG_TOKEN", Value: value}},
-	}}}
+	main.LivenessProbe = &corev1.Probe{ProbeHandler: corev1.ProbeHandler{Exec: execAction("ceph", "--key", value)}}
+	main.ReadinessProbe = &corev1.Probe{ProbeHandler: corev1.ProbeHandler{HTTPGet: httpGetAction("Authorization", "Bearer "+value)}}
+	main.StartupProbe = &corev1.Probe{ProbeHandler: corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{}}}
+	main.Lifecycle = &corev1.Lifecycle{
+		PostStart: &corev1.LifecycleHandler{Exec: execAction("register", value)},
+		PreStop:   &corev1.LifecycleHandler{HTTPGet: httpGetAction("X-Token", value)},
+	}
 	return pod
 }
 
 func specFile(value string) string {
-	return `initContainers.setup.command[0]: /bin/sh
+	return `metadata.annotations.example.com/owner: storage
+metadata.annotations.example.com/token: ` + value + `
+initContainers.setup.command[0]: /bin/sh
 initContainers.setup.command[1]: -c
 initContainers.setup.args[0]: echo ` + value + `
 containers.main.args[0]: --secret
@@ -435,30 +471,48 @@ containers.main.args[1]: ` + value + `
 containers.main.env.ROOK_MON_SECRET: ` + value + `
 containers.main.env.MULTI: first
 second
-ephemeralContainers.debug.command[0]: sleep
-ephemeralContainers.debug.env.DEBUG_TOKEN: ` + value + `
+containers.main.livenessProbe.exec.command[0]: ceph
+containers.main.livenessProbe.exec.command[1]: --key
+containers.main.livenessProbe.exec.command[2]: ` + value + `
+containers.main.readinessProbe.httpGet.httpHeaders.Authorization: Bearer ` + value + `
+containers.main.lifecycle.postStart.exec.command[0]: register
+containers.main.lifecycle.postStart.exec.command[1]: ` + value + `
+containers.main.lifecycle.preStop.httpGet.httpHeaders.X-Token: ` + value + `
 `
 }
 
-func TestFollowerWritesPodSpecOncePerUID(t *testing.T) {
-	const ns = "rook-ceph"
-	cs := fake.NewClientset(specPod("uid-1", "first-literal"))
+func TestFollowerAppendsWhatPodUpdatesAdd(t *testing.T) {
+	const (
+		ns    = "rook-ceph"
+		value = "a-spec-literal"
+	)
+	ctx := context.Background()
+	cs := fake.NewClientset(specPod("uid-1", value))
 	f, captured, dir := newTestFollower(t, cs)
-	path := specPath(dir, ns, "cleanup")
+	path := specPath(dir, ns, "cleanup", "uid-1")
 
-	f.Watch(context.Background(), ns)
-	requireLogFile(t, path, specFile("first-literal"))
+	f.Watch(ctx, ns)
+	requireLogFile(t, path, specFile(value))
 
-	restarted := specPod("uid-1", "first-literal")
+	// The spec is written before the log of the restarted instance is
+	// followed, so once that log exists the update has been handled.
+	restarted := specPod("uid-1", value)
 	restarted.Status.ContainerStatuses[0].RestartCount = 1
 	updatePodStatus(t, cs, restarted)
-	requireLogFile(t, logPath(dir, ns, "cleanup", "main", 1), fakeLogs)
-	requireLogFile(t, path, specFile("first-literal"))
+	requireLogFile(t, uidLogPath(dir, ns, "cleanup", "uid-1", "main", 1), fakeLogs)
+	assert.Equal(t, specFile(value), readFile(t, path), "an update that changes no field appends nothing")
 
-	// A pod recreated under the same name is appended, as its logs are.
-	require.NoError(t, cs.CoreV1().Pods(ns).Delete(context.Background(), "cleanup", metav1.DeleteOptions{}))
-	createPod(t, cs, specPod("uid-2", "second-literal"))
-	requireLogFile(t, path, specFile("first-literal")+specFile("second-literal"))
+	debugged := restarted.DeepCopy()
+	debugged.Spec.EphemeralContainers = []corev1.EphemeralContainer{{EphemeralContainerCommon: corev1.EphemeralContainerCommon{
+		Name:    "debug",
+		Command: []string{"sleep"},
+		Env:     []corev1.EnvVar{{Name: "DEBUG_TOKEN", Value: "a-debug-literal"}},
+	}}}
+	_, err := cs.CoreV1().Pods(ns).UpdateEphemeralContainers(ctx, "cleanup", debugged, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	requireLogFile(t, path, specFile(value)+`ephemeralContainers.debug.command[0]: sleep
+ephemeralContainers.debug.env.DEBUG_TOKEN: a-debug-literal
+`)
 	f.Stop()
 
 	for p, mode := range map[string]os.FileMode{path: 0o600, filepath.Dir(path): 0o700 | os.ModeDir} {
@@ -466,6 +520,28 @@ func TestFollowerWritesPodSpecOncePerUID(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, mode, info.Mode(), p)
 	}
+	require.NoError(t, f.Err())
+	assert.Empty(t, captured.get())
+}
+
+func TestFollowerSeparatesPodsOfOneName(t *testing.T) {
+	const ns = "rook-ceph"
+	cs := fake.NewClientset(specPod("uid-1", "a-first-literal"))
+	f, captured, dir := newTestFollower(t, cs)
+
+	f.Watch(context.Background(), ns)
+	requireLogFile(t, specPath(dir, ns, "cleanup", "uid-1"), specFile("a-first-literal"))
+	requireLogFile(t, uidLogPath(dir, ns, "cleanup", "uid-1", "main", 0), fakeLogs)
+
+	require.NoError(t, cs.CoreV1().Pods(ns).Delete(context.Background(), "cleanup", metav1.DeleteOptions{}))
+	createPod(t, cs, specPod("uid-2", "a-second-literal"))
+	requireLogFile(t, specPath(dir, ns, "cleanup", "uid-2"), specFile("a-second-literal"))
+	requireLogFile(t, uidLogPath(dir, ns, "cleanup", "uid-2", "main", 0), fakeLogs)
+	f.Stop()
+
+	assert.Equal(t, specFile("a-first-literal"), readFile(t, specPath(dir, ns, "cleanup", "uid-1")))
+	assert.Equal(t, fakeLogs, readFile(t, uidLogPath(dir, ns, "cleanup", "uid-1", "main", 0)))
+	assert.Equal(t, 4, f.Started(), "the init and main containers of each pod")
 	require.NoError(t, f.Err())
 	assert.Empty(t, captured.get())
 }
@@ -481,7 +557,7 @@ func TestFollowerWritesSpecOfPodBeingDeleted(t *testing.T) {
 
 	f.Watch(context.Background(), ns)
 	createPod(t, cs, pod)
-	requireLogFile(t, specPath(dir, ns, "cleanup"), specFile("deleted-literal"))
+	requireLogFile(t, specPath(dir, ns, "cleanup", "uid-1"), specFile("deleted-literal"))
 	f.Stop()
 
 	assert.Equal(t, 0, f.Started())
@@ -638,7 +714,7 @@ func TestFollowerReportsStreamEndedWhileRunning(t *testing.T) {
 
 func TestAwaitStopped(t *testing.T) {
 	const ns = "rook-ceph"
-	key := followKey{namespace: ns, pod: "mon", container: "mon"}
+	key := followKey{uid: testUID("mon"), namespace: ns, pod: "mon", container: "mon"}
 	runningMon := func() *corev1.Pod {
 		return testPod(ns, "mon", nil, []testContainer{{name: "mon", state: running}})
 	}
@@ -694,11 +770,16 @@ func TestStopWaits(t *testing.T) {
 
 	f.Stop()
 	started := f.Started()
-	before := listLogDir(t, dir)
+	before := listCaptured(t, dir)
 
-	createPod(t, cs, testPod(ns, "late", nil, []testContainer{{name: "late", state: running}}))
-	updatePodStatus(t, cs, testPod(ns, "mgr", nil, []testContainer{{name: "mgr", state: running, restarts: 1}}))
-	_, err := cs.CoreV1().Secrets(ns).Create(context.Background(),
+	late := testPod(ns, "late", nil, []testContainer{{name: "late", state: running}})
+	late.Spec.Containers[0].Env = []corev1.EnvVar{{Name: "TOKEN", Value: storedValue}}
+	createPod(t, cs, late)
+	restarted := testPod(ns, "mgr", nil, []testContainer{{name: "mgr", state: running, restarts: 1}})
+	restarted.Spec.Containers[0].Env = []corev1.EnvVar{{Name: "TOKEN", Value: storedValue}}
+	_, err := cs.CoreV1().Pods(ns).Update(context.Background(), restarted, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	_, err = cs.CoreV1().Secrets(ns).Create(context.Background(),
 		newSecret(ns, "late", map[string]string{"token": storedValue}), metav1.CreateOptions{})
 	require.NoError(t, err)
 	f.Watch(context.Background(), "other")
@@ -711,8 +792,7 @@ func TestStopWaits(t *testing.T) {
 	// stray goroutine time to act.
 	time.Sleep(200 * time.Millisecond)
 	assert.Equal(t, started, f.Started())
-	assert.Equal(t, before, listLogDir(t, dir))
-	assert.NoFileExists(t, specPath(dir, ns, "late"))
+	assert.Equal(t, before, listCaptured(t, dir), "nothing is written after Stop")
 	assert.Empty(t, secretNames(f.Secrets()))
 	assert.Empty(t, captured.get())
 }

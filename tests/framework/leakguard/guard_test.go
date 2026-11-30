@@ -109,21 +109,21 @@ func TestGuardEndToEnd(t *testing.T) {
 	require.Len(t, r.Exact, 1)
 	assert.Equal(t, NewExactMatch(nil).Name(), r.Exact[0].Detector)
 	assert.Equal(t, sourceRegistered+"/planted", r.Exact[0].What)
-	assert.Equal(t, Location{File: "logs/rook-ceph_osd-prepare_main_0.log", Line: 1}, r.Exact[0].Location)
+	assert.Equal(t, Location{File: "logs/rook-ceph_osd-prepare_uid-osd-prepare_main_0.log", Line: 1}, r.Exact[0].Location)
 	assert.Empty(t, r.Pattern)
 	assert.True(t, r.Failed(ModeFail))
 	assert.False(t, r.Failed(ModeReport))
 
 	report := r.Report()
 	assert.Contains(t, report, "registered/planted")
-	assert.Contains(t, report, "logs/rook-ceph_osd-prepare_main_0.log:1")
+	assert.Contains(t, report, "logs/rook-ceph_osd-prepare_uid-osd-prepare_main_0.log:1")
 	findingsFile := filepath.Join(dir, "findings.txt")
 	assert.Equal(t, findingsFile, r.FindingsFile)
 	assert.Contains(t, report, "every finding is listed in "+findingsFile)
 	written, err := os.ReadFile(findingsFile)
 	require.NoError(t, err)
 	assert.Contains(t, string(written), "registered/planted")
-	assert.Contains(t, string(written), "logs/rook-ceph_osd-prepare_main_0.log:1")
+	assert.Contains(t, string(written), "logs/rook-ceph_osd-prepare_uid-osd-prepare_main_0.log:1")
 	for _, value := range []string{fakeLogs, storedValue, osd0Key, adminKey, lockboxKey} {
 		assert.NotContains(t, report, value)
 		assert.NotContains(t, string(written), value)
@@ -368,7 +368,7 @@ func TestGuardFollowsAddedNamespace(t *testing.T) {
 
 	require.NoError(t, r.Err)
 	require.Equal(t, []string{"k8s-secret/external/creds:token"}, findingNames(r.Exact))
-	assert.Equal(t, Location{File: "specs/external_mon.txt", Line: 1}, r.Exact[0].Location)
+	assert.Equal(t, Location{File: "specs/external_mon_uid-mon.txt", Line: 1}, r.Exact[0].Location)
 }
 
 // teardownToolbox is a toolbox that runs until gone is called, as the
@@ -452,7 +452,7 @@ func TestGuardCheckScansWhatRanAfterPrepare(t *testing.T) {
 	assert.Equal(t, 2, r.Followers)
 	assert.Equal(t, 5, r.ClusterSecrets, "3 cephx keys, 2 values of one Kubernetes Secret")
 	require.Equal(t, []string{"k8s-secret/rook-ceph/rotated:token"}, findingNames(r.Exact))
-	assert.Equal(t, Location{File: "specs/rook-ceph_cleanup.txt", Line: 1}, r.Exact[0].Location)
+	assert.Equal(t, Location{File: "specs/rook-ceph_cleanup_uid-cleanup.txt", Line: 1}, r.Exact[0].Location)
 	for _, value := range []string{first, second} {
 		assert.NotContains(t, r.Report(), value)
 	}
@@ -498,7 +498,7 @@ func TestGuardScansPodSpecs(t *testing.T) {
 	require.NoError(t, r.Err)
 	require.Len(t, r.Exact, 1)
 	assert.Equal(t, "k8s-secret/rook-ceph/creds:token", r.Exact[0].What)
-	assert.Equal(t, Location{File: "specs/rook-ceph_cleanup.txt", Line: 1}, r.Exact[0].Location)
+	assert.Equal(t, Location{File: "specs/rook-ceph_cleanup_uid-cleanup.txt", Line: 1}, r.Exact[0].Location)
 	assert.NotContains(t, r.Report(), storedValue)
 }
 
