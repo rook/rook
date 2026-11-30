@@ -98,6 +98,19 @@ func fakeRealmSecretKey(seed byte) string {
 	return base64.RawURLEncoding.EncodeToString(raw)
 }
 
+// fakeRealmAccessKey returns an access key ID in the shape Rook generates for
+// a realm: 14 bytes, unpadded base64url encoded to 19 characters.
+func fakeRealmAccessKey(seed byte) string {
+	sum := sha256.Sum256([]byte{seed})
+	return base64.RawURLEncoding.EncodeToString(sum[:14])
+}
+
+// fakeUID returns a UID in the shape of a Kubernetes object's.
+func fakeUID(seed byte) string {
+	sum := sha256.Sum256([]byte{seed})
+	return fmt.Sprintf("%x-%x-%x-%x-%x", sum[0:4], sum[4:6], sum[6:8], sum[8:10], sum[10:16])
+}
+
 const (
 	s3SecretKeyRule = "rook-s3-secret-key" //nolint:gosec // a rule ID, not a credential
 	// rgwAccessLogPrefix and radosgwAdminPrefix begin an RGW beast access log
@@ -138,10 +151,15 @@ func TestFakeS3KeyShape(t *testing.T) {
 	assert.Regexp(t, `^[A-Za-z0-9]{40}$`, fakeS3SecretKey(1))
 	assert.NotEqual(t, fakeS3SecretKey(1), fakeS3SecretKey(2))
 	assert.Regexp(t, `^[A-Z0-9]{20}$`, fakeS3AccessKey(1))
+	assert.Regexp(t, `^[A-Za-z0-9_-]{19}$`, fakeRealmAccessKey(1))
 
 	realm := fakeRealmSecretKey(1)
 	assert.Regexp(t, `^[A-Za-z0-9_-]{38}$`, realm)
 	assert.Contains(t, realm, "-_")
+}
+
+func TestFakeUIDShape(t *testing.T) {
+	assert.Regexp(t, `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`, fakeUID(1))
 }
 
 func TestFakeCephxKeyShape(t *testing.T) {
@@ -421,6 +439,62 @@ func TestBetterleaksS3SecretKeyIgnores(t *testing.T) {
 			require.NoError(t, err)
 
 			assert.NotContains(t, ruleIDs(findings), s3SecretKeyRule)
+		})
+	}
+}
+
+// credentialHash stands for the SHA-256 of an EC2 access key ID, by which
+// keystone names a credential.
+var credentialHash = fmt.Sprintf("%x", sha256.Sum256([]byte("an EC2 access key ID")))
+
+func TestBetterleaksIgnoresNonSecrets(t *testing.T) {
+	claim := fakeUID(1)
+	volume := "pvc-" + claim
+	tests := []struct{ name, line string }{
+		{"provisioner retrying a claim", `I1121 15:59:24.111082       1 controller.go:986] "Retrying syncing claim" key="` + claim + `" failures=3`},
+		{"provisioner retrying a claim below the threshold", `I1121 15:59:24.111082       1 controller.go:989] "Retrying syncing claim because failures < threshold" key="` + claim + `" failures=3 threshold=15`},
+		{"provisioner giving up on a claim", `E1121 15:59:24.111082       1 controller.go:992] "Giving up syncing claim because failures >= threshold" key="` + claim + `" failures=15 threshold=15`},
+		{"provisioner retrying a volume", `I1121 15:59:24.111082       1 controller.go:1036] "Retrying syncing volume" key="` + volume + `" failures=3`},
+		{"provisioner retrying a volume below the threshold", `I1121 15:59:24.111082       1 controller.go:1039] "Retrying syncing volume because failures < threshold" key="` + volume + `" failures=3 threshold=15`},
+		{"provisioner giving up on a volume", `I1121 15:59:24.111082       1 controller.go:1042] "Giving up syncing volume because failures >= threshold" key="` + volume + `" failures=15 threshold=15`},
+		{"keystone missing a credential", `{"message": "Could not find credential: ` + credentialHash + `.", "asctime": "2026-11-21 16:04:08,899", "name": "keystone.server.flask.application", "levelname": "WARNING"}`},
+		{"radosgw-admin zone create", `2026-11-21 15:59:24.111082 D | exec: Running command: radosgw-admin zone create --rgw-realm=realm-a --rgw-zonegroup=zonegroup-a --rgw-zone=zone-a --endpoints=http://rgw-a:80 --access-key=` + fakeRealmAccessKey(1) + ` --secret-key=_REDACTED-38-bytes_ --master --cluster=rook-ceph`},
+		{"radosgw-admin user create", radosgwAdminPrefix + `--access-key=` + fakeRealmAccessKey(2) + ` --secret-key=_REDACTED-38-bytes_ --system --cluster=rook-ceph`},
+		{"radosgw-admin dashboard user create", `2026-11-21 15:59:24.111082 D | exec: Running command: radosgw-admin user create --uid dashboard-admin --display-name dashboard-admin --system --access-key ` + fakeS3AccessKey(1) + ` --secret _REDACTED-40-bytes_ --cluster=rook-ceph`},
+		{"redaction marker outside radosgw-admin", `token: _REDACTED-40-bytes_`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path, rel := writeLog(t, "starting\n"+tt.line+"\ndone\n")
+
+			findings, err := newBetterleaks(t).ScanFile(path, rel)
+			require.NoError(t, err)
+
+			assert.Empty(t, findings)
+		})
+	}
+}
+
+func TestBetterleaksReportsNearMissesOfNonSecrets(t *testing.T) {
+	tests := []struct{ name, line, rule string }{
+		{"provisioner key of credential shape", `I1121 15:59:24.111082       1 controller.go:986] "Retrying syncing claim" key="` + fakeS3SecretKey(3) + `" failures=3`, "generic-api-key"},
+		{"UID in another provisioner message", `I1121 15:59:24.111082       1 controller.go:1400] "Started provisioning" key="` + fakeUID(1) + `"`, "generic-api-key"},
+		{"radosgw-admin with an unredacted secret key", `2026-11-21 15:59:24.111082 D | exec: Running command: radosgw-admin zone create --rgw-realm=realm-a --rgw-zonegroup=zonegroup-a --rgw-zone=zone-a --endpoints=http://rgw-a:80 --access-key=` + fakeRealmAccessKey(1) + ` --secret-key=` + fakeRealmSecretKey(1) + ` --master --cluster=rook-ceph`, s3SecretKeyRule},
+		// The access key's generic-api-key match is exempt, the token's on the
+		// same line is not.
+		{"radosgw-admin with an access key and a token", radosgwAdminPrefix + `--access-key=` + fakeRealmAccessKey(2) + ` --system token=` + fakeS3SecretKey(4), "generic-api-key"},
+		{"access key outside radosgw-admin", `access-key=` + fakeRealmAccessKey(3), "generic-api-key"},
+		{"64 hex digits after api_key=", `api_key=` + credentialHash, "generic-api-key"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path, rel := writeLog(t, "starting\n"+tt.line+"\ndone\n")
+
+			d := newBetterleaks(t)
+			findings, err := d.ScanFile(path, rel)
+			require.NoError(t, err)
+
+			assert.Equal(t, []Finding{{Detector: d.Name(), What: tt.rule, Location: Location{File: rel, Line: 2}}}, findings)
 		})
 	}
 }
