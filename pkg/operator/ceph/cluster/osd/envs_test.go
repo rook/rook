@@ -89,3 +89,20 @@ func TestGetTcmallocMaxTotalThreadCacheBytes(t *testing.T) {
 	v = getTcmallocMaxTotalThreadCacheBytes("")
 	assert.Equal(t, "134217728", v.Value)
 }
+
+func TestLUKSLabel(t *testing.T) {
+	tests := []struct {
+		name      string
+		pvcName   string
+		wantLabel string
+	}{
+		{"short label is unchanged", "set1-data-0abcde", "pvc_name=set1-data-0abcde"},
+		{"47 byte label is unchanged", "ocs-deviceset-lso-lv-for-odf-sc-0-data", "pvc_name=ocs-deviceset-lso-lv-for-odf-sc-0-data"},
+		{"long label is truncated to 47 bytes", "ocs-deviceset-lso-lv-for-odf-sc-0-data-1n4gk4", "pvc_name=ocs-deviceset-lso-lv-for-odf-sc-0-data"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.wantLabel, LUKSLabel(tt.pvcName))
+		})
+	}
+}
