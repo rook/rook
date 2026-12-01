@@ -81,6 +81,8 @@ func checkRookClusterCephxStatus(s *suite.Suite, k8sh *utils.K8sHelper, clusterN
 	require.NoError(s.T(), err)
 
 	assert.ElementsMatch(s.T(), []string{"aes", "aes256k"}, cluster.Status.Cephx.AllowedCiphers)
+
+	assert.Equal(s.T(), "aes256k", string(cluster.Status.Cephx.Mgr.KeyType))
 }
 
 func checkIfRookClusterHasHealthyIngress(s *suite.Suite, k8sh *utils.K8sHelper, clusterNamespace string) {

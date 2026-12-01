@@ -358,6 +358,66 @@ func TestDetermineCephxKeyTypesForEntityType(t *testing.T) {
 	assert.Equal(t, []string{}, mdsTypes)
 }
 
+func TestDetermineSingleCephxKeyType(t *testing.T) {
+	executor := &exectest.MockExecutor{}
+	context := &clusterd.Context{Executor: executor}
+	executor.MockExecuteCommandWithOutput = func(command string, args ...string) (string, error) {
+		logger.Infof("Command: %s %v", command, args)
+		if args[0] == "auth" && args[1] == "dump-keys" {
+			return authDumpKeysRawJsonTrimmed, nil
+		}
+		panic("should not get to here")
+	}
+
+	clusterInfo := cephclient.AdminTestClusterInfo("mycluster")
+	clusterInfo.CephVersion = version.Umbrella
+
+	osdType, err := DetermineSingleCephxKeyType(context, clusterInfo, cephclient.AuthDumpKeysEntityTypeOsd, "0", "1", "2")
+	assert.NoError(t, err)
+	assert.Equal(t, v1.CephxKeyType("Multiple"), osdType)
+
+	osdType, err = DetermineSingleCephxKeyType(context, clusterInfo, cephclient.AuthDumpKeysEntityTypeOsd, "1", "2")
+	assert.NoError(t, err)
+	assert.Equal(t, v1.CephxKeyType("aes"), osdType)
+
+	mgrType, err := DetermineSingleCephxKeyType(context, clusterInfo, cephclient.AuthDumpKeysEntityTypeMgr, "a")
+	assert.NoError(t, err)
+	assert.Equal(t, v1.CephxKeyType("aes256k"), mgrType)
+
+	mgrType, err = DetermineSingleCephxKeyType(context, clusterInfo, cephclient.AuthDumpKeysEntityTypeMgr, "b") // not exist
+	assert.Error(t, err)
+	assert.Equal(t, v1.CephxKeyType(""), mgrType)
+
+	mdsType, err := DetermineSingleCephxKeyType(context, clusterInfo, cephclient.AuthDumpKeysEntityTypeMds, "myfs-")
+	assert.Error(t, err)
+	assert.Equal(t, v1.CephxKeyType(""), mdsType)
+
+	mdsType, err = DetermineSingleCephxKeyType(context, clusterInfo, cephclient.AuthDumpKeysEntityTypeMds, "myfs-a")
+	assert.NoError(t, err)
+	assert.Equal(t, v1.CephxKeyType("aes"), mdsType)
+
+	mdsType, err = DetermineSingleCephxKeyType(context, clusterInfo, cephclient.AuthDumpKeysEntityTypeMds, "otherfs-")
+	assert.Error(t, err)
+	assert.Equal(t, v1.CephxKeyType(""), mdsType)
+
+	mdsType, err = DetermineSingleCephxKeyType(context, clusterInfo, cephclient.AuthDumpKeysEntityTypeMds, "otherfs-a")
+	assert.NoError(t, err)
+	assert.Equal(t, v1.CephxKeyType("aes256k"), mdsType)
+
+	mdsType, err = DetermineSingleCephxKeyType(context, clusterInfo, cephclient.AuthDumpKeysEntityTypeMds, "not-present-")
+	assert.Error(t, err)
+	assert.Equal(t, v1.CephxKeyType(""), mdsType)
+
+	clientType, err := DetermineSingleCephxKeyType(context, clusterInfo, cephclient.AuthDumpKeysEntityTypeClient,
+		"csi-cephfs-node.1", "csi-cephfs-provisioner.1", "csi-rbd-node.1", "csi-rbd-provisioner.1")
+	assert.NoError(t, err)
+	assert.Equal(t, v1.CephxKeyType("aes"), clientType)
+
+	clientType, err = DetermineSingleCephxKeyType(context, clusterInfo, cephclient.AuthDumpKeysEntityTypeClient)
+	assert.Error(t, err)
+	assert.Equal(t, v1.CephxKeyType(""), clientType)
+}
+
 // rotating service key info has been trimmed from this output
 // additional information has been trimmed from each secret as well, to keep this test definition short
 const authDumpKeysRawJsonTrimmed = `{

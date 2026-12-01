@@ -145,7 +145,8 @@ func (c *Cluster) Start() error {
 	metricsTLSSecretResourceVersion := ""
 	if c.isMetricsTLSEnabled() {
 		secret, err := c.context.Clientset.CoreV1().Secrets(c.clusterInfo.Namespace).Get(
-			c.clusterInfo.Context, c.spec.Monitoring.MetricsTLS.SecretName, metav1.GetOptions{})
+			c.clusterInfo.Context, c.spec.Monitoring.MetricsTLS.SecretName, metav1.GetOptions{},
+		)
 		if err == nil {
 			metricsTLSSecretResourceVersion = secret.ResourceVersion
 		}
@@ -212,8 +213,7 @@ func (c *Cluster) Start() error {
 		}
 	}
 
-	err = updateMgrCephxStatus(c.context, c.clusterInfo, c.shouldRotateCephxKeys)
-	if err != nil {
+	if err = c.updateMgrCephxStatus(); err != nil {
 		return errors.Wrap(err, "failed to update cephx status for mgr daemons")
 	}
 
@@ -668,7 +668,8 @@ func applyMonitoringLabels(c *Cluster, serviceMonitor *monitoringv1.ServiceMonit
 					Replacement: &managedBy,
 				}
 				serviceMonitor.Spec.Endpoints[0].RelabelConfigs = append(
-					serviceMonitor.Spec.Endpoints[0].RelabelConfigs, relabelConfig)
+					serviceMonitor.Spec.Endpoints[0].RelabelConfigs, relabelConfig,
+				)
 			} else {
 				log.NamespacedInfo(serviceMonitor.Namespace, logger, "rook.io/managedBy not specified in monitoring labels")
 			}
@@ -689,7 +690,8 @@ func shouldRotateMgrKeys(c *clusterd.Context, clusterInfo *cephclient.ClusterInf
 
 	// daemon key type always takes the default from setDefaultCephxKeyType()
 	shouldRotateKeys, err := keyring.ShouldRotateCephxKeys(
-		clusterObj.Spec.Security.CephX.Daemon, runningCephVersion, desiredCephVersion, clusterObj.Status.Cephx.Mgr, true, clusterInfo.Namespace)
+		clusterObj.Spec.Security.CephX.Daemon, runningCephVersion, desiredCephVersion, clusterObj.Status.Cephx.Mgr, true, clusterInfo.Namespace,
+	)
 	if err != nil {
 		return false, errors.Wrap(err, "failed to check if mgr daemon keys should be rotated or not")
 	}
@@ -697,31 +699,27 @@ func shouldRotateMgrKeys(c *clusterd.Context, clusterInfo *cephclient.ClusterInf
 	return shouldRotateKeys, nil
 }
 
-func updateMgrCephxStatus(c *clusterd.Context, clusterInfo *cephclient.ClusterInfo, didRotate bool) error {
+func (c *Cluster) updateMgrCephxStatus() error {
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		cluster := &cephv1.CephCluster{}
-		if err := c.Client.Get(clusterInfo.Context, clusterInfo.NamespacedName(), cluster); err != nil {
-			return errors.Wrapf(err, "failed to get cluster %v to update the conditions.", clusterInfo.NamespacedName())
+		if err := c.context.Client.Get(c.clusterInfo.Context, c.clusterInfo.NamespacedName(), cluster); err != nil {
+			return errors.Wrapf(err, "failed to get cluster %v to update the conditions.", c.clusterInfo.NamespacedName())
 		}
-		keyType := cephv1.CephxKeyTypeUndefined // daemon key type always takes the default from setDefaultCephxKeyType()
-		updatedStatus := keyring.UpdatedCephxStatus(didRotate, cluster.Spec.Security.CephX.Daemon, clusterInfo.CephVersion, cluster.Status.Cephx.Mgr, keyType)
+
+		keyType, err := keyring.DetermineSingleCephxKeyType(c.context, c.clusterInfo, cephclient.AuthDumpKeysEntityTypeMgr, c.getDaemonIDs()...)
+		if err != nil {
+			return err
+		}
+
+		updatedStatus := keyring.UpdatedCephxStatus(c.shouldRotateCephxKeys, cluster.Spec.Security.CephX.Daemon, c.clusterInfo.CephVersion, cluster.Status.Cephx.Mgr, keyType)
+		updatedStatus.KeyType = keyType
 		cluster.Status.Cephx.Mgr = updatedStatus
 
-		// Attempt to determine the authoritative key type of the mgr reported by ceph
-		// If this fails, leave the key type as it would have been.
-		mgrKeyType, err := keyring.DetermineCephxKeyTypesForEntityType(c, clusterInfo, cephclient.AuthDumpKeysEntityTypeMgr, "")
-		if err == nil && len(mgrKeyType) == 1 {
-			log.NamespacedDebug(clusterInfo.Namespace, logger, "determined authoritative cephx key type for mgrs is %q", mgrKeyType[0])
-			cluster.Status.Cephx.Mgr.KeyType = cephv1.CephxKeyType(mgrKeyType[0])
-		} else {
-			log.NamespacedInfo(clusterInfo.Namespace, logger, "failed to determine authoritative cephx key type for mgrs having key types [%v]: %v", mgrKeyType, err)
-		}
-
-		log.NamespacedDebug(clusterInfo.Namespace, logger, "updating mgr daemon cephx status to %+v", cluster.Status.Cephx.Mgr)
-		if err := reporting.UpdateStatus(c.Client, cluster); err != nil {
+		log.NamespacedDebug(c.clusterInfo.Namespace, logger, "updating mgr daemon cephx status to %+v", cluster.Status.Cephx.Mgr)
+		if err := reporting.UpdateStatus(c.context.Client, cluster); err != nil {
 			return errors.Wrap(err, "failed to update cluster cephx status for mgr daemon")
 		}
-		log.NamespacedInfo(clusterInfo.Namespace, logger, "successfully updated the cephx status for mgr daemon")
+		log.NamespacedInfo(c.clusterInfo.Namespace, logger, "successfully updated the cephx status for mgr daemon")
 
 		return nil
 	})
