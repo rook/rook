@@ -932,7 +932,7 @@ func (c *Cluster) generateEncryptionOpenBlockContainer(resources v1.ResourceRequ
 		},
 		Env: []v1.EnvVar{
 			{Name: "ROOK_CEPH_FSID", Value: c.clusterInfo.FSID},
-			{Name: "ROOK_PVC_NAME", Value: pvcName},
+			{Name: "ROOK_LUKS_LABEL", Value: LUKSLabel(pvcName)},
 			{Name: "ROOK_ENCRYPTION_KEY_FILE_PATH", Value: encryptionKeyPath()},
 			{Name: "ROOK_ENCRYPTION_BLOCK_PATH", Value: encryptionBlockDestinationCopy(mountPath, blockType)},
 			{Name: "ROOK_ENCRYPTION_DM_NAME", Value: EncryptionDMName(pvcName, cryptBlockType)},
