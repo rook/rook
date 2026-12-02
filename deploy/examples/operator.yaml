@@ -98,6 +98,13 @@ data:
 
   #  Custom label to identify node hostname. If not set `kubernetes.io/hostname` will be used
   ROOK_CUSTOM_HOSTNAME_LABEL: ""
+
+  # The name of the Kubernetes cluster where Rook runs. When set, every metric
+  # scraped by Rook's ServiceMonitors gets a "k8s_cluster" relabel target with
+  # this value, which allows Ceph metrics from multiple Kubernetes clusters to
+  # be distinguished in centralized monitoring backends (e.g. Thanos, Mimir or
+  # VictoriaMetrics). When empty, the "k8s_cluster" label is not set.
+  # ROOK_K8S_CLUSTER_NAME: ""
 ---
 # CSI operator resources managed by the admin.
 # These CRs define the configuration for CSI drivers deployed by the ceph-csi-operator.
