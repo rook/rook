@@ -451,7 +451,8 @@ func getAvailableDevices(context *clusterd.Context, agent *OsdAgent) (*DeviceOsd
 		}
 		logger.Infof("device %q is available.", device.Name)
 
-		if device.Type == sys.PartType && agent.storeConfig.EncryptedDevice {
+		if device.Type == sys.PartType && agent.storeConfig.EncryptedDevice &&
+			!encryptedPartitionAllowed(agent.storeConfig.OSDsPerDevice, agent.metadataDevice) {
 			logger.Infof("partition %q is not picked because encrypted OSD on partition is not allowed", device.Name)
 			continue
 		}
@@ -521,7 +522,9 @@ func getAvailableDevices(context *clusterd.Context, agent *OsdAgent) (*DeviceOsd
 					} else if strings.HasPrefix(desiredDevice.Name, "/dev/") {
 						matched = matchDevLinks(device.DevLinks, desiredDevice.Name)
 					}
-					if matched && device.Type == sys.PartType && desiredDevice.EncryptedDevice {
+					if matched && device.Type == sys.PartType && (desiredDevice.EncryptedDevice || agent.storeConfig.EncryptedDevice) &&
+						!encryptedPartitionAllowed(max(desiredDevice.OSDsPerDevice, agent.storeConfig.OSDsPerDevice),
+							desiredDevice.MetadataDevice+agent.metadataDevice) {
 						logger.Infof("partition %q is not picked because encrypted OSD on partition is not allowed", device.Name)
 						matched = false
 						continue
@@ -568,6 +571,11 @@ func getAvailableDevices(context *clusterd.Context, agent *OsdAgent) (*DeviceOsd
 			}
 		} else {
 			logger.Infof("skipping device %q until the admin specifies it can be used by an osd", device.Name)
+		}
+
+		if deviceInfo != nil && hostKMSInvalid() && (agent.storeConfig.EncryptedDevice || deviceInfo.Config.EncryptedDevice) {
+			logger.Infof("skipping encrypted device %q until security.kms is valid", device.Name)
+			continue
 		}
 
 		if deviceInfo != nil {
@@ -641,4 +649,10 @@ func GetOSDInfoById(context *clusterd.Context, clusterInfo *client.ClusterInfo, 
 	}
 
 	return nil, fmt.Errorf("failed to get details for OSD %d using ceph-volume list", osdID)
+}
+
+// encryptedPartitionAllowed reports whether an encrypted partition can be prepared: only raw mode
+// encrypts a partition, and raw mode needs the key in a KMS and no lvm-only settings.
+func encryptedPartitionAllowed(osdsPerDevice int, metadataDevice string) bool {
+	return hostKMSEnabled() && osdsPerDevice <= 1 && metadataDevice == ""
 }
