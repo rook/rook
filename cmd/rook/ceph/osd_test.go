@@ -212,3 +212,9 @@ func TestReadSecretFile(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, testSecret, clusterInfo.CephCred.Secret)
 }
+
+func TestCloseAndCleanupClusterFSIDFlagsAreSeparate(t *testing.T) {
+	// a shared variable let the close command's flag reset the cleanup job's fsid to ""
+	assert.NoError(t, cleanUpHostCmd.Flags().Set("cluster-fsid", "cleanup-fsid"))
+	assert.Equal(t, "", osdCloseEncryptedDevicesCmd.Flags().Lookup("cluster-fsid").Value.String())
+}

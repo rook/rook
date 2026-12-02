@@ -549,7 +549,10 @@ func TestBuildReplacementPrepareArgs(t *testing.T) {
 	}
 }
 
+const testClusterFSID = "4bfe8b72-5e69-4330-b6c0-4d914db8ab89"
+
 func TestEncryptedDMNamesForOSD(t *testing.T) {
+	devMapperDir = t.TempDir()
 	// JSON shape mirrors a real `ceph-volume lvm list <id>` for a shared-metadata encrypted OSD: the
 	// dm-crypt mapping name is the LV's lv_uuid (verified on a live cluster), and only entries tagged
 	// ceph.encrypted=1 carry a mapping to close.
@@ -560,6 +563,41 @@ func TestEncryptedDMNamesForOSD(t *testing.T) {
 		]
 	}`
 
+	t.Run("raw mode mapper of the osd is returned", func(t *testing.T) {
+		dir := t.TempDir()
+		defer func(d string) { devMapperDir = d }(devMapperDir)
+		devMapperDir = dir
+		mine := "ceph-8f3d6a1e-2b7c-4e59-9a0d-1c2b3d4e5f60-sdb-block-dmcrypt"
+		other := "ceph-64f279de-45a7-4372-aa11-d52d13db22c6-sdc-block-dmcrypt"
+		// the same osd id in another cluster on this node
+		otherCluster := "ceph-0c8e2f6b-1d3a-4b5c-8e7f-9a0b1c2d3e4f-sdd-block-dmcrypt"
+		// another OSD's dead disk must not block closing this one
+		unreadable := "ceph-1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d-sde-block-dmcrypt"
+		for _, name := range []string{mine, other, otherCluster, unreadable} {
+			require.NoError(t, os.WriteFile(filepath.Join(dir, name), nil, 0o600))
+		}
+		executor := &exectest.MockExecutor{
+			MockExecuteCommandWithOutput: func(command string, args ...string) (string, error) {
+				if slices.Contains(args, "lvm") {
+					return "{}", nil
+				}
+				if slices.Contains(args, filepath.Join(dir, mine)) {
+					return `{"8f3d6a1e-2b7c-4e59-9a0d-1c2b3d4e5f60": {"osd_id": 5, "ceph_fsid": "` + testClusterFSID + `"}}`, nil
+				}
+				if slices.Contains(args, filepath.Join(dir, unreadable)) {
+					return "", errors.New("input/output error")
+				}
+				if slices.Contains(args, filepath.Join(dir, otherCluster)) {
+					return `{"0c8e2f6b-1d3a-4b5c-8e7f-9a0b1c2d3e4f": {"osd_id": 5, "ceph_fsid": "d5a0a6c2-3f1e-4b7a-9c8d-2e4f6a8b0c1d"}}`, nil
+				}
+				return `{"64f279de-45a7-4372-aa11-d52d13db22c6": {"osd_id": 6, "ceph_fsid": "` + testClusterFSID + `"}}`, nil
+			},
+		}
+		names, err := encryptedDMNamesForOSD(&clusterd.Context{Executor: executor}, 5, testClusterFSID)
+		assert.NoError(t, err)
+		assert.Equal(t, []string{mine}, names)
+	})
+
 	t.Run("encrypted shared-metadata returns block and db dm names", func(t *testing.T) {
 		executor := &exectest.MockExecutor{
 			MockExecuteCommandWithOutput: func(command string, args ...string) (string, error) {
@@ -568,7 +606,7 @@ func TestEncryptedDMNamesForOSD(t *testing.T) {
 				return encryptedOut, nil
 			},
 		}
-		names, err := encryptedDMNamesForOSD(&clusterd.Context{Executor: executor}, 5)
+		names, err := encryptedDMNamesForOSD(&clusterd.Context{Executor: executor}, 5, testClusterFSID)
 		assert.NoError(t, err)
 		assert.Equal(t, []string{"BLOCK-UUID", "DB-UUID"}, names)
 	})
@@ -580,7 +618,7 @@ func TestEncryptedDMNamesForOSD(t *testing.T) {
 				return out, nil
 			},
 		}
-		names, err := encryptedDMNamesForOSD(&clusterd.Context{Executor: executor}, 5)
+		names, err := encryptedDMNamesForOSD(&clusterd.Context{Executor: executor}, 5, testClusterFSID)
 		assert.NoError(t, err)
 		assert.Empty(t, names)
 	})
@@ -591,7 +629,7 @@ func TestEncryptedDMNamesForOSD(t *testing.T) {
 				return `{}`, nil
 			},
 		}
-		names, err := encryptedDMNamesForOSD(&clusterd.Context{Executor: executor}, 5)
+		names, err := encryptedDMNamesForOSD(&clusterd.Context{Executor: executor}, 5, testClusterFSID)
 		assert.NoError(t, err)
 		assert.Empty(t, names)
 	})
@@ -609,7 +647,7 @@ func TestEncryptedDMNamesForOSD(t *testing.T) {
 				return out, nil
 			},
 		}
-		names, err := encryptedDMNamesForOSD(&clusterd.Context{Executor: executor}, 5)
+		names, err := encryptedDMNamesForOSD(&clusterd.Context{Executor: executor}, 5, testClusterFSID)
 		assert.NoError(t, err)
 		assert.Equal(t, []string{"BLOCK-UUID", "DB-UUID", "WAL-UUID"}, names)
 	})
@@ -626,13 +664,14 @@ func TestEncryptedDMNamesForOSD(t *testing.T) {
 				return out, nil
 			},
 		}
-		names, err := encryptedDMNamesForOSD(&clusterd.Context{Executor: executor}, 5)
+		names, err := encryptedDMNamesForOSD(&clusterd.Context{Executor: executor}, 5, testClusterFSID)
 		assert.NoError(t, err)
 		assert.Equal(t, []string{"DB-UUID"}, names)
 	})
 }
 
 func TestCloseEncryptedDevicesForOSD(t *testing.T) {
+	devMapperDir = t.TempDir()
 	const encryptedOut = `{
 		"5": [
 			{"type": "block", "lv_uuid": "BLOCK-UUID", "tags": {"ceph.encrypted": "1", "ceph.osd_id": "5"}},
@@ -653,7 +692,7 @@ func TestCloseEncryptedDevicesForOSD(t *testing.T) {
 				return "", nil
 			},
 		}
-		err := CloseEncryptedDevicesForOSD(&clusterd.Context{Executor: executor}, 5)
+		err := CloseEncryptedDevicesForOSD(&clusterd.Context{Executor: executor}, 5, testClusterFSID)
 		assert.NoError(t, err)
 		assert.Equal(t, []string{"BLOCK-UUID", "DB-UUID"}, closed)
 	})
@@ -667,7 +706,7 @@ func TestCloseEncryptedDevicesForOSD(t *testing.T) {
 				return "Device is not active.", errors.New("exit status 4")
 			},
 		}
-		err := CloseEncryptedDevicesForOSD(&clusterd.Context{Executor: executor}, 5)
+		err := CloseEncryptedDevicesForOSD(&clusterd.Context{Executor: executor}, 5, testClusterFSID)
 		assert.NoError(t, err)
 	})
 
@@ -680,7 +719,7 @@ func TestCloseEncryptedDevicesForOSD(t *testing.T) {
 				return "boom", errors.New("exit status 1")
 			},
 		}
-		err := CloseEncryptedDevicesForOSD(&clusterd.Context{Executor: executor}, 5)
+		err := CloseEncryptedDevicesForOSD(&clusterd.Context{Executor: executor}, 5, testClusterFSID)
 		assert.Error(t, err)
 	})
 
@@ -695,7 +734,7 @@ func TestCloseEncryptedDevicesForOSD(t *testing.T) {
 				return "", nil
 			},
 		}
-		err := CloseEncryptedDevicesForOSD(&clusterd.Context{Executor: executor}, 5)
+		err := CloseEncryptedDevicesForOSD(&clusterd.Context{Executor: executor}, 5, testClusterFSID)
 		assert.NoError(t, err)
 		assert.False(t, called)
 	})

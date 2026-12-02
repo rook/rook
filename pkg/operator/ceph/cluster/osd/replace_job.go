@@ -150,7 +150,7 @@ func (c *Cluster) cryptCloseJobContainer(osdID int) v1.Container {
 			{Name: "run-udev", MountPath: "/run/udev"},
 		},
 		Env:  envVars,
-		Args: []string{"ceph", "osd", "close-encrypted-devices", "--osd-id", strconv.Itoa(osdID)},
+		Args: []string{"ceph", "osd", "close-encrypted-devices", "--osd-id", strconv.Itoa(osdID), "--cluster-fsid", c.clusterInfo.FSID},
 	}
 }
 
