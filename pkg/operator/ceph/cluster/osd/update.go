@@ -57,6 +57,7 @@ type updateConfig struct {
 	crushTree           *crushTree       // CRUSH tree used to restrict updates to a failure domain, fetched when first needed
 	osdsNotInCrushTree  sets.Set[int]    // these OSDs were missing from the CRUSH tree even after fetching it again
 	failureDomain       *string          // failure domain to restrict updates to, determined when first needed
+	kmsSkipped          []int            // encrypted OSDs not updated without valid KMS settings
 }
 
 func (c *Cluster) newUpdateConfig(
@@ -165,6 +166,13 @@ func (c *updateConfig) updateExistingOSDs(errs *provisionErrors) {
 			continue
 		}
 
+		// without its KMS settings, the deployment would not open the OSD after its mapper closes
+		if hostOSDUsesKMS(osdInfo, osdIsOnPVC(dep)) && !c.cluster.hostKMSUsable() {
+			log.NamespacedError(c.cluster.clusterInfo.Namespace, logger, "not updating encrypted OSD %d: its key is kept in a KMS, but security.kms is not configured or not valid", osdID)
+			c.kmsSkipped = append(c.kmsSkipped, osdID)
+			continue
+		}
+
 		// backward compatibility for old deployments
 		// Checking DeviceClass with None too, because ceph-volume lvm list returns crush device class as None
 		// Tracker https://tracker.ceph.com/issues/53425
@@ -239,6 +247,25 @@ func (c *updateConfig) updateExistingOSDs(errs *provisionErrors) {
 	// If there were failures, don't retry them. If it's a transitory k8s/etcd issue, the next
 	// reconcile should succeed. If it's a different issue, it will always error.
 	c.queue.Remove(osdIDs)
+
+	if c.doneUpdating() && len(c.kmsSkipped) > 0 {
+		c.cluster.recordKMSNotConfigured("updating", c.kmsSkipped)
+	}
+}
+
+// recordKMSNotConfigured records one warning event on the CephCluster for all the encrypted OSDs not
+// created or updated since their KMS settings are missing or not valid
+func (c *Cluster) recordKMSNotConfigured(action string, osdIDs []int) {
+	if c.Recorder == nil {
+		return
+	}
+	cephCluster := &cephv1.CephCluster{}
+	if err := c.context.Client.Get(c.clusterInfo.Context, c.clusterInfo.NamespacedName(), cephCluster); err != nil {
+		log.NamespacedWarning(c.clusterInfo.Namespace, logger, "failed to get the CephCluster to record an event. %v", err)
+		return
+	}
+	c.Recorder.Eventf(cephCluster, nil, v1.EventTypeWarning, "OSDKMSNotConfigured", "Reconcile",
+		"not %s encrypted OSDs %v: their keys are kept in a KMS, but security.kms is not configured or not valid", action, osdIDs)
 }
 
 // hostFailureDomain is the CRUSH bucket type of the host that an OSD runs on.
