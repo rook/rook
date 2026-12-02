@@ -23,6 +23,7 @@ import (
 
 	"github.com/pkg/errors"
 	cephv1 "github.com/rook/rook/pkg/apis/ceph.rook.io/v1"
+	"github.com/rook/rook/pkg/client/clientset/versioned/scheme"
 	"github.com/rook/rook/pkg/clusterd"
 	cephclient "github.com/rook/rook/pkg/daemon/ceph/client"
 	cephver "github.com/rook/rook/pkg/operator/ceph/version"
@@ -39,6 +40,8 @@ import (
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
+	"k8s.io/client-go/tools/events"
+	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
 func Test_createNewOSDsFromStatus(t *testing.T) {
@@ -409,6 +412,27 @@ func Test_createNewOSDsFromStatus(t *testing.T) {
 		assert.Contains(t, errs.asMessages(), "pvc-original")
 		assert.Len(t, createCallsOnNode, 0)
 		assert.Len(t, createCallsOnPVC, 0)
+	})
+
+	t.Run("node: one event for all encrypted OSDs that wait for security.kms", func(t *testing.T) {
+		doSetup()
+		cephCluster := &cephv1.CephCluster{ObjectMeta: metav1.ObjectMeta{Name: "mycluster", Namespace: namespace}}
+		c.context.Client = clientfake.NewClientBuilder().WithScheme(scheme.Scheme).WithRuntimeObjects(cephCluster).Build()
+		recorder := events.NewFakeRecorder(5)
+		c.Recorder = recorder
+		status = &OrchestrationStatus{
+			OSDs: []OSDInfo{
+				{ID: 10, UUID: "0b6b0a4e-6d0b-4d55-8f8e-0f5e1c9b2a10", Encrypted: true, CVMode: "raw"},
+				{ID: 11, UUID: "0b6b0a4e-6d0b-4d55-8f8e-0f5e1c9b2a11", Encrypted: true, CVMode: "raw"},
+				{ID: 12},
+			},
+		}
+		createConfig.createNewOSDsFromStatus(status, "node2", errs)
+		assert.Equal(t, 2, errs.len())
+		assert.ElementsMatch(t, createCallsOnNode, []int{12})
+		require.Len(t, recorder.Events, 1)
+		assert.Equal(t, "Warning OSDKMSNotConfigured not creating encrypted OSDs [10 11]: their keys are kept in a KMS, but security.kms is not configured or not valid", <-recorder.Events)
+		assert.Empty(t, recorder.Events)
 	})
 }
 

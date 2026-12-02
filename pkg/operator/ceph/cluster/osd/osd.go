@@ -49,6 +49,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/tools/events"
 	"k8s.io/client-go/util/retry"
 )
 
@@ -101,6 +102,12 @@ type Cluster struct {
 	migrateOSD     *OSDInfo
 	deprecatedOSDs map[string][]int
 	nodeConfigmaps map[string]struct{}
+	// Recorder records events on the CephCluster, if set
+	Recorder events.EventRecorder
+	// hostKMSErr is set when security.kms is not valid for encrypted host-based OSDs
+	hostKMSErr error
+	// hostKMSOSDsWithDeployment are the fsids of the encrypted raw host OSDs that have a deployment
+	hostKMSOSDsWithDeployment []string
 }
 
 // New creates an instance of the OSD manager
@@ -271,6 +278,7 @@ func (c *Cluster) Start() error {
 	if err := c.initializeNodeConfigmaps(); err != nil {
 		return err
 	}
+	c.loadHostKMSState(c.validateHostOSDKMS())
 	log.NamespacedInfo(c.clusterInfo.Namespace, logger, "start running osds in namespace %q", namespace)
 
 	if !c.spec.Storage.UseAllNodes && len(c.spec.Storage.Nodes) == 0 && len(c.spec.Storage.StorageClassDeviceSets) == 0 {
@@ -1177,6 +1185,7 @@ func (c *Cluster) updateCephOsdStorageStatus() error {
 
 	// Add the status about deprecated OSDs
 	cephClusterStorage.DeprecatedOSDs = c.deprecatedOSDs
+	cephClusterStorage.OSDsWithoutKMS = c.osdsWithoutKMSStatus()
 
 	// Update pending migration status
 	if c.isMigrationRequested() {

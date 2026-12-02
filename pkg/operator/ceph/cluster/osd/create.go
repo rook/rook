@@ -95,6 +95,7 @@ func (c *createConfig) createNewOSDsFromStatus(
 		nodeOrPVC = "PVC"
 	}
 
+	kmsSkipped := []int{}
 	for i, osd := range status.OSDs {
 		if c.deployments.Exists(osd.ID) {
 			// Detect duplicate OSD IDs: a new OSD reports an ID that already belongs to
@@ -127,6 +128,18 @@ func (c *createConfig) createNewOSDsFromStatus(
 			// Fall through to recreate the OSD from the reprovisioned status
 		}
 
+		// The OSD is created only once the KMS holds its key, so a failure is retried on the next
+		// reconcile, when the prepare job reports the OSD again
+		if hostOSDUsesKMS(osd, status.PvcBackedOSD) {
+			if err := c.cluster.storeHostOSDKeyInKMS(osd); err != nil {
+				if errors.Is(err, errHostKMSNotUsable) {
+					kmsSkipped = append(kmsSkipped, osd.ID)
+				}
+				errs.addError("%v", errors.Wrapf(err, "failed to create OSD %d on %s %q", osd.ID, nodeOrPVC, nodeOrPVCName))
+				continue
+			}
+		}
+
 		// osd prepare jobs don't generate cephx status info for OSDs. since this is a new OSD
 		// deployment, generate a first-deploy cephx status
 		keyType := cephv1.CephxKeyTypeUndefined // daemon key type always takes the default from setDefaultCephxKeyType()
@@ -146,6 +159,9 @@ func (c *createConfig) createNewOSDsFromStatus(
 				errs.addError("%v", errors.Wrapf(err, "failed to create OSD %d on node %q", osd.ID, nodeOrPVCName))
 			}
 		}
+	}
+	if len(kmsSkipped) > 0 {
+		c.cluster.recordKMSNotConfigured("creating", kmsSkipped)
 	}
 
 	c.doneWithStatus(nodeOrPVCName)

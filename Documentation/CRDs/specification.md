@@ -5242,6 +5242,21 @@ map[string][]int
 <td>
 </td>
 </tr>
+<tr>
+<td>
+<code>osdsWithoutKMS</code><br/>
+<em>
+<a href="#ceph.rook.io/v1.OSDsWithoutKMS">
+[]OSDsWithoutKMS
+</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>OSDsWithoutKMS lists the encrypted host-based OSDs that keep their keys only in the
+monitors although security.kms is configured, by reason</p>
+</td>
+</tr>
 </tbody>
 </table>
 <h3 id="ceph.rook.io/v1.CephVersionSpec">CephVersionSpec
@@ -12210,6 +12225,75 @@ string
 <em>(Optional)</em>
 <p>UpdateStore updates the backend store for existing OSDs. It destroys each OSD one at a time, cleans up the backing disk
 and prepares same OSD on that disk</p>
+</td>
+</tr>
+</tbody>
+</table>
+<h3 id="ceph.rook.io/v1.OSDWithoutKMSReason">OSDWithoutKMSReason
+(<code>string</code> alias)</h3>
+<p>
+(<em>Appears on:</em><a href="#ceph.rook.io/v1.OSDsWithoutKMS">OSDsWithoutKMS</a>)
+</p>
+<div>
+<p>OSDWithoutKMSReason is why an encrypted OSD cannot use the KMS</p>
+</div>
+<table>
+<thead>
+<tr>
+<th>Value</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody><tr><td><p>&#34;LVMMode&#34;</p></td>
+<td><p>OSDWithoutKMSLVMMode is any other encrypted lvm mode OSD, such as one created before security.kms was set</p>
+</td>
+</tr><tr><td><p>&#34;MetadataDevice&#34;</p></td>
+<td><p>OSDWithoutKMSMetadataDevice is an OSD with a metadata device</p>
+</td>
+</tr><tr><td><p>&#34;OSDsPerDevice&#34;</p></td>
+<td><p>OSDWithoutKMSOSDsPerDevice is an OSD on a device with osdsPerDevice greater than 1</p>
+</td>
+</tr></tbody>
+</table>
+<h3 id="ceph.rook.io/v1.OSDsWithoutKMS">OSDsWithoutKMS
+</h3>
+<p>
+(<em>Appears on:</em><a href="#ceph.rook.io/v1.CephStorage">CephStorage</a>)
+</p>
+<div>
+<p>OSDsWithoutKMS lists the encrypted OSDs that cannot use the KMS for one reason</p>
+</div>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>
+<code>reason</code><br/>
+<em>
+<a href="#ceph.rook.io/v1.OSDWithoutKMSReason">
+OSDWithoutKMSReason
+</a>
+</em>
+</td>
+<td>
+<p>Reason is why the OSDs cannot use the KMS</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>osdIDs</code><br/>
+<em>
+[]int32
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>OSDIDs are the IDs of the OSDs</p>
 </td>
 </tr>
 </tbody>
