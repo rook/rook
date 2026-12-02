@@ -134,9 +134,9 @@ func TestBucketTopicKafka(t *testing.T, k8sh *utils.K8sHelper, store *sharedstor
 		}
 
 		secret1 = kvSecret(ns.Name, defaultName+"-secret1", "user-name", "kafka-user1")
-		secret2 = kvSecret(ns.Name, defaultName+"-secret2", "password", "kafka-pass2")
+		secret2 = kvSecret(ns.Name, defaultName+"-secret2", "password", "kafka-password-2")
 		secret3 = kvSecret(ns.Name, defaultName+"-secret3", "user-name", "kafka-user3")
-		secret4 = kvSecret(ns.Name, defaultName+"-secret4", "password", "kafka-pass4")
+		secret4 = kvSecret(ns.Name, defaultName+"-secret4", "password", "kafka-password-4")
 
 		storageClass = obc.StorageClass(defaultName, objectStore)
 
@@ -300,7 +300,7 @@ func TestBucketTopicKafka(t *testing.T, k8sh *utils.K8sHelper, store *sharedstor
 				require.NoError(t, err)
 
 				liveSecret.Data = map[string][]byte{
-					"password": []byte("kafka-pass4-updated"),
+					"password": []byte("kafka-password-4-updated"),
 				}
 
 				_, err = secretClient.Update(ctx, liveSecret, metav1.UpdateOptions{})
