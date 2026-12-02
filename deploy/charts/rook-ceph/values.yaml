@@ -141,17 +141,6 @@ csi:
     # -- CSIAddons sidecar image tag
     tag: ""
 
-  serviceMonitor:
-    # -- Enable ServiceMonitor for CSI metrics
-    enabled: false
-    # -- Namespace in which to deploy the ServiceMonitor
-    # @default -- the release namespace
-    namespace:
-    # -- Additional labels for the ServiceMonitor
-    labels: {}
-    # -- Interval at which metrics should be scraped
-    interval: 5s
-
 # -- Enable discovery daemon
 enableDiscoveryDaemon: false
 # -- Set the discovery daemon device discovery interval (default to 60m)
