@@ -6,7 +6,14 @@ title: Key Management System
 <!-- allow duplicate headers in this file -->
 
 Rook has the ability to encrypt OSDs of clusters running on PVC via the flag (`encrypted: true`) in your `storageClassDeviceSets` [template](../../CRDs/Cluster/pvc-cluster.md).
-Rook also has the ability to rotate encryption keys of OSDs using a cron job per OSD.
+Host-based OSDs are encrypted with `encryptedDevice: "true"` in the [storage config](../../CRDs/Cluster/ceph-cluster-crd.md#osd-configuration-settings).
+When `security.kms` is set, they are created in `ceph-volume raw` mode and their keys are stored in the KMS.
+Host-based OSDs that need `lvm` mode, with a `metadataDevice` or `osdsPerDevice` greater than 1, keep their keys in the Ceph monitors only and are listed in `status.storage.osdsWithoutKMS`.
+Encrypted partitions found with `useAllDevices` or listed in `devices` are also used for such OSDs.
+This needs Ceph v20 or later.
+The Ceph monitors keep a copy of each key. If a key is lost in the KMS, the device opens with that copy:
+read it with `ceph config-key get dm-crypt/osd/<osd fsid>/luks`, then run `cryptsetup luksOpen` with it under the mapper name `ceph-<osd fsid>-<device>-block-dmcrypt`.
+Rook also has the ability to rotate encryption keys of OSDs on PVC using a cron job per OSD.
 By default, the Key Encryption Keys (also known as Data Encryption Keys) are stored in a Kubernetes Secret.
 However, if a Key Management System exists Rook is capable of using it.
 

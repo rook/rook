@@ -28,3 +28,9 @@ Notes for the v1.22.0 release, including breaking changes and new features.
 - The OSD PDBs now count pools without a `failureDomain` or with the `osd` failure domain as `host`, and take into
   account the `subFailureDomain` of replicated pools with more than one replica per failure domain. In clusters with
   such pools, for example stretch clusters, the PDBs may allow fewer OSDs to be disrupted at the same time.
+- Encrypted host-based OSDs (`encryptedDevice: "true"`) keep their keys in the KMS set in `security.kms`, as PVC-based
+  OSDs do, with Ceph v20 or later. New ones, replacements included, use `ceph-volume raw` mode and need a valid and
+  reachable KMS; existing OSDs are not changed. See the
+  [KMS guide](Documentation/Storage-Configuration/Advanced/key-management-system.md) for exceptions and key recovery.
+  After upgrading, do not run the OSD prepare job of an older Rook version on nodes with encrypted host-based disks:
+  it can wipe them as disks of another cluster.
