@@ -426,7 +426,7 @@ type CephxKeyRotationPolicy string
 // A CephX key type represents a cipher type for CephX keys.
 // Supported values: aes, aes256k.
 // +kubebuilder:validation:MinLength=3
-// +kubebuilder:validation:MaxLength=7
+// +kubebuilder:validation:MaxLength=8
 type CephxKeyType string
 
 const (
@@ -436,6 +436,7 @@ const (
 	CephxKeyTypeUndefined CephxKeyType = ""
 	CephxKeyTypeAes       CephxKeyType = "aes"
 	CephxKeyTypeAes256k   CephxKeyType = "aes256k"
+	CephxKeyTypeMultiple  CephxKeyType = "Multiple" // used for output only
 )
 
 // ObjectStoreSecuritySpec is spec to define security features like encryption
@@ -902,6 +903,7 @@ type CephxStatus struct {
 
 	// KeyType identifies the CephX key type for the current generation's keys, if known.
 	// If unknown, the value will be empty.
+	// If multiple types are found, "Multiple" is shown; this is generally an error.
 	// +optional
 	KeyType CephxKeyType `json:"keyType,omitempty"`
 }

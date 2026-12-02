@@ -685,7 +685,8 @@ spec:
                           description: |-
                             KeyType identifies the CephX key type for the current generation's keys, if known.
                             If unknown, the value will be empty.
-                          maxLength: 7
+                            If multiple types are found, "Multiple" is shown; this is generally an error.
+                          maxLength: 8
                           minLength: 3
                           type: string
                       type: object
@@ -1451,7 +1452,7 @@ spec:
                           enum:
                             - aes
                             - aes256k
-                          maxLength: 7
+                          maxLength: 8
                           minLength: 3
                           type: string
                       type: object
@@ -1489,7 +1490,8 @@ spec:
                       description: |-
                         KeyType identifies the CephX key type for the current generation's keys, if known.
                         If unknown, the value will be empty.
-                      maxLength: 7
+                        If multiple types are found, "Multiple" is shown; this is generally an error.
+                      maxLength: 8
                       minLength: 3
                       type: string
                   type: object
@@ -3998,7 +4000,7 @@ spec:
                             enum:
                               - aes
                               - aes256k
-                            maxLength: 7
+                            maxLength: 8
                             minLength: 3
                             type: string
                           maxItems: 2
@@ -4057,7 +4059,7 @@ spec:
                               enum:
                                 - aes
                                 - aes256k
-                              maxLength: 7
+                              maxLength: 8
                               minLength: 3
                               type: string
                           type: object
@@ -4104,7 +4106,7 @@ spec:
                               enum:
                                 - aes
                                 - aes256k
-                              maxLength: 7
+                              maxLength: 8
                               minLength: 3
                               type: string
                           type: object
@@ -4153,7 +4155,7 @@ spec:
                               enum:
                                 - aes
                                 - aes256k
-                              maxLength: 7
+                              maxLength: 8
                               minLength: 3
                               type: string
                           type: object
@@ -6344,7 +6346,8 @@ spec:
                           description: |-
                             KeyType identifies the CephX key type for the current generation's keys, if known.
                             If unknown, the value will be empty.
-                          maxLength: 7
+                            If multiple types are found, "Multiple" is shown; this is generally an error.
+                          maxLength: 8
                           minLength: 3
                           type: string
                       type: object
@@ -6388,7 +6391,8 @@ spec:
                           description: |-
                             KeyType identifies the CephX key type for the current generation's keys, if known.
                             If unknown, the value will be empty.
-                          maxLength: 7
+                            If multiple types are found, "Multiple" is shown; this is generally an error.
+                          maxLength: 8
                           minLength: 3
                           type: string
                       type: object
@@ -6417,7 +6421,8 @@ spec:
                           description: |-
                             KeyType identifies the CephX key type for the current generation's keys, if known.
                             If unknown, the value will be empty.
-                          maxLength: 7
+                            If multiple types are found, "Multiple" is shown; this is generally an error.
+                          maxLength: 8
                           minLength: 3
                           type: string
                       type: object
@@ -6446,7 +6451,8 @@ spec:
                           description: |-
                             KeyType identifies the CephX key type for the current generation's keys, if known.
                             If unknown, the value will be empty.
-                          maxLength: 7
+                            If multiple types are found, "Multiple" is shown; this is generally an error.
+                          maxLength: 8
                           minLength: 3
                           type: string
                         priorKeyCount:
@@ -6478,7 +6484,8 @@ spec:
                           description: |-
                             KeyType identifies the CephX key type for the current generation's keys, if known.
                             If unknown, the value will be empty.
-                          maxLength: 7
+                            If multiple types are found, "Multiple" is shown; this is generally an error.
+                          maxLength: 8
                           minLength: 3
                           type: string
                       type: object
@@ -6507,7 +6514,8 @@ spec:
                           description: |-
                             KeyType identifies the CephX key type for the current generation's keys, if known.
                             If unknown, the value will be empty.
-                          maxLength: 7
+                            If multiple types are found, "Multiple" is shown; this is generally an error.
+                          maxLength: 8
                           minLength: 3
                           type: string
                       type: object
@@ -6536,7 +6544,8 @@ spec:
                           description: |-
                             KeyType identifies the CephX key type for the current generation's keys, if known.
                             If unknown, the value will be empty.
-                          maxLength: 7
+                            If multiple types are found, "Multiple" is shown; this is generally an error.
+                          maxLength: 8
                           minLength: 3
                           type: string
                       type: object
@@ -6565,7 +6574,8 @@ spec:
                           description: |-
                             KeyType identifies the CephX key type for the current generation's keys, if known.
                             If unknown, the value will be empty.
-                          maxLength: 7
+                            If multiple types are found, "Multiple" is shown; this is generally an error.
+                          maxLength: 8
                           minLength: 3
                           type: string
                       type: object
@@ -7952,7 +7962,8 @@ spec:
                           description: |-
                             KeyType identifies the CephX key type for the current generation's keys, if known.
                             If unknown, the value will be empty.
-                          maxLength: 7
+                            If multiple types are found, "Multiple" is shown; this is generally an error.
+                          maxLength: 8
                           minLength: 3
                           type: string
                       type: object
@@ -9563,7 +9574,8 @@ spec:
                           description: |-
                             KeyType identifies the CephX key type for the current generation's keys, if known.
                             If unknown, the value will be empty.
-                          maxLength: 7
+                            If multiple types are found, "Multiple" is shown; this is generally an error.
+                          maxLength: 8
                           minLength: 3
                           type: string
                       type: object
@@ -12183,7 +12195,8 @@ spec:
                           description: |-
                             KeyType identifies the CephX key type for the current generation's keys, if known.
                             If unknown, the value will be empty.
-                          maxLength: 7
+                            If multiple types are found, "Multiple" is shown; this is generally an error.
+                          maxLength: 8
                           minLength: 3
                           type: string
                       type: object
@@ -13130,7 +13143,8 @@ spec:
                           description: |-
                             KeyType identifies the CephX key type for the current generation's keys, if known.
                             If unknown, the value will be empty.
-                          maxLength: 7
+                            If multiple types are found, "Multiple" is shown; this is generally an error.
+                          maxLength: 8
                           minLength: 3
                           type: string
                       type: object
@@ -15875,7 +15889,8 @@ spec:
                           description: |-
                             KeyType identifies the CephX key type for the current generation's keys, if known.
                             If unknown, the value will be empty.
-                          maxLength: 7
+                            If multiple types are found, "Multiple" is shown; this is generally an error.
+                          maxLength: 8
                           minLength: 3
                           type: string
                       type: object
@@ -17855,7 +17870,8 @@ spec:
                           description: |-
                             KeyType identifies the CephX key type for the current generation's keys, if known.
                             If unknown, the value will be empty.
-                          maxLength: 7
+                            If multiple types are found, "Multiple" is shown; this is generally an error.
+                          maxLength: 8
                           minLength: 3
                           type: string
                       type: object

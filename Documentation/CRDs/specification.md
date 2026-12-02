@@ -5462,6 +5462,8 @@ Supported values: aes, aes256k.</p>
 <td></td>
 </tr><tr><td><p>&#34;aes256k&#34;</p></td>
 <td></td>
+</tr><tr><td><p>&#34;Multiple&#34;</p></td>
+<td></td>
 </tr><tr><td><p>&#34;&#34;</p></td>
 <td></td>
 </tr></tbody>
@@ -5524,7 +5526,8 @@ CephxKeyType
 <td>
 <em>(Optional)</em>
 <p>KeyType identifies the CephX key type for the current generation&rsquo;s keys, if known.
-If unknown, the value will be empty.</p>
+If unknown, the value will be empty.
+If multiple types are found, &ldquo;Multiple&rdquo; is shown; this is generally an error.</p>
 </td>
 </tr>
 </tbody>

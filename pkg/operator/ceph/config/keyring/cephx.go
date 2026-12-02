@@ -18,6 +18,7 @@ package keyring
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,6 +28,7 @@ import (
 	"github.com/rook/rook/pkg/clusterd"
 	cephclient "github.com/rook/rook/pkg/daemon/ceph/client"
 	"github.com/rook/rook/pkg/operator/ceph/version"
+	"github.com/rook/rook/pkg/util/log"
 )
 
 // CephAuthRotateSupportedVersion identifies the first ceph release in which the `ceph auth rotate`
@@ -118,7 +120,8 @@ func ShouldRotateCephxKeys(cfg v1.CephxConfig, runningCephVersion, desiredCephVe
 		// if keyType requested but ceph doesn't support key-type, return a useful error
 		return false, fmt.Errorf(
 			"ceph version %#v does not support key type %q; change the requested keyType or upgrade Ceph",
-			&runningCephVersion, cfg.KeyType)
+			&runningCephVersion, cfg.KeyType,
+		)
 	}
 
 	if status.KeyCephVersion == v1.UninitializedCephxKeyCephVersion {
@@ -335,5 +338,63 @@ func DetermineCephxKeyTypesForEntityType(
 		outp = append(outp, keyType)
 	}
 
+	return outp, nil
+}
+
+// DetermineSingleCephxKeyType returns the CephX key type associated with the given
+// entities. Takes a list of entities to query of a given type.
+// Returns "Multiple" with no error when multiple types are found.
+// Returns "" (Undefined) with no error when the Ceph version does not support AES256K keys.
+func DetermineSingleCephxKeyType(
+	context *clusterd.Context, clusterInfo *cephclient.ClusterInfo,
+	entityType cephclient.AuthDumpKeysEntityType,
+	entityIds ...string,
+) (v1.CephxKeyType, error) {
+	if !cephclient.Aes256kKeysSupported(clusterInfo.CephVersion) {
+		// cannot determine key types for older versions, return undefined to make output usable
+		return v1.CephxKeyTypeUndefined, nil
+	}
+
+	if len(entityIds) == 0 {
+		return "", fmt.Errorf("at least one entityIds must be given")
+	}
+
+	dump, err := cephclient.AuthDumpKeys(context, clusterInfo)
+	if err != nil {
+		return "", errors.Wrap(err, "failed to dump ceph auth keys")
+	}
+
+	seenKeyTypes := make(map[string]int)
+	for _, secret := range dump.Data.Secrets {
+		entity := secret.Entity.TypeStr
+		if entity != string(entityType) {
+			continue
+		}
+
+		if !slices.Contains(entityIds, secret.Entity.Id) {
+			continue
+		}
+
+		keyType := secret.Auth.Key.TypeStr
+		seenKeyTypes[keyType]++
+	}
+
+	if len(seenKeyTypes) == 0 {
+		return "", fmt.Errorf(`no matching cephx keys found for entities %q %v`, entityType, entityIds)
+	}
+
+	if len(seenKeyTypes) > 1 {
+		log.NamespacedInfo(clusterInfo.Namespace, logger,
+			"found multiple key types for entity type %q ids %v: %v", entityType, entityIds, seenKeyTypes)
+		// Returning an error could cause Rook to get stuck. Return "Multiple" to inform users when
+		// multiple values are found, a condition they should treat as an error. This might come up,
+		// for example, due to do-not-reconcile label on a pod.
+		return v1.CephxKeyTypeMultiple, nil
+	}
+
+	outp := v1.CephxKeyType("")
+	for t := range seenKeyTypes {
+		outp = v1.CephxKeyType(t) // fine b/c len==1
+	}
 	return outp, nil
 }
