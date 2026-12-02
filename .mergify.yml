@@ -36,7 +36,7 @@ pull_request_rules:
       - author=mergify[bot]
       - base=release-1.17
       - label!=do-not-merge
-      - "status-success=DCO"
+      - "check-success=DCO"
       - "check-success=codegen"
       - "check-success=codespell"
       - "check-success=crds-gen"
@@ -97,7 +97,7 @@ pull_request_rules:
       - author=mergify[bot]
       - base=release-1.18
       - label!=do-not-merge
-      - "status-success=DCO"
+      - "check-success=DCO"
       - "check-success=codegen"
       - "check-success=codespell"
       - "check-success=crds-gen"
@@ -157,7 +157,7 @@ pull_request_rules:
       - author=mergify[bot]
       - base=release-1.19
       - label!=do-not-merge
-      - "status-success=DCO"
+      - "check-success=DCO"
       - "check-success=codegen"
       - "check-success=codespell"
       - "check-success=crds-gen"
@@ -217,7 +217,7 @@ pull_request_rules:
       - author=mergify[bot]
       - base=release-1.20
       - label!=do-not-merge
-      - "status-success=DCO"
+      - "check-success=DCO"
       - "check-success=codegen"
       - "check-success=codespell"
       - "check-success=crds-gen"
@@ -277,7 +277,7 @@ pull_request_rules:
       - author=mergify[bot]
       - base=release-1.21
       - label!=do-not-merge
-      - "status-success=DCO"
+      - "check-success=DCO"
       - "check-success=codegen"
       - "check-success=codespell"
       - "check-success=crds-gen"
