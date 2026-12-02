@@ -755,7 +755,37 @@ type CephStorage struct {
 	DeviceClasses  []DeviceClasses  `json:"deviceClasses,omitempty"`
 	OSD            OSDStatus        `json:"osd,omitempty"`
 	DeprecatedOSDs map[string][]int `json:"deprecatedOSDs,omitempty"`
+	// OSDsWithoutKMS lists the encrypted host-based OSDs that keep their keys only in the
+	// monitors although security.kms is configured, by reason
+	// +optional
+	// +listType=map
+	// +listMapKey=reason
+	OSDsWithoutKMS []OSDsWithoutKMS `json:"osdsWithoutKMS,omitempty"`
 }
+
+// OSDsWithoutKMS lists the encrypted OSDs that cannot use the KMS for one reason
+type OSDsWithoutKMS struct {
+	// Reason is why the OSDs cannot use the KMS
+	// +required
+	Reason OSDWithoutKMSReason `json:"reason"`
+	// OSDIDs are the IDs of the OSDs
+	// +optional
+	// +listType=set
+	OSDIDs []int32 `json:"osdIDs,omitempty"`
+}
+
+// OSDWithoutKMSReason is why an encrypted OSD cannot use the KMS
+// +kubebuilder:validation:Enum=MetadataDevice;OSDsPerDevice;LVMMode
+type OSDWithoutKMSReason string
+
+const (
+	// OSDWithoutKMSMetadataDevice is an OSD with a metadata device
+	OSDWithoutKMSMetadataDevice OSDWithoutKMSReason = "MetadataDevice"
+	// OSDWithoutKMSOSDsPerDevice is an OSD on a device with osdsPerDevice greater than 1
+	OSDWithoutKMSOSDsPerDevice OSDWithoutKMSReason = "OSDsPerDevice"
+	// OSDWithoutKMSLVMMode is any other encrypted lvm mode OSD, such as one created before security.kms was set
+	OSDWithoutKMSLVMMode OSDWithoutKMSReason = "LVMMode"
+)
 
 // DeviceClasses represents device classes of a Ceph Cluster
 type DeviceClasses struct {
