@@ -32,7 +32,7 @@ import (
 
 func TestMakeCryptCloseJob(t *testing.T) {
 	c := newTestReplaceCluster(fake.NewClientset())
-	job := c.makeCryptCloseJob(7, "node-a")
+	job := c.makeCryptCloseJob(7, "8f3d6a1e-2b7c-4e59-9a0d-1c2b3d4e5f60", "node-a")
 
 	assert.Equal(t, "rook-ceph-osd-crypt-close-7", job.Name)
 	assert.Equal(t, "rook-ceph", job.Namespace)
@@ -47,7 +47,7 @@ func TestMakeCryptCloseJob(t *testing.T) {
 	require.Len(t, spec.Containers, 1)
 	container := spec.Containers[0]
 	// runs the rook subcommand that resolves + closes the dm-crypt mappings by id
-	assert.Equal(t, []string{"ceph", "osd", "close-encrypted-devices", "--osd-id", "7"}, container.Args)
+	assert.Equal(t, []string{"ceph", "osd", "close-encrypted-devices", "--osd-id", "7", "--cluster-fsid", "4bfe8b72-5e69-4330-b6c0-4d914db8ab89", "--osd-fsid", "8f3d6a1e-2b7c-4e59-9a0d-1c2b3d4e5f60"}, container.Args)
 	// uses the rook image (carries rook + ceph-volume + cryptsetup)
 	assert.Equal(t, "rook/ceph:test", container.Image)
 	// privileged root for device-mapper ops
@@ -106,7 +106,7 @@ func TestMakeCryptCloseJobAppliesOSDPlacementTolerations(t *testing.T) {
 		},
 	}
 	c := newTestReplaceClusterWithSpec(fake.NewClientset(), spec)
-	job := c.makeCryptCloseJob(2, "node-a")
+	job := c.makeCryptCloseJob(2, "", "node-a")
 
 	spc := job.Spec.Template.Spec
 	// NodeSelector still pins to the exact node
@@ -120,7 +120,7 @@ func TestStartCryptCloseJob(t *testing.T) {
 		clientset := fake.NewClientset()
 		c := newTestReplaceCluster(clientset)
 
-		err := c.startCryptCloseJob(3, "node-b")
+		err := c.startCryptCloseJob(3, "", "node-b")
 		require.NoError(t, err)
 
 		job, err := clientset.BatchV1().Jobs("rook-ceph").Get(t.Context(), "rook-ceph-osd-crypt-close-3", metav1.GetOptions{})
@@ -128,7 +128,7 @@ func TestStartCryptCloseJob(t *testing.T) {
 		assert.Equal(t, "node-b", job.Spec.Template.Spec.NodeSelector[k8sutil.LabelHostname()])
 
 		// idempotent: re-running replaces the job without error
-		err = c.startCryptCloseJob(3, "node-b")
+		err = c.startCryptCloseJob(3, "", "node-b")
 		assert.NoError(t, err)
 	})
 
@@ -147,7 +147,7 @@ func TestStartCryptCloseJob(t *testing.T) {
 		clientset := fake.NewClientset(existing)
 		c := newTestReplaceCluster(clientset)
 
-		err := c.startCryptCloseJob(3, "new-node")
+		err := c.startCryptCloseJob(3, "", "new-node")
 		require.NoError(t, err)
 
 		job, err := clientset.BatchV1().Jobs("rook-ceph").Get(t.Context(), "rook-ceph-osd-crypt-close-3", metav1.GetOptions{})

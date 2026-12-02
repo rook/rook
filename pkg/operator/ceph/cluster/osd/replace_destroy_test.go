@@ -304,7 +304,7 @@ func TestProcessOSDReplacementDestroy(t *testing.T) {
 		st := &replaceTestState{tree: map[int]string{osdID: "up"}, inByID: map[int]int{osdID: 0}}
 		m := newReplaceHealthMonitor(t, fake.NewClientset(dep), st)
 		// a crypto-close Job exists from a prior tick before the cancellation.
-		require.NoError(t, m.cluster.startCryptCloseJob(osdID, "node-1"))
+		require.NoError(t, m.cluster.startCryptCloseJob(osdID, "", "node-1"))
 		_, err := m.context.Clientset.BatchV1().Jobs("rook-ceph").Get(t.Context(), cryptCloseJobName(osdID), metav1.GetOptions{})
 		require.NoError(t, err, "crypto-close job should exist before cancellation")
 
@@ -336,7 +336,7 @@ func TestProcessOSDReplacementDestroy(t *testing.T) {
 			return terminating, nil, nil
 		})
 		m := newReplaceHealthMonitor(t, clientset, st)
-		require.NoError(t, m.cluster.startCryptCloseJob(osdID, "node-1"))
+		require.NoError(t, m.cluster.startCryptCloseJob(osdID, "", "node-1"))
 
 		// Job still present: cancellation is deferred, markers and replicas untouched.
 		require.NoError(t, advanceFromState(t, m, st, getReplaceDep(t, m, osdID), osdID))

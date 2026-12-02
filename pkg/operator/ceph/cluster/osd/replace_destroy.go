@@ -273,7 +273,16 @@ func (m *OSDHealthMonitor) runCryptCloseJobForOSD(d *appsv1.Deployment, osdID in
 			log.NamespacedInfo(m.clusterInfo.Namespace, logger,
 				"creating crypto-close job for osd.%d on node %q", osdID, nodeName)
 		}
-		if err := m.cluster.startCryptCloseJob(osdID, nodeName); err != nil {
+		// the OSD fsid lets the job find the OSD's mapper even if its disk cannot be read
+		osdUUID := ""
+		if container, err := findOSDContainer(d.Spec.Template.Spec.Containers); err == nil {
+			for _, e := range container.Env {
+				if e.Name == "ROOK_OSD_UUID" {
+					osdUUID = e.Value
+				}
+			}
+		}
+		if err := m.cluster.startCryptCloseJob(osdID, osdUUID, nodeName); err != nil {
 			return false, err
 		}
 		return false, nil

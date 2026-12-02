@@ -776,6 +776,14 @@ func TestConfigureCVDevices(t *testing.T) {
 		_, err := agent.configureCVDevices(context, devices)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "ceph-volume does not report it")
+
+		// encryptedDevice set at storage or node level must not skip the check on host OSDs
+		isEncrypted = true
+		defer func() { isEncrypted = false }()
+		devices.Entries["vdb1"].Data = -1
+		_, err = agent.configureCVDevices(context, devices)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "ceph-volume does not report it")
 	}
 }
 
@@ -2810,11 +2818,9 @@ func TestLVMModeAllowed(t *testing.T) {
 }
 
 func TestWipeDevicesFromOtherClusters(t *testing.T) {
-	agent := &OsdAgent{
-		clusterInfo: &cephclient.ClusterInfo{
-			FSID: "c03d7353-96e5-4a41-98de-830dfff97d06",
-		},
-	}
+	clusterInfo := cephclient.AdminTestClusterInfo("ns")
+	clusterInfo.FSID = "c03d7353-96e5-4a41-98de-830dfff97d06"
+	agent := &OsdAgent{clusterInfo: clusterInfo}
 
 	executor := &exectest.MockExecutor{}
 	executor.MockExecuteCommandWithOutput = func(command string, args ...string) (string, error) {
@@ -2903,8 +2909,27 @@ func TestWipeDevicesFromOtherClusters(t *testing.T) {
 		Devices: []*sys.LocalDisk{{RealPath: "/dev/vdb", Filesystem: "crypto_LUKS"}},
 	}
 	context.Executor = executor
+	zapped := false
+	combined := executor.MockExecuteCommandWithCombinedOutput
+	executor.MockExecuteCommandWithCombinedOutput = func(command string, args ...string) (string, error) {
+		if command == "stdbuf" || command == "wipefs" {
+			zapped = true
+		}
+		return combined(command, args...)
+	}
+	agent.pvcBacked = true
 	err = agent.WipeDevicesFromOtherClusters(context)
 	assert.NoError(t, err)
+	assert.True(t, zapped)
+
+	// the LUKS header of a host-based raw OSD has its OSD fsid, so a closed one is never wiped, even if
+	// the OSD is destroyed and its fsid is no longer in the OSD map
+	agent.pvcBacked = false
+	zapped = false
+	err = agent.WipeDevicesFromOtherClusters(context)
+	assert.NoError(t, err)
+	assert.False(t, zapped)
+	executor.MockExecuteCommandWithCombinedOutput = combined
 
 	// `ceph-volume raw list` returns an LVM symlink path (/dev/rhel/ceph-data) while
 	// the device RealPath is /dev/mapper/rhel-ceph--data. The device should still be
@@ -3356,4 +3381,30 @@ func TestPrepareLogsCephVolumeToPrivateDir(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestGetCephVolumeRawOSDsDeviceClassOfEncryptedHostOSD(t *testing.T) {
+	mapper := "/dev/mapper/ceph-9d1b4c0e-6f7a-4f53-9a8e-1f2b3c4d5e6f-vdb-block-dmcrypt"
+	rawList := fmt.Sprintf(`{"9d1b4c0e-6f7a-4f53-9a8e-1f2b3c4d5e6f": {"ceph_fsid": "4bfe8b72-5e69-4330-b6c0-4d914db8ab89",
+		"device": %q, "osd_id": 3, "osd_uuid": "9d1b4c0e-6f7a-4f53-9a8e-1f2b3c4d5e6f", "type": "bluestore"}}`, mapper)
+	executor := &exectest.MockExecutor{MockExecuteCommandWithOutput: func(command string, args ...string) (string, error) {
+		switch {
+		case command == "stdbuf" && args[4] == "raw" && args[5] == "list":
+			return rawList, nil
+		case command == cryptsetupBinary && args[0] == "status" && args[1] == mapper:
+			return "type: LUKS2\n  device:  /dev/vdb\n", nil
+		case command == "lsblk":
+			return fmt.Sprintf(`SIZE="17179869184" ROTA="1" RO="0" TYPE="disk" PKNAME="" NAME="%s" KNAME="%s"`, args[0], strings.TrimPrefix(args[0], "/dev/")), nil
+		case command == "udevadm", command == "sgdisk":
+			return "", nil
+		}
+		return "", errors.Errorf("unknown command: %s, args: %#v", command, args)
+	}}
+	ctx := &clusterd.Context{Executor: executor, Clientset: test.New(t, 3)}
+	// the per-device class is set on the disk, not on the mapper ceph-volume reports
+	osds, err := GetCephVolumeRawOSDs(ctx, &cephclient.ClusterInfo{Namespace: "name"}, "4bfe8b72-5e69-4330-b6c0-4d914db8ab89", "", "", "", false, false,
+		[]DesiredDevice{{Name: "vdb", DeviceClass: "fast", EncryptedDevice: true}})
+	require.NoError(t, err)
+	require.Len(t, osds, 1)
+	assert.Equal(t, "fast", osds[0].DeviceClass)
 }
