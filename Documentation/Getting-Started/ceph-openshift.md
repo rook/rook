@@ -83,11 +83,24 @@ Optionally, the Ceph mon, mgr, rgw, exporter and crash collector daemons can run
 While `ROOK_HOSTPATH_REQUIRES_PRIVILEGED` is `true`, these pods are still privileged. To run them
 unprivileged, set it to `false` and prepare `dataDirHostPath` on every node first. The kubelet creates
 missing hostPath directories as root with the SELinux type `container_var_lib_t`, which an
-unprivileged container cannot write. This includes directories created later, for example for a new
-mon after a failover. One way is a `MachineConfig` that labels the directory tree `container_file_t`
-and gives every directory a default ACL for the `ceph` user, so that new directories inherit write
-access. It runs before the kubelet on every boot and periodically after that, in case the
-directory is removed:
+unprivileged container cannot write, and with mode `0755`. This includes directories created later,
+for example for a new mon after a failover. One way is a `MachineConfig` with a script that labels
+the directory tree `container_file_t` and gives every directory not owned by the `ceph` user write
+access for it. A path unit runs the script as soon as an entry in the directory changes, and a timer
+runs it every minute for directories that are nested deeper or were removed. The script only changes
+what is not right yet, so it does not trigger the path unit again:
+
+```sh
+#!/bin/sh
+d=/var/lib/rook
+mkdir -p "$d"
+stat -c %C "$d" | grep -q :container_file_t: || chcon -R -t container_file_t "$d"
+find "$d" -xdev -maxdepth 4 -type d ! -user 167 | while read -r p; do
+  a=$(getfacl -cpn "$p")
+  echo "$a" | grep -qx mask::rwx && echo "$a" | grep -qx default:user:167:rwx ||
+    setfacl -m u:167:rwx,g:167:rwx,m::rwx,d:u:167:rwx,d:g:167:rwx,d:m::rwx "$p"
+done
+```
 
 ```yaml
 apiVersion: machineconfiguration.openshift.io/v1
@@ -100,6 +113,12 @@ spec:
   config:
     ignition:
       version: 3.4.0
+    storage:
+      files:
+        - path: /usr/local/bin/rook-hostdirs
+          mode: 0755
+          contents:
+            source: data:,<the script above, URL-encoded>
     systemd:
       units:
         - name: rook-hostdirs.service
@@ -110,16 +129,24 @@ spec:
             Before=kubelet.service crio.service
             [Service]
             Type=oneshot
-            ExecStart=/usr/bin/mkdir -p /var/lib/rook
-            ExecStart=/usr/bin/sh -c 'stat -c %%C /var/lib/rook | grep -q :container_file_t: && getfacl -cpnE /var/lib/rook | grep -qx default:user:167:rwx || { chcon -R -t container_file_t /var/lib/rook && find /var/lib/rook -xdev -type d -exec setfacl -m u:167:rwx,g:167:rwx,d:u:167:rwx,d:g:167:rwx {} +; }'
+            ExecStart=/usr/local/bin/rook-hostdirs
             [Install]
             WantedBy=multi-user.target
+        - name: rook-hostdirs.path
+          enabled: true
+          contents: |
+            [Path]
+            PathChanged=/var/lib/rook
+            Unit=rook-hostdirs.service
+            [Install]
+            WantedBy=paths.target
         - name: rook-hostdirs.timer
           enabled: true
           contents: |
             [Timer]
             OnBootSec=1min
             OnUnitInactiveSec=1min
+            Unit=rook-hostdirs.service
             [Install]
             WantedBy=timers.target
 ```
