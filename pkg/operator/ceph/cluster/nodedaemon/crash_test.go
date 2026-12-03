@@ -44,6 +44,7 @@ func TestGenerateCrashEnvVar(t *testing.T) {
 }
 
 func TestCreateOrUpdateCephCrash(t *testing.T) {
+	t.Setenv("ROOK_CEPH_DAEMONS_RUN_AS_CEPH_USER", "true")
 	cephCluster := cephv1.CephCluster{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "rook-ceph"},
 	}

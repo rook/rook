@@ -211,7 +211,7 @@ hostpathRequiresPrivileged: false
 
 # -- Runs the Ceph mon, mgr, rgw, exporter and crash collector daemons as the ceph user without a root init container.
 # The daemon data directories must already be owned by the ceph user. OSDs are not affected.
-cephDaemonsRunAsCephUser: true
+cephDaemonsRunAsCephUser: false
 
 # -- Whether to create all Rook pods to run on the host network, for example in environments where a CNI is not enabled
 enforceHostNetwork: false
