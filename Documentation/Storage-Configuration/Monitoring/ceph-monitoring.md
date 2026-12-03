@@ -268,20 +268,11 @@ Then the rest of the instructions in the [Prometheus Operator docs](https://gith
 Tectonic strongly discourages the `tectonic-system` Prometheus instance to be used outside their intentions, so you need to create a new [Prometheus Operator](https://coreos.com/operators/prometheus/docs/latest/) yourself.
 After this you only need to create the service monitor as stated above.
 
-### CSI Liveness
+### CSI metrics
 
-To integrate CSI liveness into ceph monitoring we will need to deploy
-a service and service monitor.
-
-```console
-kubectl create -f csi-metrics-service-monitor.yaml
-```
-
-This will create the service monitor to have prometheus monitor CSI
-
-!!! note
-    Please note that the liveness sidecar is disabled by default.
-    To enable it set `CSI_ENABLE_LIVENESS` to `true` in the Rook operator settings (operator.yaml).
+The CSI drivers are deployed by ceph-csi-operator. To scrape the metrics of the CSI controller plugin
+sidecars with the Prometheus Operator, see the ceph-csi-operator
+[PodMonitor guide](https://github.com/ceph/ceph-csi-operator/blob/main/docs/features/podmonitor.md).
 
 ### Collecting RBD per-image IO statistics
 
