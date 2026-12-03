@@ -487,6 +487,63 @@ func TestApplyCephExporterLabels(t *testing.T) {
 	assert.Nil(t, sm.Spec.Endpoints[0].RelabelConfigs)
 }
 
+func TestMakeCephExporterServiceMonitor(t *testing.T) {
+	const namespace = "rook-ceph"
+	targetLabels := func(rules []monitoringv1.RelabelConfig) []string {
+		labels := make([]string, 0, len(rules))
+		for _, rule := range rules {
+			labels = append(labels, rule.TargetLabel)
+		}
+		return labels
+	}
+	siteRule := monitoringv1.RelabelConfig{TargetLabel: "cluster", Replacement: new("site-a")}
+	dropRule := monitoringv1.RelabelConfig{SourceLabels: []monitoringv1.LabelName{"__name__"}, Regex: "ceph_rbd_.*", Action: "drop"}
+
+	t.Run("user settings are applied after the cluster and managedBy relabelings", func(t *testing.T) {
+		cephCluster := cephv1.CephCluster{
+			ObjectMeta: metav1.ObjectMeta{Namespace: namespace},
+			Spec: cephv1.ClusterSpec{
+				Labels: cephv1.LabelsSpec{
+					cephv1.KeyCephExporter: map[string]string{"rook.io/managedBy": "storagecluster"},
+				},
+				Monitoring: cephv1.MonitoringSpec{
+					Relabelings:       []monitoringv1.RelabelConfig{siteRule},
+					MetricRelabelings: []monitoringv1.RelabelConfig{dropRule},
+					ScrapeClass:       "rook",
+				},
+			},
+		}
+
+		sm, err := makeCephExporterServiceMonitor(cephCluster, scheme.Scheme, exporterServiceMetricName)
+		require.NoError(t, err)
+		require.Len(t, sm.Spec.Endpoints, 1)
+		rules := sm.Spec.Endpoints[0].RelabelConfigs
+		require.Equal(t, []string{"cluster", "managedBy", "cluster"}, targetLabels(rules))
+		require.NotNil(t, rules[len(rules)-1].Replacement)
+		assert.Equal(t, "site-a", *rules[len(rules)-1].Replacement)
+		assert.Equal(t, []monitoringv1.RelabelConfig{dropRule}, sm.Spec.Endpoints[0].MetricRelabelConfigs)
+		require.NotNil(t, sm.Spec.ScrapeClassName)
+		assert.Equal(t, "rook", *sm.Spec.ScrapeClassName)
+	})
+
+	t.Run("an empty monitoring spec adds only the cluster relabeling", func(t *testing.T) {
+		cephCluster := cephv1.CephCluster{
+			ObjectMeta: metav1.ObjectMeta{Namespace: namespace},
+		}
+
+		sm, err := makeCephExporterServiceMonitor(cephCluster, scheme.Scheme, exporterServiceMetricName)
+		require.NoError(t, err)
+		require.Len(t, sm.Spec.Endpoints, 1)
+		rules := sm.Spec.Endpoints[0].RelabelConfigs
+		require.Len(t, rules, 1)
+		assert.Equal(t, "cluster", rules[0].TargetLabel)
+		require.NotNil(t, rules[0].Replacement)
+		assert.Equal(t, namespace, *rules[0].Replacement)
+		assert.Empty(t, sm.Spec.Endpoints[0].MetricRelabelConfigs)
+		assert.Nil(t, sm.Spec.ScrapeClassName)
+	})
+}
+
 func TestDeleteOrphanedNodeDaemonDeployments(t *testing.T) {
 	const namespace = "rook-ceph"
 	ctx := t.Context()

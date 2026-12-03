@@ -635,6 +635,18 @@ func wellKnownModule(name string) bool {
 
 // EnableServiceMonitor adds a servicemonitor that allows prometheus to scrape from the monitoring endpoint of the cluster
 func (c *Cluster) EnableServiceMonitor() error {
+	serviceMonitor, err := c.makeServiceMonitor()
+	if err != nil {
+		return err
+	}
+
+	if _, err = k8sutil.CreateOrUpdateServiceMonitor(c.context, c.clusterInfo.Context, serviceMonitor); err != nil {
+		return errors.Wrap(err, "service monitor could not be enabled")
+	}
+	return nil
+}
+
+func (c *Cluster) makeServiceMonitor() (*monitoringv1.ServiceMonitor, error) {
 	serviceMonitor := k8sutil.GetServiceMonitor(AppName, c.clusterInfo.Namespace, serviceMonitorPort)
 	cephv1.GetMonitoringLabels(c.spec.Labels).OverwriteApplyToObjectMeta(&serviceMonitor.ObjectMeta)
 
@@ -646,15 +658,13 @@ func (c *Cluster) EnableServiceMonitor() error {
 	c.applyMetricsTLSToServiceMonitor(serviceMonitor)
 	err := c.clusterInfo.OwnerInfo.SetControllerReference(serviceMonitor)
 	if err != nil {
-		return errors.Wrapf(err, "failed to set owner reference to service monitor %q", serviceMonitor.Name)
+		return nil, errors.Wrapf(err, "failed to set owner reference to service monitor %q", serviceMonitor.Name)
 	}
 
 	applyMonitoringLabels(c, serviceMonitor)
-
-	if _, err = k8sutil.CreateOrUpdateServiceMonitor(c.context, c.clusterInfo.Context, serviceMonitor); err != nil {
-		return errors.Wrap(err, "service monitor could not be enabled")
-	}
-	return nil
+	// Last, so that user relabelings can override every rule Rook adds.
+	k8sutil.ApplyMonitoringRelabeling(c.spec.Monitoring, serviceMonitor)
+	return serviceMonitor, nil
 }
 
 // applyMonitoringLabels function adds the name of the resource that manages

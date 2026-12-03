@@ -93,6 +93,20 @@ monitoring:
   # interval: 10s
   # Scrape timeout for prometheus, in seconds. Must not be greater than the interval.
   # scrapeTimeoutSeconds: 5
+  # Relabel the targets of the mgr and exporter ServiceMonitors. Rules are applied after Rook's own,
+  # so they can override the `cluster` label. When relabeling `cluster`, keep the value unique per
+  # CephCluster if several CephClusters share a Prometheus or its alert rules, for example by
+  # including the namespace, because Rook's alert rules use `cluster` to tell CephClusters apart.
+  # relabelings:
+  #   - targetLabel: cluster
+  #     replacement: site-a
+  # Relabel the scraped samples of the mgr and exporter ServiceMonitors.
+  # metricRelabelings:
+  #   - action: drop
+  #     sourceLabels: [__name__]
+  #     regex: "ceph_rbd_.*"
+  # Scrape class to use, which must be defined on the Prometheus resource.
+  # scrapeClass: rook
   # Enable native HTTPS on the Ceph mgr prometheus endpoint (Ceph v20.2+).
   # Rook mounts the TLS Secret and configures the prometheus module; it does not create certificates.
   # metricsTLS:
