@@ -555,6 +555,49 @@ func TestCephObjectStoreController(t *testing.T) {
 		assert.Equal(t, 19, r.clusterInfo.CephVersion.Major)
 	})
 
+	t.Run("requeue - stored keystone password is removed once every gateway runs the current template", func(t *testing.T) {
+		origUpdate := updateDeploymentAndWait
+		t.Cleanup(func() { updateDeploymentAndWait = origUpdate })
+		updateDeploymentAndWait, _ = testopk8s.UpdateDeploymentAndWaitStub()
+
+		r := setupEnvironmentWithReadyCephCluster()
+		objectStore := &cephv1.CephObjectStore{}
+		require.NoError(t, r.client.Get(ctx, req.NamespacedName, objectStore))
+		objectStore.Spec.Gateway.Instances = 2
+		objectStore.Spec.Auth.Keystone = testKeystoneSpec()
+		require.NoError(t, r.client.Update(ctx, objectStore))
+
+		keystoneSecret := &v1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: objectStore.Spec.Auth.Keystone.ServiceUserSecretName, Namespace: namespace},
+			Data:       keystoneSecretData("s3cr3t"),
+		}
+		_, err := r.context.Clientset.CoreV1().Secrets(namespace).Create(ctx, keystoneSecret, metav1.CreateOptions{})
+		require.NoError(t, err)
+		rollingOut := &apps.Deployment{
+			ObjectMeta: metav1.ObjectMeta{Name: instanceName(store) + "-a", Namespace: namespace},
+			Spec:       apps.DeploymentSpec{Replicas: new(int32(2))},
+			Status:     apps.DeploymentStatus{Replicas: 2, UpdatedReplicas: 1, ReadyReplicas: 2},
+		}
+		_, err = r.context.Clientset.AppsV1().Deployments(namespace).Create(ctx, rollingOut, metav1.CreateOptions{})
+		require.NoError(t, err)
+
+		executor := r.context.Executor.(*exectest.MockExecutor)
+		withTimeout := executor.MockExecuteCommandWithTimeout
+		executor.MockExecuteCommandWithTimeout = func(timeout time.Duration, command string, args ...string) (string, error) {
+			if args[0] == "config" && args[1] == "dump" {
+				return `[{"section":"client.rgw.my.store.a","name":"rgw_keystone_admin_password","value":"s3cr3t","mask":""}]`, nil
+			}
+			return withTimeout(timeout, command, args...)
+		}
+
+		res, err := r.Reconcile(ctx, req)
+		require.NoError(t, err)
+		assert.Equal(t, waitForRequeueIfObjectStoreNotReady, res)
+
+		require.NoError(t, r.client.Get(ctx, req.NamespacedName, objectStore))
+		assert.Equal(t, cephv1.ConditionReady, objectStore.Status.Phase, "a pending removal does not make the store unready")
+	})
+
 	t.Run("error - additional volume mount outside /var/rgw", func(t *testing.T) {
 		r := setupEnvironmentWithReadyCephCluster()
 		recorder := events.NewFakeRecorder(50)
