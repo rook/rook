@@ -88,14 +88,6 @@ When the prefix is set, the driver names will be:
 To find the provisioner name in the example storageclasses and
 volumesnapshotclass, search for: `# csi-provisioner-name`
 
-## Liveness Sidecar
-
-All CSI pods are deployed with a sidecar container that provides a Prometheus
-metric for tracking whether the CSI plugin is alive and running.
-
-Check the [monitoring documentation](../Monitoring/ceph-monitoring.md) to see how to integrate CSI
-liveness and GRPC metrics into Ceph monitoring.
-
 ## RBD QoS (Quality of Service)
 
 Ceph CSI supports setting IOPS and bandwidth limits on RBD volumes to prevent noisy-neighbor

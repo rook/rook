@@ -66,10 +66,6 @@ The following table lists the configurable parameters of the rook-operator chart
 | `csi.registrar.tag` | Registrar image tag | `""` |
 | `csi.resizer.repository` | Kubernetes CSI resizer image repository | `""` |
 | `csi.resizer.tag` | Resizer image tag | `""` |
-| `csi.serviceMonitor.enabled` | Enable ServiceMonitor for CSI metrics | `false` |
-| `csi.serviceMonitor.interval` | Interval at which metrics should be scraped | `"5s"` |
-| `csi.serviceMonitor.labels` | Additional labels for the ServiceMonitor | `{}` |
-| `csi.serviceMonitor.namespace` | Namespace in which to deploy the ServiceMonitor | the release namespace |
 | `csi.snapshotter.repository` | Kubernetes CSI snapshotter image repository | `""` |
 | `csi.snapshotter.tag` | Snapshotter image tag | `""` |
 | `currentNamespaceOnly` | Whether the operator should watch cluster CRD in its own namespace or not | `false` |
