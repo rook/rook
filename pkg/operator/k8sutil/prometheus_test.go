@@ -24,6 +24,7 @@ import (
 	monitoringv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
 	cephv1 "github.com/rook/rook/pkg/apis/ceph.rook.io/v1"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -86,5 +87,85 @@ func TestApplyMonitoringTiming(t *testing.T) {
 		sm := &monitoringv1.ServiceMonitor{}
 		ApplyMonitoringTiming(monitoring, sm)
 		assert.Empty(t, sm.Spec.Endpoints)
+	})
+}
+
+func TestApplyMonitoringRelabeling(t *testing.T) {
+	ruleA := monitoringv1.RelabelConfig{TargetLabel: "a", Replacement: new("1")}
+	ruleB := monitoringv1.RelabelConfig{TargetLabel: "b", Replacement: new("2")}
+	ruleC := monitoringv1.RelabelConfig{TargetLabel: "c", Replacement: new("3")}
+	ruleD := monitoringv1.RelabelConfig{SourceLabels: []monitoringv1.LabelName{"instance"}, Regex: "(.*):.*", TargetLabel: "host", Action: "replace"}
+	ruleE := monitoringv1.RelabelConfig{SourceLabels: []monitoringv1.LabelName{"__name__"}, Regex: "ceph_rbd_.*", Action: "drop"}
+	ruleF := monitoringv1.RelabelConfig{Regex: "pool_id", Action: "labeldrop"}
+
+	t.Run("unset leaves the ServiceMonitor unchanged", func(t *testing.T) {
+		sm := GetServiceMonitor("rook-ceph-mgr", "rook-ceph", "http-metrics")
+		ApplyMonitoringRelabeling(cephv1.MonitoringSpec{}, sm)
+		assert.Equal(t, GetServiceMonitor("rook-ceph-mgr", "rook-ceph", "http-metrics"), sm)
+	})
+
+	t.Run("relabelings follow existing rules in order", func(t *testing.T) {
+		sm := &monitoringv1.ServiceMonitor{Spec: monitoringv1.ServiceMonitorSpec{
+			Endpoints: []monitoringv1.Endpoint{{RelabelConfigs: []monitoringv1.RelabelConfig{ruleA, ruleB}}},
+		}}
+		ApplyMonitoringRelabeling(cephv1.MonitoringSpec{Relabelings: []monitoringv1.RelabelConfig{ruleC, ruleD}}, sm)
+		assert.Equal(t, []monitoringv1.RelabelConfig{ruleA, ruleB, ruleC, ruleD}, sm.Spec.Endpoints[0].RelabelConfigs)
+	})
+
+	t.Run("metricRelabelings are set", func(t *testing.T) {
+		sm := &monitoringv1.ServiceMonitor{Spec: monitoringv1.ServiceMonitorSpec{
+			Endpoints: []monitoringv1.Endpoint{{}},
+		}}
+		ApplyMonitoringRelabeling(cephv1.MonitoringSpec{MetricRelabelings: []monitoringv1.RelabelConfig{ruleE, ruleF}}, sm)
+		assert.Equal(t, []monitoringv1.RelabelConfig{ruleE, ruleF}, sm.Spec.Endpoints[0].MetricRelabelConfigs)
+	})
+
+	t.Run("scrapeClass is set when non-empty", func(t *testing.T) {
+		sm := &monitoringv1.ServiceMonitor{Spec: monitoringv1.ServiceMonitorSpec{
+			Endpoints: []monitoringv1.Endpoint{{}},
+		}}
+		ApplyMonitoringRelabeling(cephv1.MonitoringSpec{ScrapeClass: "rook"}, sm)
+		require.NotNil(t, sm.Spec.ScrapeClassName)
+		assert.Equal(t, "rook", *sm.Spec.ScrapeClassName)
+	})
+
+	t.Run("no aliasing", func(t *testing.T) {
+		monitoring := cephv1.MonitoringSpec{
+			Relabelings:       []monitoringv1.RelabelConfig{ruleC},
+			MetricRelabelings: []monitoringv1.RelabelConfig{ruleE},
+			ScrapeClass:       "rook",
+		}
+		want := *monitoring.DeepCopy()
+
+		sm := &monitoringv1.ServiceMonitor{Spec: monitoringv1.ServiceMonitorSpec{
+			Endpoints: []monitoringv1.Endpoint{{}},
+		}}
+		ApplyMonitoringRelabeling(monitoring, sm)
+		require.Len(t, sm.Spec.Endpoints[0].RelabelConfigs, 1)
+		require.Len(t, sm.Spec.Endpoints[0].MetricRelabelConfigs, 1)
+		require.NotNil(t, sm.Spec.ScrapeClassName)
+
+		endpoint := &sm.Spec.Endpoints[0]
+		endpoint.RelabelConfigs[0].TargetLabel = "mutated"
+		*endpoint.RelabelConfigs[0].Replacement = "mutated"
+		endpoint.MetricRelabelConfigs[0].Action = "keep"
+		endpoint.MetricRelabelConfigs[0].SourceLabels[0] = "mutated"
+		*sm.Spec.ScrapeClassName = "mutated"
+
+		assert.Equal(t, want, monitoring)
+	})
+
+	t.Run("no endpoints leaves endpoints empty and still sets scrapeClass", func(t *testing.T) {
+		monitoring := cephv1.MonitoringSpec{
+			Relabelings:       []monitoringv1.RelabelConfig{ruleC},
+			MetricRelabelings: []monitoringv1.RelabelConfig{ruleE},
+			ScrapeClass:       "rook",
+		}
+
+		sm := &monitoringv1.ServiceMonitor{}
+		ApplyMonitoringRelabeling(monitoring, sm)
+		assert.Empty(t, sm.Spec.Endpoints)
+		require.NotNil(t, sm.Spec.ScrapeClassName)
+		assert.Equal(t, "rook", *sm.Spec.ScrapeClassName)
 	})
 }

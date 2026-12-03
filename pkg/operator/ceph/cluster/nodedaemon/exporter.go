@@ -304,6 +304,18 @@ func MakeCephExporterMetricsService(cephCluster cephv1.CephCluster, servicePortM
 
 // EnableCephExporterServiceMonitor adds a servicemonitor that allows prometheus to scrape from the monitoring endpoint of the exporter
 func EnableCephExporterServiceMonitor(context *clusterd.Context, cephCluster cephv1.CephCluster, scheme *runtime.Scheme, opManagerContext context.Context, servicePortMetricName string) error {
+	serviceMonitor, err := makeCephExporterServiceMonitor(cephCluster, scheme, servicePortMetricName)
+	if err != nil {
+		return err
+	}
+
+	if _, err = k8sutil.CreateOrUpdateServiceMonitor(context, opManagerContext, serviceMonitor); err != nil {
+		return errors.Wrap(err, "service monitor could not be enabled")
+	}
+	return nil
+}
+
+func makeCephExporterServiceMonitor(cephCluster cephv1.CephCluster, scheme *runtime.Scheme, servicePortMetricName string) (*monitoringv1.ServiceMonitor, error) {
 	serviceMonitor := k8sutil.GetServiceMonitor(cephExporterAppName, cephCluster.Namespace, servicePortMetricName)
 
 	k8sutil.ApplyMonitoringTiming(cephCluster.Spec.Monitoring, serviceMonitor)
@@ -312,15 +324,13 @@ func EnableCephExporterServiceMonitor(context *clusterd.Context, cephCluster cep
 
 	err := controllerutil.SetControllerReference(&cephCluster, serviceMonitor, scheme)
 	if err != nil {
-		return errors.Wrapf(err, "failed to set owner reference to service monitor %q", serviceMonitor.Name)
+		return nil, errors.Wrapf(err, "failed to set owner reference to service monitor %q", serviceMonitor.Name)
 	}
 	serviceMonitor.Spec.Selector.MatchLabels = controller.AppLabels(cephExporterAppName, cephCluster.Namespace)
 	applyCephExporterLabels(cephCluster, serviceMonitor)
-
-	if _, err = k8sutil.CreateOrUpdateServiceMonitor(context, opManagerContext, serviceMonitor); err != nil {
-		return errors.Wrap(err, "service monitor could not be enabled")
-	}
-	return nil
+	// Last, so that user relabelings can override every rule Rook adds.
+	k8sutil.ApplyMonitoringRelabeling(cephCluster.Spec.Monitoring, serviceMonitor)
+	return serviceMonitor, nil
 }
 
 func applyCephExporterLabels(cephCluster cephv1.CephCluster, serviceMonitor *monitoringv1.ServiceMonitor) {

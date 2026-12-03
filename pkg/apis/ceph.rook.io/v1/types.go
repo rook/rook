@@ -19,6 +19,7 @@ package v1
 import (
 	"time"
 
+	monitoringv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
 	corev1 "k8s.io/api/core/v1"
 	v1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -627,6 +628,38 @@ type MonitoringSpec struct {
 	// +kubebuilder:validation:Minimum=1
 	// +optional
 	ScrapeTimeoutSeconds int64 `json:"scrapeTimeoutSeconds,omitempty"`
+
+	// Relabelings are target relabeling rules for the mgr and Ceph exporter ServiceMonitors.
+	// They are appended after Rook's own relabeling rules, so they can override labels that
+	// Rook sets, such as the cluster label. When relabeling cluster, keep the value unique per
+	// CephCluster if several CephClusters share a Prometheus or its alert rules, for example by
+	// including the namespace, because Rook's alert rules use cluster to tell CephClusters apart.
+	// prometheus-operator ignores a ServiceMonitor that carries a rule it rejects, so one invalid
+	// rule stops the scraping of both ServiceMonitors.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=100
+	// +listType=atomic
+	// +optional
+	Relabelings []monitoringv1.RelabelConfig `json:"relabelings,omitempty"`
+
+	// MetricRelabelings are metric relabeling rules applied to the samples scraped by the mgr
+	// and Ceph exporter ServiceMonitors. As with Relabelings, one invalid rule stops the
+	// scraping of both ServiceMonitors.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=100
+	// +listType=atomic
+	// +optional
+	MetricRelabelings []monitoringv1.RelabelConfig `json:"metricRelabelings,omitempty"`
+
+	// ScrapeClass is the scrape class of the mgr and Ceph exporter ServiceMonitors. It must
+	// name a scrape class defined on every Prometheus resource that selects the ServiceMonitors;
+	// a Prometheus that does not define it ignores them. A scrape class's own relabeling rules
+	// run before Rook's, so they cannot change the cluster label. When unset, the Prometheus
+	// resource's default scrape class applies, if it defines one.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	ScrapeClass string `json:"scrapeClass,omitempty"`
 
 	// MetricsTLS configures native HTTPS for the MGR Prometheus metrics endpoint.
 	// Requires Ceph with prometheus module TLS support: https://github.com/ceph/ceph/pull/70989

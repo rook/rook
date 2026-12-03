@@ -36,6 +36,17 @@ spec:
     {{- with .scrapeTimeoutSeconds }}
     scrapeTimeoutSeconds: {{ . }}
     {{- end }}
+    {{- with .relabelings }}
+    relabelings:
+    {{- . | toYaml | nindent 6 }}
+    {{- end }}
+    {{- with .metricRelabelings }}
+    metricRelabelings:
+    {{- . | toYaml | nindent 6 }}
+    {{- end }}
+    {{- with .scrapeClass }}
+    scrapeClass: {{ . | quote }}
+    {{- end }}
     {{- with .metricsTLS }}
     metricsTLS:
     {{- . | toYaml | nindent 6 }}

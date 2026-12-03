@@ -89,6 +89,26 @@ func ApplyMonitoringTiming(monitoring cephv1.MonitoringSpec, serviceMonitor *mon
 	}
 }
 
+// ApplyMonitoringRelabeling applies the user's relabeling rules and scrape class to the
+// ServiceMonitor. The relabelings are appended after the endpoint's existing rules, so it must run
+// after every Rook-added rule for user rules to override them. The rules are deep copied so the
+// ServiceMonitor shares no memory with the CephCluster spec.
+func ApplyMonitoringRelabeling(monitoring cephv1.MonitoringSpec, serviceMonitor *monitoringv1.ServiceMonitor) {
+	if monitoring.ScrapeClass != "" {
+		serviceMonitor.Spec.ScrapeClassName = new(monitoring.ScrapeClass)
+	}
+	if len(serviceMonitor.Spec.Endpoints) == 0 {
+		return
+	}
+	endpoint := &serviceMonitor.Spec.Endpoints[0]
+	for i := range monitoring.Relabelings {
+		endpoint.RelabelConfigs = append(endpoint.RelabelConfigs, *monitoring.Relabelings[i].DeepCopy())
+	}
+	for i := range monitoring.MetricRelabelings {
+		endpoint.MetricRelabelConfigs = append(endpoint.MetricRelabelConfigs, *monitoring.MetricRelabelings[i].DeepCopy())
+	}
+}
+
 // CreateOrUpdateServiceMonitor creates or updates a serviceMonitor object and returns it or an error
 func CreateOrUpdateServiceMonitor(context *clusterd.Context, ctx context.Context, serviceMonitorDefinition *monitoringv1.ServiceMonitor) (*monitoringv1.ServiceMonitor, error) {
 	name := serviceMonitorDefinition.GetName()
