@@ -18,6 +18,10 @@
     {
       "typeMatchPrefix": "^github\\.com/knative/pkg/apis/duck/",
       "docsURLTemplate": "https://pkg.go.dev/github.com/knative/pkg/apis/duck/{{arrIndex .PackageSegments -1}}#{{.TypeIdentifier}}"
+    },
+    {
+      "typeMatchPrefix": "^github\\.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1\\.",
+      "docsURLTemplate": "https://pkg.go.dev/github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1#{{.TypeIdentifier}}"
     }
   ],
   "typeDisplayNamePrefixOverrides": {

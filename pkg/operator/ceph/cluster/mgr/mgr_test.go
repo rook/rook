@@ -583,6 +583,79 @@ func TestApplyMonitoringLabels(t *testing.T) {
 	assert.Nil(t, sm.Spec.Endpoints[0].RelabelConfigs)
 }
 
+func TestMakeServiceMonitor(t *testing.T) {
+	newCluster := func(spec cephv1.ClusterSpec) *Cluster {
+		clusterInfo := cephclient.AdminTestClusterInfo(clusterNamespace)
+		clusterInfo.OwnerInfo = cephclient.NewMinimumOwnerInfoWithOwnerRef()
+		return &Cluster{spec: spec, clusterInfo: clusterInfo}
+	}
+	targetLabels := func(rules []monitoringv1.RelabelConfig) []string {
+		labels := make([]string, 0, len(rules))
+		for _, rule := range rules {
+			labels = append(labels, rule.TargetLabel)
+		}
+		return labels
+	}
+	siteRule := monitoringv1.RelabelConfig{TargetLabel: "cluster", Replacement: new("site-a")}
+	dropRule := monitoringv1.RelabelConfig{SourceLabels: []monitoringv1.LabelName{"__name__"}, Regex: "ceph_rbd_.*", Action: "drop"}
+
+	t.Run("user settings are applied after the cluster and managedBy relabelings", func(t *testing.T) {
+		c := newCluster(cephv1.ClusterSpec{
+			Labels: cephv1.LabelsSpec{
+				cephv1.KeyMonitoring: map[string]string{"rook.io/managedBy": "storagecluster"},
+			},
+			Monitoring: cephv1.MonitoringSpec{
+				Relabelings:       []monitoringv1.RelabelConfig{siteRule},
+				MetricRelabelings: []monitoringv1.RelabelConfig{dropRule},
+				ScrapeClass:       "rook",
+			},
+		})
+
+		sm, err := c.makeServiceMonitor()
+		require.NoError(t, err)
+		require.Len(t, sm.Spec.Endpoints, 1)
+		rules := sm.Spec.Endpoints[0].RelabelConfigs
+		require.Equal(t, []string{"cluster", "managedBy", "cluster"}, targetLabels(rules))
+		require.NotNil(t, rules[len(rules)-1].Replacement)
+		assert.Equal(t, "site-a", *rules[len(rules)-1].Replacement)
+		assert.Equal(t, []monitoringv1.RelabelConfig{dropRule}, sm.Spec.Endpoints[0].MetricRelabelConfigs)
+		require.NotNil(t, sm.Spec.ScrapeClassName)
+		assert.Equal(t, "rook", *sm.Spec.ScrapeClassName)
+	})
+
+	t.Run("an empty monitoring spec adds only the cluster relabeling", func(t *testing.T) {
+		c := newCluster(cephv1.ClusterSpec{})
+
+		sm, err := c.makeServiceMonitor()
+		require.NoError(t, err)
+		require.Len(t, sm.Spec.Endpoints, 1)
+		rules := sm.Spec.Endpoints[0].RelabelConfigs
+		require.Len(t, rules, 1)
+		assert.Equal(t, "cluster", rules[0].TargetLabel)
+		require.NotNil(t, rules[0].Replacement)
+		assert.Equal(t, clusterNamespace, *rules[0].Replacement)
+		assert.Empty(t, sm.Spec.Endpoints[0].MetricRelabelConfigs)
+		assert.Nil(t, sm.Spec.ScrapeClassName)
+	})
+
+	t.Run("an external cluster gets the user relabelings on the external metrics port", func(t *testing.T) {
+		c := newCluster(cephv1.ClusterSpec{
+			External: cephv1.ExternalSpec{Enable: true},
+			Monitoring: cephv1.MonitoringSpec{
+				Relabelings: []monitoringv1.RelabelConfig{siteRule},
+			},
+		})
+
+		sm, err := c.makeServiceMonitor()
+		require.NoError(t, err)
+		require.Len(t, sm.Spec.Endpoints, 1)
+		assert.Equal(t, controller.ServiceExternalMetricName, sm.Spec.Endpoints[0].Port)
+		rules := sm.Spec.Endpoints[0].RelabelConfigs
+		require.NotEmpty(t, rules)
+		assert.Equal(t, siteRule, rules[len(rules)-1])
+	})
+}
+
 func TestCluster_configurePrometheusModule(t *testing.T) {
 	modulesEnabled := 0
 	modulesDisabled := 0
