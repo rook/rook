@@ -89,6 +89,119 @@ go test -v -timeout 1800s -run CephSmokeSuite github.com/rook/rook/tests/integra
 !!! info
     Only the golang test suites are documented to run locally. Canary and other tests have only ever been supported in the CI.
 
+## Leak guard
+
+Every integration suite runs the leak guard. From the install of Rook it captures what the cluster
+writes, and after the uninstall it searches the capture for the cluster's secrets, so that a test
+fails when Rook leaks one.
+
+### What the leak guard searches
+
+It watches the operator and cluster namespaces of the suite; `default`, where the bucket client
+creates ObjectBucketClaims and Kubernetes records the Events of cluster-scoped objects such as nodes;
+and the namespaces a test adds, such as the ones the object tests create and the external cluster's
+namespace of the multi-cluster suite. In those namespaces it captures, from the install of Rook until
+the check:
+
+* **Container logs**: the log of every container, init and ephemeral containers included, followed
+    from the moment the container starts. After a restart the log of the instance before it is
+    fetched as well.
+* **Pod specs**: the annotations of each pod and, for each of its containers, the command, args,
+    literal env values (not those from a Secret or ConfigMap reference), and the exec command and
+    HTTP header values of its liveness, readiness and startup probes and of its postStart and preStop
+    hooks. The spec is recorded again on every update, which is how ephemeral containers are seen.
+* **ConfigMaps**: every `data` and `binaryData` value.
+* **Events**: the message of each Event.
+* **Ceph custom resources**: every field under `status`, conditions included, of every resource of
+    every `ceph.rook.io` kind.
+
+ConfigMaps, Events and Ceph resource status are recorded each time they change, so an object deleted
+before the end of the test, such as the OSD orchestration status ConfigMap, or an Event that expired,
+is still searched.
+
+It searches that capture for:
+
+* **The cluster's secrets, by exact match**: the value of each key of every Kubernetes Secret it sees
+    in those namespaces, each key of a keyring separately; the cephx keys `ceph auth ls` lists in the
+    toolbox before the teardown; and the values a test registers. Each value is searched raw, base64
+    and hex encoded, query escaped, as the body of the string Go's `%q` or JSON renders, and as Go
+    renders its bytes; the lines of a value spanning lines, such as a PEM key's body, are searched
+    too. Secret values shorter than 16 bytes, other values shorter than 8 bytes, and keys that are
+    identifiers by design (see below), are not searched for.
+* **Credential patterns**: the default rules of [betterleaks](https://github.com/betterleaks/betterleaks)
+    and Rook's own rules for cephx keys and S3 secret keys.
+
+It does not search other namespaces, such as `kube-system`, the fields of an Event other than its
+message, the pod spec fields not listed above, or the test's own output.
+
+### Results
+
+An exact-match or pattern finding fails the test, unless `LEAK_GUARD_MODE=report` is set, which
+only reports it. The test fails in either mode if the guard captured no container log, collected no
+secret from the cluster, found no cephx keys in the toolbox of a namespace, or hit an error.
+
+The evidence is under `tests/integration/_output/tests/leakguard-<test>/`, which CI uploads as the
+job artifact on failure:
+
+* `logs/<namespace>_<pod>_<pod UID>_<container>_<restart count>.log` holds each container log,
+    `specs/<namespace>_<pod>_<pod UID>.txt` each pod spec, and `snapshots/<namespace>_<kind>_<name>.txt`
+    each ConfigMap, Event and Ceph resource status.
+* `findings.txt` lists every finding.
+
+The report in the test log groups the findings by secret and shows a few locations of each.
+Neither the report nor `findings.txt` prints a secret value, only the name of the secret, or the
+name of the rule for a pattern finding, and the `file:line` of the finding.
+
+When the test had otherwise passed, a leak fails it after the uninstall, so the cluster is already
+torn down and the usual failure-time log gathering finds nothing of it. When the test had already
+failed, the uninstall skips the teardown and leaves the cluster as it is, and the guard still checks
+what it captured. Either way the `leakguard-<test>/` directory is the evidence. A `go test -timeout`
+that expires during the teardown loses the verdict.
+
+### Handling a finding
+
+The captured files hold the test cluster's real credentials. Look at a finding's line where it is,
+and never copy a captured value into a commit, a pull request, an issue, a chat or a log: name it by
+the secret and the `file:line`, as the report does.
+
+Open the named file at the named line and decide what the value is, then take the first of these
+that applies:
+
+1. **A leak Rook can fix: fix it.** The lists below are never a way to pass a test that a change to
+    Rook could make pass.
+2. **A leak a test makes on purpose**: register the value with `Register(name, value)` on the guard
+    the installer's `LeakGuard()` returns and mark its exact-match findings expected with
+    `Expect(name)`; for a value of a pattern's shape, also call `ExpectPattern(rule, files...)`,
+    naming only the files the test writes. `TestLeakGuardSelfTest` in
+    [ceph_smoke_test.go](https://github.com/rook/rook/blob/master/tests/integration/ceph_smoke_test.go)
+    does both.
+3. **A Secret key whose value is public by design**, such as the cluster FSID, or that only
+    identifies a credential, such as an S3 access key ID: add the key to `k8sSecretKeysSkipped` in
+    [sources.go](https://github.com/rook/rook/blob/master/tests/framework/leakguard/sources.go). The
+    key is skipped in every Secret, so never add one that could hold key material, a password or a
+    token in any Secret.
+4. **A pattern finding on a value that is not a secret**: add a clause to the `filter` in
+    [betterleaks.toml](https://github.com/rook/rook/blob/master/tests/framework/leakguard/betterleaks.toml)
+    that names the rule (`finding["rule_id"]`), the shape of the value (`finding["secret"]`) and the
+    text around it (`finding["line"]`), never a whole line, which a real secret can share. Only a
+    value that can hold no part of a secret, such as Rook's `_REDACTED-<n>-bytes_` marker, may be
+    exempted by its shape alone. Add tests to `betterleaks_test.go` that the clause drops the match
+    and that a near miss, such as the same line carrying a real secret, is still reported.
+5. **A real leak that the change exposing it cannot fix**, such as one in Ceph: list it in
+    `knownLeaks` in
+    [known_leaks.go](https://github.com/rook/rook/blob/master/tests/framework/installer/known_leaks.go).
+    An entry names what it covers as `findings.txt` does (`k8s-secret/<namespace>/<secret>:<key>`,
+    `cephx/<entity>`, `registered/<name>`, or the rule of a pattern finding), the file as a pattern of
+    its path under `leakguard-<test>/`, and sets of constant text on the line, never part of a secret.
+    Its reason says where the leak comes from, with a link to the upstream issue where there is one.
+    Add a case with the line, its value replaced, to `TestKnownLeaksMatchTheirEvidence` in
+    `known_leaks_test.go`.
+
+A known leak's findings do not fail the test, but the report and `findings.txt` still list them under
+the entry's name and reason. The report also lists each entry that matched nothing in that test as
+unused. A suite that never exercises an entry's leak, such as one without RGW users or keystone,
+lists it as unused on every run, so an entry is stale only once no suite uses it; remove it then.
+
 ## Assertions
 
 The tests use [testify](https://github.com/stretchr/testify), which offers two families of checks.

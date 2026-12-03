@@ -20,6 +20,8 @@ Read the relevant section of the
 | write a commit message | [Commit structure](Documentation/Contributing/development-flow.md#commit-structure) |
 | fill in the pull request checklist | [the pull request template](.github/PULL_REQUEST_TEMPLATE.md), which says what each item claims |
 | write tests | [Assertions](Documentation/Contributing/rook-test-framework.md#assertions) |
+| handle a leak guard finding that fails an integration test | [Handling a finding](Documentation/Contributing/rook-test-framework.md#handling-a-finding) |
+| change or debug the leak guard itself | [the leakguard package documentation](tests/framework/leakguard/doc.go) |
 
 Two of these are easy to miss. Building or testing with a bare `go` command does not necessarily
 match what CI runs, so use `make`. Changing a godoc comment under `pkg/apis` counts as changing the

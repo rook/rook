@@ -1,0 +1,61 @@
+title = "rook leak guard"
+
+# Drops the matches in the integration tests' logs that are not secrets.
+# Each clause exempts a match by its rule, its value and the text around it,
+# never a whole line, which can carry a real secret beside it; only Rook's
+# redaction marker, which holds no part of a secret, is exempted by its value
+# alone. Betterleaks ORs this filter with its default one.
+filter = '''
+(
+  // A CSI provisioner's work-queue key, which it logs when it retries or
+  // gives up on a claim or a volume: the claim's UID, or the volume's name,
+  // pvc-<UID>.
+  finding["rule_id"] == "generic-api-key"
+  && matchesAny(finding["secret"], [`^(?:pvc-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`])
+  && any([
+    "Retrying syncing claim",
+    "Retrying syncing claim because failures < threshold",
+    "Giving up syncing claim because failures >= threshold",
+    "Retrying syncing volume",
+    "Retrying syncing volume because failures < threshold",
+    "Giving up syncing volume because failures >= threshold"
+  ], {finding["line"] contains ("\"" + # + "\" key=\"" + finding["secret"] + "\"")})
+) || (
+  // keystone's warning that it cannot find an EC2 credential, which it names
+  // by the SHA-256 of the credential's access key ID.
+  finding["rule_id"] == "generic-api-key"
+  && matchesAny(finding["secret"], [`^[0-9a-f]{64}\.$`])
+  && finding["line"] contains ("Could not find credential: " + finding["secret"])
+) || (
+  // An S3 access key ID in a radosgw-admin command Rook logs. It names a user
+  // rather than authenticating one, so Rook leaves it unredacted.
+  finding["rule_id"] == "generic-api-key"
+  && matchesAny(finding["match"], [`^access-key=[A-Za-z0-9_-]+\s?$`])
+  && finding["line"] contains "exec: Running command: radosgw-admin "
+) || (
+  // The marker with which Rook replaces each secret in a command it logs
+  // (pkg/util/exec/format.go).
+  matchesAny(finding["secret"], [`^_REDACTED-[0-9]+-bytes_$`])
+)
+'''
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "rook-cephx-key"
+description = "A Ceph cephx key."
+regex = '''\bAQ[A-Za-z0-9+/]{36}==|\bAg[A-Za-z0-9+/]{57}='''
+keywords = ["AQ", "Ag"]
+
+# The default rules miss an S3 secret key in a query parameter followed by
+# another, as RGW's access log records it, and in radosgw-admin's
+# space-separated flags. It also matches each shape escaped inside a JSON or
+# Go-quoted string, and shell-quoted. A URL-encoded character such as %2B
+# counts once toward the 16 a key needs.
+[[rules]]
+id = "rook-s3-secret-key"
+description = "An S3 secret key in an RGW admin ops query string, a radosgw-admin flag or radosgw-admin's JSON."
+regex = '''(?:(?:[?&]|\\u0026)secret-key=|--secret(?:-key)?(?:=|[ \t]+)'?|\\?"secret_key\\?"[ \t]*:[ \t]*\\?")((?:[A-Za-z0-9_+/=-]|%[0-9A-Fa-f]{2}){16,})(?:[&\s"'\\]|$)'''
+valueGroup = 1
+keywords = ["secret-key", "--secret", "secret_key"]
