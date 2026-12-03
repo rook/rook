@@ -51,7 +51,7 @@ The following table lists the configurable parameters of the rook-operator chart
 | `ceph-csi-operator.fullnameOverride` |  | `"ceph-csi"` |
 | `ceph-csi-operator.nameOverride` |  | `"ceph-csi"` |
 | `cephCommandsTimeoutSeconds` | The timeout for ceph commands in seconds | `"15"` |
-| `cephDaemonsRunAsCephUser` | Runs the Ceph mon, mgr, rgw, exporter and crash collector daemons as the ceph user without a root init container. The daemon data directories must already be owned by the ceph user. OSDs are not affected. | `true` |
+| `cephDaemonsRunAsCephUser` | Runs the Ceph mon, mgr, rgw, exporter and crash collector daemons as the ceph user without a root init container. The daemon data directories must already be owned by the ceph user. OSDs are not affected. | `false` |
 | `containerSecurityContext` | Set the container security context for the operator | `{"capabilities":{"drop":["ALL"]},"runAsGroup":2016,"runAsNonRoot":true,"runAsUser":2016}` |
 | `crds.enabled` | Whether the helm chart should create and update the CRDs. If false, the CRDs must be managed independently with deploy/examples/crds.yaml. **WARNING** Only set during first deployment. If later disabled the cluster may be DESTROYED. If the CRDs are deleted in this case, see [the disaster recovery guide](https://rook.io/docs/rook/latest/Troubleshooting/disaster-recovery/#restoring-crds-after-deletion) to restore them. | `true` |
 | `csi.attacher.repository` | Kubernetes CSI Attacher image repository | `""` |
