@@ -17,3 +17,74 @@ tests:
       - equal:
           path: spec.monitoring.metricsDisabled
           value: true
+
+  - it: passes monitoring.relabelings to the CephCluster
+    set:
+      monitoring:
+        relabelings:
+          - targetLabel: cluster
+            replacement: site-a
+          - sourceLabels: [instance]
+            regex: "(.*):.*"
+            targetLabel: host
+            action: replace
+    asserts:
+      - equal:
+          path: spec.monitoring.relabelings
+          value:
+            - targetLabel: cluster
+              replacement: site-a
+            - sourceLabels: [instance]
+              regex: "(.*):.*"
+              targetLabel: host
+              action: replace
+
+  - it: passes monitoring.metricRelabelings to the CephCluster
+    set:
+      monitoring:
+        metricRelabelings:
+          - action: drop
+            sourceLabels: [__name__]
+            regex: "ceph_rbd_.*"
+    asserts:
+      - equal:
+          path: spec.monitoring.metricRelabelings
+          value:
+            - action: drop
+              sourceLabels: [__name__]
+              regex: "ceph_rbd_.*"
+
+  - it: passes monitoring.scrapeClass to the CephCluster
+    set:
+      monitoring:
+        scrapeClass: rook
+    asserts:
+      - equal:
+          path: spec.monitoring.scrapeClass
+          value: rook
+
+  - it: quotes a scrapeClass that YAML reads as a boolean
+    set:
+      monitoring:
+        scrapeClass: "true"
+    asserts:
+      - equal:
+          path: spec.monitoring.scrapeClass
+          value: "true"
+
+  - it: omits unset relabeling and scrapeClass
+    asserts:
+      - notExists:
+          path: spec.monitoring.relabelings
+      - notExists:
+          path: spec.monitoring.metricRelabelings
+      - notExists:
+          path: spec.monitoring.scrapeClass
+
+  - it: omits an empty scrapeClass
+    set:
+      monitoring:
+        scrapeClass: ""
+    asserts:
+      - notExists:
+          path: spec.monitoring.scrapeClass
