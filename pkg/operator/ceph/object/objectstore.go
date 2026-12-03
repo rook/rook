@@ -825,7 +825,7 @@ func CreateObjectStorePools(context *Context, cluster *cephv1.ClusterSpec, metad
 		return errors.Wrap(err, "failed to create metadata pools")
 	}
 
-	if err := createSimilarPools(context, []string{dataPoolName}, cluster, dataPool, cephclient.DefaultPGCount); err != nil {
+	if err := createSimilarPools(context, []string{dataPoolName}, cluster, dataPool, cephclient.DefaultDataPoolPGCount); err != nil {
 		return errors.Wrap(err, "failed to create data pool")
 	}
 
@@ -1052,8 +1052,8 @@ func createRGWPool(ctx *Context, cluster *cephv1.ClusterSpec, poolSpec cephv1.Po
 	if err := cephclient.CreatePoolWithPGs(ctx.Context, ctx.clusterInfo, cluster, &pool, pgCount); err != nil {
 		return errors.Wrapf(err, "failed to create pool %q", pool.Name)
 	}
-	// Set the pg_num_min if not the default so the autoscaler won't immediately increase the pg count
-	if pgCount != cephclient.DefaultPGCount {
+	// Lock in the pg_num_min so the autoscaler won't scale below the desired PG count
+	if pgCount != cephclient.DefaultDataPoolPGCount {
 		if err := cephclient.SetPoolProperty(ctx.Context, ctx.clusterInfo, pool.Name, "pg_num_min", pgCount); err != nil {
 			return errors.Wrapf(err, "failed to set pg_num_min on pool %q to %q", pool.Name, pgCount)
 		}
