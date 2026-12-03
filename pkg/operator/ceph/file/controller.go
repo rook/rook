@@ -282,8 +282,25 @@ func (r *ReconcileCephFilesystem) reconcile(request reconcile.Request) (reconcil
 	}
 	r.clusterInfo = clusterInfo
 
+	// Another CephFilesystem may already manage the filesystem with the same name in Ceph
+	fsOwner, err := r.ownerOfCephFilesystemName(cephFilesystem)
+	if err != nil {
+		return reconcile.Result{}, *cephFilesystem, err
+	}
+
 	// DELETE: the CR was deleted
 	if !cephFilesystem.GetDeletionTimestamp().IsZero() {
+		if fsOwner != "" {
+			// This CR never managed the filesystem, so there is nothing to delete in Ceph
+			log.NamedInfo(request.NamespacedName, logger, "removing finalizer without deleting filesystem %q, which is managed by CephFilesystem %q", cephFilesystem.GetNameInCeph(), fsOwner)
+			r.cancelMirrorMonitoring(cephFilesystem)
+			err = opcontroller.RemoveFinalizer(r.opManagerContext, r.client, cephFilesystem)
+			if err != nil {
+				return reconcile.Result{}, *cephFilesystem, errors.Wrap(err, "failed to remove finalizer")
+			}
+			return reconcile.Result{}, *cephFilesystem, nil
+		}
+
 		deps, err := CephFilesystemDependents(r.context, r.clusterInfo, cephFilesystem)
 		if err != nil {
 			return reconcile.Result{}, *cephFilesystem, err
@@ -361,6 +378,10 @@ func (r *ReconcileCephFilesystem) reconcile(request reconcile.Request) (reconcil
 		return reconcile.Result{}, *cephFilesystem,
 			errors.Wrapf(err, "invalid object filesystem %q arguments", cephFilesystem.Name)
 	}
+	if fsOwner != "" {
+		return reconcile.Result{}, *cephFilesystem,
+			errors.Errorf("filesystem %q is already managed by CephFilesystem %q", cephFilesystem.GetNameInCeph(), fsOwner)
+	}
 
 	// daemon key type always takes the default from setDefaultCephxKeyType()
 	r.shouldRotateCephxKeys, err = keyring.ShouldRotateCephxKeys(cephCluster.Spec.Security.CephX.Daemon, *runningCephVersion,
@@ -412,7 +433,7 @@ func (r *ReconcileCephFilesystem) reconcile(request reconcile.Request) (reconcil
 	if cephFilesystem.Spec.Mirroring != nil {
 		// Disable mirroring on that filesystem if needed
 		if !cephFilesystem.Spec.Mirroring.Enabled {
-			err = cephclient.DisableFilesystemSnapshotMirror(r.context, r.clusterInfo, cephFilesystem.Name)
+			err = cephclient.DisableFilesystemSnapshotMirror(r.context, r.clusterInfo, cephFilesystem.GetNameInCeph())
 			if err != nil {
 				return reconcile.Result{}, *cephFilesystem,
 					errors.Wrapf(err, "failed to disable mirroring on filesystem %q", cephFilesystem.Name)
@@ -458,7 +479,7 @@ func (r *ReconcileCephFilesystem) reconcile(request reconcile.Request) (reconcil
 				if r.fsContexts[fsChannelKeyName(cephFilesystem)].started {
 					log.NamedDebug(request.NamespacedName, logger, "ceph filesystem mirror status monitoring go routine already running!")
 				} else {
-					checker := newMirrorChecker(r.context, r.client, r.clusterInfo, request.NamespacedName, &cephFilesystem.Spec, cephFilesystem.Name)
+					checker := newMirrorChecker(r.context, r.client, r.clusterInfo, request.NamespacedName, &cephFilesystem.Spec, cephFilesystem.GetNameInCeph())
 					go checker.checkMirroring(r.fsContexts[fsChannelKeyName(cephFilesystem)].internalCtx)
 					r.fsContexts[fsChannelKeyName(cephFilesystem)].started = true
 				}
@@ -477,6 +498,28 @@ func (r *ReconcileCephFilesystem) reconcile(request reconcile.Request) (reconcil
 	}
 
 	return reconcile.Result{}, *cephFilesystem, nil
+}
+
+// ownerOfCephFilesystemName returns the name of another CephFilesystem CR in the same namespace
+// that manages the filesystem with the same name in Ceph, or an empty string if there is none.
+// If multiple CRs refer to the same filesystem, the oldest one manages it.
+func (r *ReconcileCephFilesystem) ownerOfCephFilesystemName(cephFilesystem *cephv1.CephFilesystem) (string, error) {
+	fsList := &cephv1.CephFilesystemList{}
+	err := r.client.List(r.opManagerContext, fsList, client.InNamespace(cephFilesystem.Namespace))
+	if err != nil {
+		return "", errors.Wrap(err, "failed to list cephFilesystems")
+	}
+	for i := range fsList.Items {
+		other := &fsList.Items[i]
+		if other.Name == cephFilesystem.Name || other.GetNameInCeph() != cephFilesystem.GetNameInCeph() {
+			continue
+		}
+		otherTime, fsTime := other.CreationTimestamp, cephFilesystem.CreationTimestamp
+		if otherTime.Before(&fsTime) || (otherTime.Equal(&fsTime) && other.Name < cephFilesystem.Name) {
+			return other.Name, nil
+		}
+	}
+	return "", nil
 }
 
 func (r *ReconcileCephFilesystem) reconcileCreateFilesystem(cephFilesystem *cephv1.CephFilesystem) (reconcile.Result, error) {
@@ -525,7 +568,7 @@ func (r *ReconcileCephFilesystem) reconcileMirroring(cephFilesystem *cephv1.Ceph
 	}
 
 	// Enable snapshot mirroring on that filesystem
-	err = cephclient.EnableFilesystemSnapshotMirror(r.context, r.clusterInfo, cephFilesystem.Name)
+	err = cephclient.EnableFilesystemSnapshotMirror(r.context, r.clusterInfo, cephFilesystem.GetNameInCeph())
 	if err != nil {
 		return errors.Wrapf(err, "failed to enable mirroring on filesystem %q", cephFilesystem.Name)
 	}
@@ -540,14 +583,14 @@ func (r *ReconcileCephFilesystem) reconcileMirroring(cephFilesystem *cephv1.Ceph
 
 		// Enable snapshot schedules
 		for _, snap := range cephFilesystem.Spec.Mirroring.SnapshotSchedules {
-			err = cephclient.AddSnapshotSchedule(r.context, r.clusterInfo, snap.Path, snap.Interval, snap.StartTime, cephFilesystem.Name)
+			err = cephclient.AddSnapshotSchedule(r.context, r.clusterInfo, snap.Path, snap.Interval, snap.StartTime, cephFilesystem.GetNameInCeph())
 			if err != nil {
 				return errors.Wrapf(err, "failed to add snapshot schedules on filesystem %q", cephFilesystem.Name)
 			}
 		}
 		// Enable snapshot retention
 		for _, retention := range cephFilesystem.Spec.Mirroring.SnapshotRetention {
-			err = cephclient.AddSnapshotScheduleRetention(r.context, r.clusterInfo, retention.Path, retention.Duration, cephFilesystem.Name)
+			err = cephclient.AddSnapshotScheduleRetention(r.context, r.clusterInfo, retention.Path, retention.Duration, cephFilesystem.GetNameInCeph())
 			if err != nil {
 				return errors.Wrapf(err, "failed to add snapshot retention on filesystem %q", cephFilesystem.Name)
 			}
@@ -578,7 +621,7 @@ func (r *ReconcileCephFilesystem) reconcileAddBootstrapPeer(cephFilesystem *ceph
 		}
 
 		// Add fs-mirror peer
-		err = cephclient.ImportFSMirrorBootstrapPeer(r.context, r.clusterInfo, cephFilesystem.Name, string(s.Data["token"]))
+		err = cephclient.ImportFSMirrorBootstrapPeer(r.context, r.clusterInfo, cephFilesystem.GetNameInCeph(), string(s.Data["token"]))
 		if err != nil {
 			return errors.Wrap(err, "failed to import filesystem bootstrap peer token")
 		}

@@ -74,7 +74,7 @@ func cephFilesystemDependents(clusterdCtx *clusterd.Context, clusterInfo *cephcl
 	baseErrMsg := fmt.Sprintf("failed to get dependents of CephFilesystem %q", nsName)
 
 	deps := dependents.NewDependentList()
-	fsExists, err := filesystemExists(clusterdCtx, clusterInfo, filesystem.Name, nsName)
+	fsExists, err := filesystemExists(clusterdCtx, clusterInfo, filesystem.GetNameInCeph(), nsName)
 	if err != nil {
 		return deps, nil
 	}
@@ -108,7 +108,7 @@ func subvolumeGroupDependents(clusterdCtx *clusterd.Context, clusterInfo *cephcl
 
 	deps := dependents.NewDependentList()
 
-	svgs, err := cephclient.ListSubvolumeGroups(clusterdCtx, clusterInfo, filesystem.Name)
+	svgs, err := cephclient.ListSubvolumeGroups(clusterdCtx, clusterInfo, filesystem.GetNameInCeph())
 	if err != nil {
 		return deps, errors.Wrap(err, baseErr)
 	}
@@ -122,7 +122,7 @@ func subvolumeGroupDependents(clusterdCtx *clusterd.Context, clusterInfo *cephcl
 			continue
 		}
 
-		svs, err := cephclient.ListSubvolumesInGroup(clusterdCtx, clusterInfo, filesystem.Name, svg.Name)
+		svs, err := cephclient.ListSubvolumesInGroup(clusterdCtx, clusterInfo, filesystem.GetNameInCeph(), svg.Name)
 		if err != nil {
 			errs = append(errs, errors.Wrapf(err, "failed to list subvolumes in subvolume group %q", svg.Name))
 		}

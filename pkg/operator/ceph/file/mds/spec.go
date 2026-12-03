@@ -44,7 +44,7 @@ const (
 )
 
 func (c *Cluster) makeDeployment(mdsConfig *mdsConfig, fsNamespacedname types.NamespacedName) (*apps.Deployment, error) {
-	mdsContainer := c.makeMdsDaemonContainer(mdsConfig, fsNamespacedname.Name)
+	mdsContainer := c.makeMdsDaemonContainer(mdsConfig, c.fs.GetNameInCeph())
 	// MDS has no startup probe of its own, so one requested in the CR runs the liveness check.
 	if p := c.fs.Spec.MetadataServer.StartupProbe; p != nil && p.Probe != nil {
 		mdsContainer.StartupProbe = mdsContainer.LivenessProbe.DeepCopy()
