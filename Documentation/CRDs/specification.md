@@ -1183,6 +1183,19 @@ FilesystemSpec
 <table>
 <tr>
 <td>
+<code>name</code><br/>
+<em>
+string
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>The desired name of the filesystem in Ceph if different from the CephFilesystem CR name.
+The MDS daemons and generated pool names are still named after the CephFilesystem CR.</p>
+</td>
+</tr>
+<tr>
+<td>
 <code>metadataPool</code><br/>
 <em>
 <a href="#ceph.rook.io/v1.NamedPoolSpec">
@@ -8302,6 +8315,19 @@ FilesystemSnapshotScheduleStatusRetention
 </tr>
 </thead>
 <tbody>
+<tr>
+<td>
+<code>name</code><br/>
+<em>
+string
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>The desired name of the filesystem in Ceph if different from the CephFilesystem CR name.
+The MDS daemons and generated pool names are still named after the CephFilesystem CR.</p>
+</td>
+</tr>
 <tr>
 <td>
 <code>metadataPool</code><br/>

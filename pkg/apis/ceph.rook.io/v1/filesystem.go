@@ -19,3 +19,12 @@ package v1
 func (c *CephFilesystem) GetStatusConditions() *[]Condition {
 	return &c.Status.Conditions
 }
+
+// GetNameInCeph returns the name of the filesystem in Ceph, which is the CephFilesystem CR name
+// unless overridden in the spec.
+func (c *CephFilesystem) GetNameInCeph() string {
+	if c.Spec.Name != "" {
+		return c.Spec.Name
+	}
+	return c.Name
+}

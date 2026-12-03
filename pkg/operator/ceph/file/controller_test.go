@@ -42,6 +42,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	apps "k8s.io/api/apps/v1"
 	v1 "k8s.io/api/core/v1"
+	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -338,6 +339,64 @@ func TestCephFilesystemController(t *testing.T) {
 		err = r.client.Get(t.Context(), req.NamespacedName, fs)
 		assert.NoError(t, err)
 		assert.Equal(t, cephv1.ConditionType("Ready"), fs.Status.Phase, fs)
+	})
+
+	t.Run("second CephFilesystem with the same name in ceph is not reconciled or deleted in ceph", func(t *testing.T) {
+		older := metav1.NewTime(time.Now().Add(-time.Hour))
+		owner := fs.DeepCopy()
+		owner.ResourceVersion = ""
+		owner.CreationTimestamp = older
+		duplicate := &cephv1.CephFilesystem{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:              "duplicate",
+				Namespace:         namespace,
+				CreationTimestamp: metav1.Now(),
+			},
+			Spec: cephv1.FilesystemSpec{
+				Name:           name,
+				MetadataServer: cephv1.MetadataServerSpec{ActiveCount: 1},
+			},
+		}
+		cl := fake.NewClientBuilder().WithScheme(s).WithRuntimeObjects(owner, duplicate, cephCluster).Build()
+		c.Client = cl
+
+		fsCommands := [][]string{}
+		oldExecutor := c.Executor
+		defer func() { c.Executor = oldExecutor }()
+		c.Executor = &exectest.MockExecutor{
+			MockExecuteCommandWithOutput: func(command string, args ...string) (string, error) {
+				if args[0] == "fs" {
+					fsCommands = append(fsCommands, args)
+				}
+				return executor.MockExecuteCommandWithOutput(command, args...)
+			},
+		}
+		r = &ReconcileCephFilesystem{
+			client:           cl,
+			recorder:         events.NewFakeRecorder(50),
+			scheme:           s,
+			context:          c,
+			fsContexts:       make(map[string]*fsHealth),
+			opManagerContext: t.Context(),
+		}
+		duplicateReq := reconcile.Request{NamespacedName: types.NamespacedName{Name: duplicate.Name, Namespace: namespace}}
+
+		// the newer CR is refused
+		_, err := r.Reconcile(ctx, duplicateReq)
+		assert.ErrorContains(t, err, `filesystem "my-fs" is already managed by CephFilesystem "my-fs"`)
+		assert.Empty(t, fsCommands)
+		deployments, err := c.Clientset.AppsV1().Deployments(namespace).List(ctx, metav1.ListOptions{LabelSelector: "rook_file_system=duplicate"})
+		assert.NoError(t, err)
+		assert.Empty(t, deployments.Items)
+
+		// deleting the newer CR does not touch the filesystem in ceph
+		err = cl.Delete(ctx, duplicate)
+		assert.NoError(t, err)
+		_, err = r.Reconcile(ctx, duplicateReq)
+		assert.NoError(t, err)
+		assert.Empty(t, fsCommands)
+		err = cl.Get(ctx, duplicateReq.NamespacedName, &cephv1.CephFilesystem{})
+		assert.True(t, kerrors.IsNotFound(err))
 	})
 
 	t.Run("block for dependents", func(t *testing.T) {
@@ -667,4 +726,45 @@ func TestMdsKeyRotation(t *testing.T) {
 		assert.NoError(t, err)
 		assert.Contains(t, secret.StringData["keyring"], "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC==")
 	})
+}
+
+func TestOwnerOfCephFilesystemName(t *testing.T) {
+	s := scheme.Scheme
+	s.AddKnownTypes(cephv1.SchemeGroupVersion, &cephv1.CephFilesystem{}, &cephv1.CephFilesystemList{})
+	now := time.Now()
+	newFS := func(name, cephName string, age time.Duration) *cephv1.CephFilesystem {
+		return &cephv1.CephFilesystem{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, CreationTimestamp: metav1.NewTime(now.Add(-age))},
+			Spec:       cephv1.FilesystemSpec{Name: cephName},
+		}
+	}
+	oldest := newFS("oldest", "shared_fs", 3*time.Hour)
+	newer := newFS("newer", "shared_fs", 2*time.Hour)
+	sameAgeA := newFS("same-age-a", "other_fs", time.Hour)
+	sameAgeB := newFS("same-age-b", "other_fs", time.Hour)
+	plain := newFS("plain", "", time.Hour)
+	// refers to the filesystem that the "plain" CR manages under its own name
+	byName := newFS("by-name", "plain", time.Minute)
+	otherNamespace := newFS("elsewhere", "shared_fs", 4*time.Hour)
+	otherNamespace.Namespace = "other"
+
+	cl := fake.NewClientBuilder().WithScheme(s).WithRuntimeObjects(oldest, newer, sameAgeA, sameAgeB, plain, byName, otherNamespace).Build()
+	r := &ReconcileCephFilesystem{client: cl, opManagerContext: t.Context()}
+
+	expectedOwners := map[*cephv1.CephFilesystem]string{
+		oldest:   "",
+		newer:    "oldest",
+		sameAgeA: "",
+		sameAgeB: "same-age-a",
+		plain:    "",
+		byName:   "plain",
+	}
+	for fs, expected := range expectedOwners {
+		// get the object as the controller does, the client truncates the timestamps to seconds
+		err := cl.Get(t.Context(), types.NamespacedName{Name: fs.Name, Namespace: fs.Namespace}, fs)
+		assert.NoError(t, err)
+		owner, err := r.ownerOfCephFilesystemName(fs)
+		assert.NoError(t, err)
+		assert.Equal(t, expected, owner, fs.Name)
+	}
 }

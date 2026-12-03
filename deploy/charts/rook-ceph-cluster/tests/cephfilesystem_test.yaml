@@ -53,3 +53,39 @@ tests:
           path: allowVolumeExpansion
           value: true
         documentIndex: 2
+
+  - it: uses the name of the filesystem in ceph for the storage class
+    set:
+      cephFileSystems:
+        - name: ceph-filesystem
+          spec:
+            name: ceph_filesystem
+            metadataPool:
+              replicated:
+                size: 3
+            dataPools:
+              - name: data0
+                replicated:
+                  size: 3
+            metadataServer:
+              activeCount: 1
+          storageClass:
+            enabled: true
+            name: ceph-filesystem
+    asserts:
+      - equal:
+          path: metadata.name
+          value: ceph-filesystem
+        documentIndex: 1
+      - equal:
+          path: spec.name
+          value: ceph_filesystem
+        documentIndex: 1
+      - equal:
+          path: parameters.fsName
+          value: ceph_filesystem
+        documentIndex: 2
+      - equal:
+          path: parameters.pool
+          value: ceph-filesystem-data0
+        documentIndex: 2

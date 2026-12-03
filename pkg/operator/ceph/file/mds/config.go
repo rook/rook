@@ -101,7 +101,7 @@ func (c *Cluster) setDefaultFlagsMonConfigStore(mdsID string) error {
 	}
 
 	// Set the mds_join_fs flag to force the mds daemon to join a specific fs
-	configOptions["mds_join_fs"] = c.fs.Name
+	configOptions["mds_join_fs"] = c.fs.GetNameInCeph()
 
 	for flag, val := range configOptions {
 		err := monStore.Set(who, flag, val)

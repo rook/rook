@@ -1645,7 +1645,14 @@ type CephFilesystemList struct {
 }
 
 // FilesystemSpec represents the spec of a file system
+// +kubebuilder:validation:XValidation:message="name is immutable",rule="has(self.name) == has(oldSelf.name) && (!has(self.name) || self.name == oldSelf.name)"
 type FilesystemSpec struct {
+	// The desired name of the filesystem in Ceph if different from the CephFilesystem CR name.
+	// The MDS daemons and generated pool names are still named after the CephFilesystem CR.
+	// +kubebuilder:validation:MinLength=1
+	// +optional
+	Name string `json:"name,omitempty"`
+
 	// The metadata pool settings
 	// +nullable
 	MetadataPool NamedPoolSpec `json:"metadataPool"`

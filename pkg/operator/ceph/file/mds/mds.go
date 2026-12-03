@@ -272,28 +272,28 @@ func (c *Cluster) upgradeMDS() error {
 	log.NamedInfo(nsName, logger, "upgrading MDS cluster for filesystem %q", c.fs.Name)
 
 	// 1. set allow_standby_replay to false
-	if err := cephclient.AllowStandbyReplay(c.context, c.clusterInfo, c.fs.Name, false, 0); err != nil {
+	if err := cephclient.AllowStandbyReplay(c.context, c.clusterInfo, c.fs.GetNameInCeph(), false, 0); err != nil {
 		return errors.Wrap(err, "failed to setting allow_standby_replay to false")
 	}
 
 	// Standby-replay daemons are stopped automatically.
-	if err := cephclient.FailAllStandbyReplayMDS(c.context, c.clusterInfo, c.fs.Name); err != nil {
+	if err := cephclient.FailAllStandbyReplayMDS(c.context, c.clusterInfo, c.fs.GetNameInCeph()); err != nil {
 		return errors.Wrap(err, "failed to fail mds agent in up:standby-replay state")
 	}
 
 	// 2. set max_mds to 1
 	log.NamedDebug(nsName, logger, "start setting active mds count to 1")
-	if err := cephclient.SetNumMDSRanks(c.context, c.clusterInfo, c.fs.Name, 1); err != nil {
+	if err := cephclient.SetNumMDSRanks(c.context, c.clusterInfo, c.fs.GetNameInCeph(), 1); err != nil {
 		return errors.Wrapf(err, "failed setting active mds count to %d", 1)
 	}
 
 	// 3. wait for ranks to be 0
-	if err := cephclient.WaitForActiveRanks(c.context, c.clusterInfo, c.fs.Name, 1, false, fsWaitForActiveTimeout); err != nil {
+	if err := cephclient.WaitForActiveRanks(c.context, c.clusterInfo, c.fs.GetNameInCeph(), 1, false, fsWaitForActiveTimeout); err != nil {
 		return errors.Wrap(err, "failed waiting for active ranks to be 1")
 	}
 
 	// 4. stop standby daemons
-	daemonName, err := cephclient.GetMdsIdByRank(c.context, c.clusterInfo, c.fs.Name, 0)
+	daemonName, err := cephclient.GetMdsIdByRank(c.context, c.clusterInfo, c.fs.GetNameInCeph(), 0)
 	if err != nil {
 		return errors.Wrap(err, "failed to get mds id from rank 0")
 	}
@@ -308,7 +308,7 @@ func (c *Cluster) upgradeMDS() error {
 		return errors.Wrap(err, "failed to scale down deployments during upgrade")
 	}
 	log.NamedDebug(nsName, logger, "waiting for all standbys gone")
-	if err := cephclient.WaitForNoStandbys(c.context, c.clusterInfo, c.fs.Name, 3*time.Second, 120*time.Second); err != nil {
+	if err := cephclient.WaitForNoStandbys(c.context, c.clusterInfo, c.fs.GetNameInCeph(), 3*time.Second, 120*time.Second); err != nil {
 		return errors.Wrap(err, "failed to wait for stopping all standbys")
 	}
 
@@ -349,7 +349,7 @@ func (c *Cluster) scaleDownDeployments(replicas int32, activeCount int32, desire
 		if _, ok := desiredDeployments[d.GetName()]; !ok {
 			// if the extraneous mdses are the only ones active, Ceph may experience fs downtime
 			// if deleting them too quickly; therefore, wait until the number of active mdses is desired
-			if err := cephclient.WaitForActiveRanks(c.context, c.clusterInfo, c.fs.Name, activeCount, true, fsWaitForActiveTimeout); err != nil {
+			if err := cephclient.WaitForActiveRanks(c.context, c.clusterInfo, c.fs.GetNameInCeph(), activeCount, true, fsWaitForActiveTimeout); err != nil {
 				errCount++
 				log.NamedError(nsName, logger,
 					"number of active mds ranks is not as desired. it is potentially unsafe to continue with extraneous mds deletion, so stopping. "+
@@ -415,7 +415,7 @@ func (c *Cluster) DeleteMdsCephObjects(mdsID string) error {
 // finishedWithDaemonUpgrade performs all actions necessary to bring the filesystem back to its
 // ideal state following an upgrade of its daemon(s).
 func finishedWithDaemonUpgrade(context *clusterd.Context, clusterInfo *cephclient.ClusterInfo, fs cephv1.CephFilesystem) error {
-	fsName := fs.Name
+	fsName := fs.GetNameInCeph()
 	activeMDSCount := fs.Spec.MetadataServer.ActiveCount
 	nsName := controller.NsName(fs.Namespace, fs.Name)
 	log.NamedDebug(nsName, logger, "restoring filesystem from daemon upgrade")

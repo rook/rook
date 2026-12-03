@@ -42,6 +42,8 @@ const (
 type Filesystem struct {
 	Name      string
 	Namespace string
+	// cephName is the name of the filesystem in Ceph, which can differ from the CR name
+	cephName string
 }
 
 // createFilesystem creates a Ceph filesystem with metadata servers
@@ -54,30 +56,31 @@ func createFilesystem(
 	dataDirHostPath string,
 	shouldRotateCephxKeys bool,
 ) error {
-	log.NamedInfo(opcontroller.NsName(fs.Namespace, fs.Name), logger, "start running mdses for filesystem %q", fs.Name)
+	cephFSName := fs.GetNameInCeph()
+	log.NamedInfo(opcontroller.NsName(fs.Namespace, fs.Name), logger, "start running mdses for filesystem %q", cephFSName)
 	c := mds.NewCluster(clusterInfo, context, clusterSpec, fs, ownerInfo, dataDirHostPath, shouldRotateCephxKeys)
 	if err := c.Start(); err != nil {
 		return err
 	}
 
 	if len(fs.Spec.DataPools) != 0 {
-		f := newFS(fs.Name, fs.Namespace)
+		f := newFS(fs.Name, fs.Namespace, cephFSName)
 		if err := f.doFilesystemCreate(context, clusterInfo, clusterSpec, fs.Spec); err != nil {
-			return errors.Wrapf(err, "failed to create filesystem %q", fs.Name)
+			return errors.Wrapf(err, "failed to create filesystem %q", cephFSName)
 		}
 	}
-	if err := cephclient.AllowStandbyReplay(context, clusterInfo, fs.Name, fs.Spec.MetadataServer.ActiveStandby, fs.Spec.MetadataServer.ActiveCount); err != nil {
-		return errors.Wrapf(err, "failed to set allow_standby_replay to filesystem %q", fs.Name)
+	if err := cephclient.AllowStandbyReplay(context, clusterInfo, cephFSName, fs.Spec.MetadataServer.ActiveStandby, fs.Spec.MetadataServer.ActiveCount); err != nil {
+		return errors.Wrapf(err, "failed to set allow_standby_replay to filesystem %q", cephFSName)
 	}
 
 	// set the number of active mds instances
 	if fs.Spec.MetadataServer.ActiveCount > 1 {
-		if err := cephclient.SetNumMDSRanks(context, clusterInfo, fs.Name, fs.Spec.MetadataServer.ActiveCount); err != nil {
+		if err := cephclient.SetNumMDSRanks(context, clusterInfo, cephFSName, fs.Spec.MetadataServer.ActiveCount); err != nil {
 			log.NamedWarning(opcontroller.NsName(fs.Namespace, fs.Name), logger, "failed setting active mds count to %d. %v", fs.Spec.MetadataServer.ActiveCount, err)
 		}
 	}
 
-	err := cephclient.CreateCephFSSubVolumeGroup(context, clusterInfo, fs.Name, defaultCSISubvolumeGroup, nil)
+	err := cephclient.CreateCephFSSubVolumeGroup(context, clusterInfo, cephFSName, defaultCSISubvolumeGroup, nil)
 	if err != nil {
 		return errors.Wrapf(err, "failed to create subvolume group %q", defaultCSISubvolumeGroup)
 	}
@@ -95,6 +98,7 @@ func deleteFilesystem(
 	dataDirHostPath string,
 ) error {
 	c := mds.NewCluster(clusterInfo, context, clusterSpec, fs, ownerInfo, dataDirHostPath, false)
+	cephFSName := fs.GetNameInCeph()
 
 	// Delete mds CephX keys and configuration in centralized mon database
 	replicas := fs.Spec.MetadataServer.ActiveCount * 2
@@ -104,13 +108,13 @@ func deleteFilesystem(
 
 		err := c.DeleteMdsCephObjects(daemonName)
 		if err != nil {
-			return errors.Wrapf(err, "failed to delete mds ceph objects for filesystem %q", fs.Name)
+			return errors.Wrapf(err, "failed to delete mds ceph objects for filesystem %q", cephFSName)
 		}
 	}
 
 	// The most important part of deletion is that the filesystem gets removed from Ceph
 	// The K8s resources will already be removed with the K8s owner references
-	if err := downFilesystem(context, clusterInfo, fs.Name); err != nil {
+	if err := downFilesystem(context, clusterInfo, cephFSName); err != nil {
 		// If the fs isn't deleted from Ceph, leave the daemons so it can still be used.
 		// Log the error for best effort and continue
 		log.NamedWarning(opcontroller.NsName(fs.Namespace, fs.Name), logger, "continuing to remove filesystem CR even though downing the filesystem failed. %v", err)
@@ -125,7 +129,7 @@ func deleteFilesystem(
 
 	// Permanently remove the filesystem if it was created by rook and the spec does not prevent it.
 	if len(fs.Spec.DataPools) != 0 && !fs.Spec.PreserveFilesystemOnDelete {
-		if err := cephclient.RemoveFilesystem(context, clusterInfo, fs.Name, fs.Spec.PreservePoolsOnDelete); err != nil {
+		if err := cephclient.RemoveFilesystem(context, clusterInfo, cephFSName, fs.Spec.PreservePoolsOnDelete); err != nil {
 			// log the error for best effort and continue
 			log.NamedWarning(opcontroller.NsName(fs.Namespace, fs.Name), logger, "continuing to remove filesystem CR even though removal failed. %v", err)
 		}
@@ -185,10 +189,11 @@ func hasDuplicatePoolNames(poolSpecList []cephv1.NamedPoolSpec) bool {
 }
 
 // newFS creates a new instance of the file (MDS) service
-func newFS(name, namespace string) *Filesystem {
+func newFS(name, namespace, cephName string) *Filesystem {
 	return &Filesystem{
 		Name:      name,
 		Namespace: namespace,
+		cephName:  cephName,
 	}
 }
 
@@ -219,14 +224,14 @@ func createOrUpdatePools(f *Filesystem, context *clusterd.Context, clusterInfo *
 // updateFilesystem ensures that a filesystem which already exists matches the provided spec.
 func (f *Filesystem) updateFilesystem(context *clusterd.Context, clusterInfo *cephclient.ClusterInfo, clusterSpec *cephv1.ClusterSpec, spec cephv1.FilesystemSpec) error {
 	// Even if the fs already exists, the num active mdses may have changed
-	if err := cephclient.SetNumMDSRanks(context, clusterInfo, f.Name, spec.MetadataServer.ActiveCount); err != nil {
+	if err := cephclient.SetNumMDSRanks(context, clusterInfo, f.cephName, spec.MetadataServer.ActiveCount); err != nil {
 		log.NamedError(opcontroller.NsName(f.Namespace, f.Name), logger,
 			"failed to set num mds ranks (max_mds) to %d for filesystem %s, still continuing. "+
 				"this error is not critical, but mdses may not be as failure tolerant as desired. "+
 				"USER should verify that the number of active mdses is %d with 'ceph fs get %s'. %v",
 			spec.MetadataServer.ActiveCount,
-			f.Name,
-			spec.MetadataServer.ActiveCount, f.Name,
+			f.cephName,
+			spec.MetadataServer.ActiveCount, f.cephName,
 			err)
 	}
 
@@ -236,7 +241,7 @@ func (f *Filesystem) updateFilesystem(context *clusterd.Context, clusterInfo *ce
 
 	dataPoolNames := generateDataPoolNames(f, spec)
 	for i := range spec.DataPools {
-		if err := cephclient.AddDataPoolToFilesystem(context, clusterInfo, f.Name, dataPoolNames[i]); err != nil {
+		if err := cephclient.AddDataPoolToFilesystem(context, clusterInfo, f.cephName, dataPoolNames[i]); err != nil {
 			return err
 		}
 	}
@@ -245,9 +250,9 @@ func (f *Filesystem) updateFilesystem(context *clusterd.Context, clusterInfo *ce
 
 // doFilesystemCreate starts the Ceph file daemons and creates the filesystem in Ceph.
 func (f *Filesystem) doFilesystemCreate(context *clusterd.Context, clusterInfo *cephclient.ClusterInfo, clusterSpec *cephv1.ClusterSpec, spec cephv1.FilesystemSpec) error {
-	_, err := cephclient.GetFilesystem(context, clusterInfo, f.Name)
+	_, err := cephclient.GetFilesystem(context, clusterInfo, f.cephName)
 	if err == nil {
-		log.NamedInfo(opcontroller.NsName(f.Namespace, f.Name), logger, "filesystem %q already exists", f.Name)
+		log.NamedInfo(opcontroller.NsName(f.Namespace, f.Name), logger, "filesystem %q already exists", f.cephName)
 		return f.updateFilesystem(context, clusterInfo, clusterSpec, spec)
 	}
 	if len(spec.DataPools) == 0 {
@@ -259,7 +264,7 @@ func (f *Filesystem) doFilesystemCreate(context *clusterd.Context, clusterInfo *
 		return errors.Wrap(err, "failed to get pool names")
 	}
 
-	log.NamedInfo(opcontroller.NsName(f.Namespace, f.Name), logger, "creating filesystem %q", f.Name)
+	log.NamedInfo(opcontroller.NsName(f.Namespace, f.Name), logger, "creating filesystem %q", f.cephName)
 
 	// Make it easy to locate a pool by name and avoid repeated searches
 	reversedPoolMap := make(map[string]int)
@@ -299,11 +304,11 @@ func (f *Filesystem) doFilesystemCreate(context *clusterd.Context, clusterInfo *
 
 	// create the filesystem ('fs new' needs to be forced in order to reuse preexisting pools)
 	// if only one pool is created new it won't work (to avoid inconsistencies).
-	if err := cephclient.CreateFilesystem(context, clusterInfo, f.Name, metadataPool.Name, dataPoolNames); err != nil {
+	if err := cephclient.CreateFilesystem(context, clusterInfo, f.cephName, metadataPool.Name, dataPoolNames); err != nil {
 		return err
 	}
 
-	log.NamedInfo(opcontroller.NsName(f.Namespace, f.Name), logger, "created filesystem %q on %d data pool(s) and metadata pool %q", f.Name, len(dataPoolNames), metadataPool.Name)
+	log.NamedInfo(opcontroller.NsName(f.Namespace, f.Name), logger, "created filesystem %q on %d data pool(s) and metadata pool %q", f.cephName, len(dataPoolNames), metadataPool.Name)
 	return nil
 }
 

@@ -106,6 +106,43 @@ Also see an example in the [`storageclass-ec.yaml`](https://github.com/rook/rook
 * `name`: The name of the filesystem to create, which will be reflected in the pool and other resource names.
 * `namespace`: The namespace of the Rook cluster where the filesystem is created.
 
+### Filesystem Name
+
+* `name`: (optional) The name of the filesystem in Ceph. By default, the name of the CephFilesystem resource is used. Set this field to manage a filesystem whose name in Ceph is not a valid Kubernetes resource name, for example a filesystem with an underscore in its name that was created before Rook managed the cluster. The name cannot be changed after the CephFilesystem resource is created.
+
+When `name` is set:
+
+* Rook uses it wherever the filesystem is referred to in Ceph, such as when creating the filesystem and when assigning the MDS daemons to it. CephFS StorageClasses must set `fsName` to this name.
+* The MDS deployments, the MDS daemon names, and the [generated pool names](#generated-pool-names) are still derived from the name of the CephFilesystem resource.
+* Other resources such as a [CephFilesystemSubVolumeGroup](ceph-fs-subvolumegroup-crd.md) refer to the filesystem by the name of the CephFilesystem resource.
+
+A filesystem in Ceph can only be managed by one CephFilesystem resource. If more than one resource in a namespace refers to the same filesystem, whether by `name` or by the name of the resource, Rook reconciles only the oldest one and reports an error for the others.
+
+If a filesystem with this name already exists in Ceph, Rook takes over its management and applies the settings of the CephFilesystem resource to it. To let Rook manage the existing pools of such a filesystem, set their names in `metadataPool` and `dataPools` together with `preservePoolNames: true`. Setting `preserveFilesystemOnDelete: true` is recommended, so that the filesystem remains in Ceph if the CephFilesystem resource is deleted.
+
+```yaml
+apiVersion: ceph.rook.io/v1
+kind: CephFilesystem
+metadata:
+  name: shared-fs
+  namespace: rook-ceph
+spec:
+  name: shared_fs
+  preservePoolNames: true
+  preserveFilesystemOnDelete: true
+  metadataPool:
+    name: shared_fs_metadata
+    replicated:
+      size: 3
+  dataPools:
+    - name: shared_fs_data
+      replicated:
+        size: 3
+  metadataServer:
+    activeCount: 1
+    activeStandby: true
+```
+
 ### Pools
 
 The pools allow all of the settings defined in the Pool CRD spec. For more details, see the [Pool CRD](../Block-Storage/ceph-block-pool-crd.md) settings. In the example above, there must be at least three hosts (size 3) and at least eight devices (6 data + 2 coding chunks) in the cluster.
@@ -125,7 +162,7 @@ The pools allow all of the settings defined in the Pool CRD spec. For more detai
 
 ### Generated Pool Names
 
-Both `metadataPool` and `dataPools` support defining names as required. The final pool name will consist of the filesystem name and pool name, e.g., `<fsName>-<poolName>` or `<fsName>-metadata` for `metadataPool`. For more granular configuration you may want to set `preservePoolNames` to `true` in `pools` to disable generation of names. In that case all pool names defined are used as given.
+Both `metadataPool` and `dataPools` support defining names as required. The final pool name will consist of the name of the CephFilesystem resource and the pool name, e.g., `<fsName>-<poolName>` or `<fsName>-metadata` for `metadataPool`. For more granular configuration you may want to set `preservePoolNames` to `true` in `pools` to disable generation of names. In that case all pool names defined are used as given.
 
 ## Metadata Server Settings
 
