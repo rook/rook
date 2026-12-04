@@ -272,6 +272,7 @@ func daemonMapEntry(versions *cephv1.CephDaemonsVersions, daemonType string) (ma
 		return versions.Mon, nil
 	case "mgr":
 		return versions.Mgr, nil
+<<<<<<< HEAD
 	case "mds":
 		return versions.Mds, nil
 	case "osd":
@@ -280,6 +281,12 @@ func daemonMapEntry(versions *cephv1.CephDaemonsVersions, daemonType string) (ma
 		return versions.Rgw, nil
 	case "mirror":
 		return versions.RbdMirror, nil
+=======
+	case "osd":
+		return versions.Osd, nil
+	case "mds":
+		return versions.Mds, nil
+>>>>>>> aecf439 (core: wait for daemons to support aes256k befor setting service cipher)
 	}
 
 	return nil, errors.Errorf("invalid daemonType %s", daemonType)
