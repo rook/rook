@@ -561,8 +561,6 @@ func (h *CephInstaller) SetOperatorSetting(key, value string) error {
 func (h *CephInstaller) installRookOperator() (bool, error) {
 	var err error
 
-	h.k8shelper.CreateAnonSystemClusterBinding()
-
 	// Create rook operator
 	logger.Infof("Starting Rook Operator")
 	if h.settings.UseHelm {
