@@ -231,6 +231,31 @@ class TestRadosJSON(unittest.TestCase):
             )
             self.assertEqual(os.listdir(work_dir), [])
 
+    def test_rgw_cluster_id_mismatch_message(self):
+        cluster_id = "x\rtouch cr #\x1b[2K'$(touch subst)"
+        stderr = io.StringIO()
+        patches = mock.patch.multiple(
+            self.rjObj,
+            cluster=mock.DEFAULT,
+            endpoint_dial=mock.Mock(return_value=("http://rgw", False, "")),
+            get_fsid=mock.Mock(return_value="fsid"),
+            get_rgw_fsid=mock.Mock(return_value=(cluster_id, "")),
+        )
+        with patches, contextlib.redirect_stderr(stderr):
+            self.assertEqual(self.rjObj.validate_rgw_endpoint(True), "-1")
+        self.assertIn(ext.bash_quote(cluster_id), stderr.getvalue())
+        self.assertTrue(stderr.getvalue().endswith("\n"))
+        self.assertTrue(all(c == "\n" or c.isprintable() for c in stderr.getvalue()))
+        with tempfile.TemporaryDirectory() as work_dir:
+            subprocess.run(
+                ["bash", "-c", stderr.getvalue()],
+                stdin=subprocess.DEVNULL,
+                cwd=work_dir,
+                env={"PATH": os.environ["PATH"]},
+                capture_output=True,
+            )
+            self.assertEqual(os.listdir(work_dir), [])
+
     def test_valid_rgw_endpoint(self):
         self.rjObj._invalid_endpoint("10.10.212.133:8000")
         # invalid port

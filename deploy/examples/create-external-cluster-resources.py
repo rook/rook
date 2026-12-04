@@ -1547,7 +1547,7 @@ class RadosJSON:
                 return "-1"
             if fsid != rgw_fsid:
                 sys.stderr.write(
-                    f"The provided rgw Endpoint, '{self._arg_parser.rgw_endpoint}', is invalid. We are validating by calling the adminops api through rgw-endpoint and validating the cluster_id '{rgw_fsid}' is equal to the ceph cluster fsid '{fsid}'"
+                    f"The provided rgw Endpoint, '{self._arg_parser.rgw_endpoint}', is invalid. We are validating by calling the adminops api through rgw-endpoint and validating the cluster_id {bash_quote(rgw_fsid)} is equal to the ceph cluster fsid '{fsid}'\n"
                 )
                 return "-1"
 
