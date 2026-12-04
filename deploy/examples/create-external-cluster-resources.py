@@ -667,8 +667,9 @@ class RadosJSON:
             except Exception as err:
                 response_error = err
                 continue
-        sys.stderr.write(
-            f"unable to connect to endpoint: {endpoint_str}, failed error: {response_error}"
+        print(
+            f"unable to connect to endpoint: {endpoint_str}, failed error: {response_error}",
+            file=sys.stderr,
         )
         return (
             "",
@@ -772,8 +773,9 @@ class RadosJSON:
             elif len(q_leader_addrvec) > 1 and q_leader_addrvec[1]["type"] == "v1":
                 ip_addr = q_leader_addrvec[1]["addr"]
             else:
-                sys.stderr.write(
-                    "'v1' address type not present, and 'v1-port-enable' flag is provided"
+                print(
+                    "'v1' address type not present, and 'v1-port-enable' flag is provided",
+                    file=sys.stderr,
                 )
         else:
             if q_leader_addrvec[0]["type"] == "v2":
@@ -1353,14 +1355,14 @@ class RadosJSON:
                         f"failed to execute command {cmd}. Output: {execErr.output}. "
                         f"Code: {execErr.returncode}. Error: {execErr.stderr}"
                     )
-                    sys.stderr.write(err_msg)
+                    print(err_msg, file=sys.stderr)
                     return None, None, False, "-1"
             else:
                 err_msg = (
                     f"failed to execute command {cmd}. Output: {execErr.output}. "
                     f"Code: {execErr.returncode}. Error: {execErr.stderr}"
                 )
-                sys.stderr.write(err_msg)
+                print(err_msg, file=sys.stderr)
                 return None, None, False, "-1"
 
         # separately add info=read caps for rgw-endpoint ip validation
@@ -1395,7 +1397,7 @@ class RadosJSON:
                     f"failed to execute command {cmd}. Output: {execErr.output}. "
                     f"Code: {execErr.returncode}. Error: {execErr.stderr}"
                 )
-                sys.stderr.write(err_msg)
+                print(err_msg, file=sys.stderr)
                 return None, None, False, "-1"
 
         jsonoutput = json.loads(output)
@@ -1503,14 +1505,16 @@ class RadosJSON:
                 timeout=30,
             )
         except requests.exceptions.Timeout:
-            sys.stderr.write(
-                f"invalid endpoint:, not able to call admin-ops api{rgw_endpoint}"
+            print(
+                f"invalid endpoint:, not able to call admin-ops api{rgw_endpoint}",
+                file=sys.stderr,
             )
             return "", "-1"
         r1 = r.json()
         if r1 is None or r1.get("info") is None:
-            sys.stderr.write(
-                f"The provided rgw endpoint, '{self._arg_parser.rgw_endpoint}', is invalid with http status code: {r.status_code}"
+            print(
+                f"The provided rgw endpoint, '{self._arg_parser.rgw_endpoint}', is invalid with http status code: {r.status_code}",
+                file=sys.stderr,
             )
             return (
                 "",
@@ -1546,8 +1550,9 @@ class RadosJSON:
             if err == "-1":
                 return "-1"
             if fsid != rgw_fsid:
-                sys.stderr.write(
-                    f"The provided rgw Endpoint, '{self._arg_parser.rgw_endpoint}', is invalid. We are validating by calling the adminops api through rgw-endpoint and validating the cluster_id {bash_quote(rgw_fsid)} is equal to the ceph cluster fsid '{fsid}'\n"
+                print(
+                    f"The provided rgw Endpoint, '{self._arg_parser.rgw_endpoint}', is invalid. We are validating by calling the adminops api through rgw-endpoint and validating the cluster_id {bash_quote(rgw_fsid)} is equal to the ceph cluster fsid '{fsid}'",
+                    file=sys.stderr,
                 )
                 return "-1"
 
@@ -1562,8 +1567,9 @@ class RadosJSON:
             ]
             for _rgw_pool_to_validate in rgw_pools_to_validate:
                 if not self.cluster.pool_exists(_rgw_pool_to_validate):
-                    sys.stderr.write(
-                        f"The provided pool, '{_rgw_pool_to_validate}', does not exist"
+                    print(
+                        f"The provided pool, '{_rgw_pool_to_validate}', does not exist",
+                        file=sys.stderr,
                     )
                     return "-1"
 
@@ -1585,7 +1591,7 @@ class RadosJSON:
                     f"failed to execute command {cmd}. Output: {execErr.output}. "
                     f"Code: {execErr.returncode}. Error: {execErr.stderr}"
                 )
-                sys.stderr.write(err_msg)
+                print(err_msg, file=sys.stderr)
                 return "-1"
         return ""
 
@@ -1858,7 +1864,7 @@ class RadosJSON:
                         self.out_map["RGW_ENDPOINT"] = self._arg_parser.rgw_endpoint
                 else:
                     err = "Please provide all the RGW multisite parameters or none of them"
-                    sys.stderr.write(err)
+                    print(err, file=sys.stderr)
 
     def gen_shell_out(self, generation):
         self._gen_output_map(generation)

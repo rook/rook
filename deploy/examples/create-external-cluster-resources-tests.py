@@ -231,6 +231,20 @@ class TestRadosJSON(unittest.TestCase):
             )
             self.assertEqual(os.listdir(work_dir), [])
 
+    def test_error_message_ends_before_output(self):
+        self.rjObj._arg_parser.rgw_realm_name = "realm"
+        stderr = io.StringIO()
+        no_ceph_cli = mock.patch.object(
+            ext.subprocess, "check_output", return_value=b""
+        )
+        with no_ceph_cli, contextlib.redirect_stderr(stderr):
+            shell_out = self.rjObj.gen_shell_out(0)
+        self.assertIn(
+            "Please provide all the RGW multisite parameters", stderr.getvalue()
+        )
+        self.assertTrue(stderr.getvalue().endswith("\n"))
+        self.assertTrue(shell_out.startswith("export "))
+
     def test_rgw_cluster_id_mismatch_message(self):
         cluster_id = "x\rtouch cr #\x1b[2K'$(touch subst)"
         stderr = io.StringIO()
