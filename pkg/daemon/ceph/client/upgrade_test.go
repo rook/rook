@@ -126,6 +126,7 @@ func TestFindFSName(t *testing.T) {
 }
 
 func TestDaemonMapEntry(t *testing.T) {
+<<<<<<< HEAD
 	dummyVersionsRaw := []byte(`
 	{
 		"mon": {
@@ -133,6 +134,30 @@ func TestDaemonMapEntry(t *testing.T) {
 			"ceph version 19.2.0 (3a54b2b6d167d4a2a19e003a705696d4fe619afc) squid (stable)": 2
 		}
 	}`)
+=======
+	dummyVersions := cephv1.CephDaemonsVersions{
+		Mon: map[string]int{"mon": 1},
+		Mgr: map[string]int{"mgr": 1},
+		Osd: map[string]int{"osd": 1},
+		Mds: map[string]int{"mds": 1},
+	}
+	tests := []struct {
+		daemonType string
+		expected   map[string]int
+	}{
+		{"mon", dummyVersions.Mon},
+		{"mgr", dummyVersions.Mgr},
+		{"osd", dummyVersions.Osd},
+		{"mds", dummyVersions.Mds},
+	}
+	for _, tt := range tests {
+		t.Run(tt.daemonType, func(t *testing.T) {
+			m, err := daemonMapEntry(&dummyVersions, tt.daemonType)
+			assert.NoError(t, err)
+			assert.Equal(t, tt.expected, m)
+		})
+	}
+>>>>>>> aecf439 (core: wait for daemons to support aes256k befor setting service cipher)
 
 	var dummyVersions cephv1.CephDaemonsVersions
 	err := json.Unmarshal([]byte(dummyVersionsRaw), &dummyVersions)
@@ -399,11 +424,15 @@ func TestLeastUptodateDaemonVersion(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Zero(t, got)
 
+<<<<<<< HEAD
 	got, err = LeastUptodateDaemonVersion(clusterCtx, &clusterInfo, "osd")
 	assert.NoError(t, err)
 	assert.Equal(t, cephver.CephVersion{Major: 20, Minor: 3, Extra: 0, Build: 661, CommitID: "68f47b56a9717515844599c880de2b56a7135786"}, got)
 
 	got, err = LeastUptodateDaemonVersion(clusterCtx, &clusterInfo, "mgr")
+=======
+	got, err = LeastUptodateDaemonVersion(clusterCtx, &clusterInfo, "rgw")
+>>>>>>> aecf439 (core: wait for daemons to support aes256k befor setting service cipher)
 	assert.Error(t, err)
 	assert.Equal(t, cephver.CephVersion{}, got)
 }
