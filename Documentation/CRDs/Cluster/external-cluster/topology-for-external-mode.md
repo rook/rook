@@ -112,7 +112,8 @@ volumeBindingMode: WaitForFirstConsumer
     The import script does not replace a storage class that already exists. A `ceph-rbd-topology`
     storage class created by an earlier version of the script has a trailing comma in
     `topologyConstrainedPools`, which the CSI driver cannot parse. Delete it and run the import script
-    again to recreate it.
+    again to recreate it. If that earlier import ran with `KUBECONTEXT` set, it created the storage
+    class in the context that was current at the time instead, and that copy can be deleted there.
 
 Set two values in the [rook-ceph-operator-config configmap](https://github.com/rook/rook/blob/master/deploy/examples/operator.yaml):
 

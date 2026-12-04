@@ -423,7 +423,7 @@ function createTopology() {
 }
 
 function createRBDTopologyStorageClass() {
-  if ! kubectl -n "$NAMESPACE" get storageclass "$RBD_TOPOLOGY_STORAGE_CLASS_NAME" &>/dev/null; then
+  if ! $KUBECTL -n "$NAMESPACE" get storageclass "$RBD_TOPOLOGY_STORAGE_CLASS_NAME" &>/dev/null; then
     jq -n \
       --arg name "$RBD_TOPOLOGY_STORAGE_CLASS_NAME" \
       --arg provisioner "$RBD_PROVISIONER" \
@@ -460,7 +460,7 @@ function createRBDTopologyStorageClass() {
         allowVolumeExpansion: true,
         reclaimPolicy: "Delete",
         volumeBindingMode: "WaitForFirstConsumer"
-      }' | kubectl create -f -
+      }' | $KUBECTL create -f -
   else
     echo "storageclass $RBD_TOPOLOGY_STORAGE_CLASS_NAME already exists"
   fi
