@@ -11,7 +11,7 @@ runs:
       shell: bash --noprofile --norc -eo pipefail -x {0}
       if: runner.debug || inputs.debug-ci == 'true'
       run: |
-        # Enable upterm only in the main Rook repo, where the USE_TMATE secret is set in the repo, or if the action is re-run
+        # Enable upterm only in the main Rook repo, or if the action is re-run
         if [ "$GITHUB_REPOSITORY_OWNER" = "rook" ] || [ "$GITHUB_RUN_ATTEMPT" -gt 1 ]; then
           # upterm refuses to start a session for a user with no SSH keys on GitHub (older
           # releases admitted any client instead), so skip the session for such a user.
@@ -33,6 +33,6 @@ runs:
         upterm-version: v0.41.1
         ## Only the user who started or re-ran the workflow may connect, with an SSH key from their GitHub account:
         limit-access-to-users: ${{ github.triggering_actor }}
-        ## If no one connects within five minutes, shut down the server:
+        ## Unless someone has connected, shut the session down a minute after the job's steps finish:
         wait-timeout-minutes: 1
         detached: true
