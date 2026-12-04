@@ -337,14 +337,17 @@ the `description` fields of the CRDs. Reword a comment and the following files c
 Rook's upstream continuous integration (CI) tests will run integration tests against your changes
 automatically.
 
-## Tmate Session
+## SSH Session
 
-Integration tests will be run in Github actions. If an integration test fails, enable a tmate session to troubleshoot the issue by one of the following steps:
+Integration tests will be run in Github actions. If an integration test fails, enable an ssh session to troubleshoot the issue by one of the following steps:
 
 * Restart the CI action and click the "Enable debug logging" checkbox from the github UI, or
 * Add the label `debug-ci` to the PR and push your changes again.
 
-See the action details for an ssh connection to the Github runner.
+Search the job's log for the line that starts with `SSH:` for an ssh connection to the Github runner.
+Only the user who started or re-ran the workflow can connect, using an SSH key registered on their GitHub account.
+If that user has no SSH keys on GitHub, no session is started.
+When you are done, type `exit` or run `touch $GITHUB_WORKSPACE/continue`; disconnecting without doing so leaves the job waiting until it times out.
 
 ## Commit structure
 
