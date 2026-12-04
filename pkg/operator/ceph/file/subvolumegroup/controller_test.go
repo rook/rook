@@ -254,6 +254,65 @@ func TestFilesystemSubvolumeGroupController(t *testing.T) {
 		assert.NoError(t, err)
 	})
 
+	t.Run("success - filesystem with a different name in ceph", func(t *testing.T) {
+		// the subvolume group refers to the CephFilesystem resource, and the ceph commands must
+		// use the name that the resource sets for the filesystem in ceph
+		cephFSName := "my_ceph_fs"
+		fsWithName := cephFilesystem.DeepCopy()
+		fsWithName.ResourceVersion = ""
+		fsWithName.Spec.Name = cephFSName
+		svg := cephFilesystemSubVolumeGroup.DeepCopy()
+		svg.ResourceVersion = ""
+		objects := []runtime.Object{svg, cephCluster, fsWithName}
+		cl = fake.NewClientBuilder().WithScheme(s).WithRuntimeObjects(objects...).Build()
+		c.Client = cl
+
+		fsNamesUsed := map[string][]string{}
+		c.Executor = &exectest.MockExecutor{
+			MockExecuteCommandWithOutput: func(command string, args ...string) (string, error) {
+				if args[0] == "fs" && args[1] == "subvolumegroup" {
+					fsNamesUsed[args[2]] = append(fsNamesUsed[args[2]], args[3])
+					return "", nil
+				}
+				if args[0] == "versions" {
+					return cephDaemonVersions, nil
+				}
+				return "", errors.Errorf("unknown command. %v", args)
+			},
+		}
+		defer func() { c.Executor = executor }()
+		r = &ReconcileCephFilesystemSubVolumeGroup{client: cl, scheme: s, context: c, opManagerContext: ctx}
+
+		t.Setenv("POD_NAMESPACE", namespace)
+		ownerInfo := k8sutil.NewOwnerInfoWithOwnerRef(&metav1.OwnerReference{}, "")
+		err := csi.CreateCsiConfigMap(ctx, namespace, c.Clientset, ownerInfo)
+		assert.NoError(t, err)
+		defer func() {
+			err := c.Clientset.CoreV1().ConfigMaps(namespace).Delete(ctx, csi.ConfigName, metav1.DeleteOptions{})
+			assert.NoError(t, err)
+		}()
+
+		res, err := r.Reconcile(ctx, req)
+		assert.NoError(t, err)
+		assert.False(t, res.Requeue)
+		assert.Equal(t, []string{cephFSName}, fsNamesUsed["create"])
+		assert.Equal(t, []string{cephFSName}, fsNamesUsed["pin"])
+
+		// the name is also resolved when the subvolume group is deleted
+		name, err := r.cephFilesystemName(svg)
+		assert.NoError(t, err)
+		assert.Equal(t, cephFSName, name)
+		err = r.deleteSubVolumeGroup(svg, name, cephCluster)
+		assert.NoError(t, err)
+		assert.Equal(t, []string{cephFSName}, fsNamesUsed["rm"])
+
+		// without a CephFilesystem resource the name from the subvolume group spec is used
+		svg.Spec.FilesystemName = "no-such-resource"
+		name, err = r.cephFilesystemName(svg)
+		assert.NoError(t, err)
+		assert.Equal(t, "no-such-resource", name)
+	})
+
 	t.Run("success - external mode csi config is updated", func(t *testing.T) {
 		cephCluster.Spec.External.Enable = true
 		csiOpClientProfile := &csiopv1.ClientProfile{}

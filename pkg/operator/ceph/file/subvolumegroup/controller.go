@@ -305,7 +305,12 @@ func (r *ReconcileCephFilesystemSubVolumeGroup) reconcile(request reconcile.Requ
 			// checking if the subvolume group contains any data. Thus, any extra CRs referencing the same
 			// subvolume group and filesystem can be easily deleted. Only the last subvolumegroup CR referencing the same
 			// svg would actually check if there is data in the svg.
-			err = r.deleteSubVolumeGroup(cephFilesystemSubVolumeGroup, &cephCluster)
+			var cephFSName string
+			cephFSName, err = r.cephFilesystemName(cephFilesystemSubVolumeGroup)
+			if err != nil {
+				return reconcile.Result{}, err
+			}
+			err = r.deleteSubVolumeGroup(cephFilesystemSubVolumeGroup, cephFSName, &cephCluster)
 			if err != nil {
 				if strings.Contains(err.Error(), opcontroller.UninitializedCephConfigError) {
 					logger.Info(opcontroller.OperatorNotInitializedMessage)
@@ -370,7 +375,8 @@ func (r *ReconcileCephFilesystemSubVolumeGroup) reconcile(request reconcile.Requ
 
 	// Create or Update ceph filesystem subvolume group
 
-	err = r.createOrUpdateSubVolumeGroup(cephFilesystemSubVolumeGroup)
+	cephFSName := cephFilesystem.GetNameInCeph()
+	err = r.createOrUpdateSubVolumeGroup(cephFilesystemSubVolumeGroup, cephFSName)
 	if err != nil {
 		if strings.Contains(err.Error(), opcontroller.UninitializedCephConfigError) {
 			logger.Info(opcontroller.OperatorNotInitializedMessage)
@@ -380,7 +386,7 @@ func (r *ReconcileCephFilesystemSubVolumeGroup) reconcile(request reconcile.Requ
 		return reconcile.Result{}, errors.Wrapf(err, "failed to create or update ceph filesystem subvolume group %q", cephFilesystemSubVolumeGroup.Name)
 	}
 
-	err = cephclient.PinCephFSSubVolumeGroup(r.context, r.clusterInfo, cephFilesystemSubVolumeGroup.Spec.FilesystemName, cephFilesystemSubVolumeGroup, getSubvolumeGroupName(cephFilesystemSubVolumeGroup))
+	err = cephclient.PinCephFSSubVolumeGroup(r.context, r.clusterInfo, cephFSName, cephFilesystemSubVolumeGroup, getSubvolumeGroupName(cephFilesystemSubVolumeGroup))
 	if err != nil {
 		return reconcile.Result{}, errors.Wrapf(err, "failed to pin filesystem subvolume group %q", cephFilesystemSubVolumeGroup.Name)
 	}
@@ -397,6 +403,21 @@ func (r *ReconcileCephFilesystemSubVolumeGroup) reconcile(request reconcile.Requ
 	return reconcile.Result{}, nil
 }
 
+// cephFilesystemName returns the name in Ceph of the filesystem referenced by the subvolume group.
+// If the CephFilesystem CR does not exist, the name in the subvolume group spec is used.
+func (r *ReconcileCephFilesystemSubVolumeGroup) cephFilesystemName(cephFilesystemSubVolumeGroup *cephv1.CephFilesystemSubVolumeGroup) (string, error) {
+	fsName := cephFilesystemSubVolumeGroup.Spec.FilesystemName
+	cephFilesystem := &cephv1.CephFilesystem{}
+	err := r.client.Get(r.opManagerContext, types.NamespacedName{Name: fsName, Namespace: cephFilesystemSubVolumeGroup.Namespace}, cephFilesystem)
+	if err != nil {
+		if kerrors.IsNotFound(err) {
+			return fsName, nil
+		}
+		return "", errors.Wrapf(err, "failed to get ceph filesystem %q", fsName)
+	}
+	return cephFilesystem.GetNameInCeph(), nil
+}
+
 func getSubvolumeGroupName(cephFilesystemSubVolumeGroup *cephv1.CephFilesystemSubVolumeGroup) string {
 	if cephFilesystemSubVolumeGroup.Spec.Name != "" {
 		return cephFilesystemSubVolumeGroup.Spec.Name
@@ -405,11 +426,11 @@ func getSubvolumeGroupName(cephFilesystemSubVolumeGroup *cephv1.CephFilesystemSu
 }
 
 // Create the ceph filesystem subvolume group
-func (r *ReconcileCephFilesystemSubVolumeGroup) createOrUpdateSubVolumeGroup(cephFilesystemSubVolumeGroup *cephv1.CephFilesystemSubVolumeGroup) error {
+func (r *ReconcileCephFilesystemSubVolumeGroup) createOrUpdateSubVolumeGroup(cephFilesystemSubVolumeGroup *cephv1.CephFilesystemSubVolumeGroup, cephFSName string) error {
 	nsName := opcontroller.NsName(cephFilesystemSubVolumeGroup.Namespace, cephFilesystemSubVolumeGroup.Name)
 	log.NamedInfo(nsName, logger, "creating ceph filesystem subvolume group")
 
-	err := cephclient.CreateCephFSSubVolumeGroup(r.context, r.clusterInfo, cephFilesystemSubVolumeGroup.Spec.FilesystemName, getSubvolumeGroupName(cephFilesystemSubVolumeGroup), &cephFilesystemSubVolumeGroup.Spec)
+	err := cephclient.CreateCephFSSubVolumeGroup(r.context, r.clusterInfo, cephFSName, getSubvolumeGroupName(cephFilesystemSubVolumeGroup), &cephFilesystemSubVolumeGroup.Spec)
 	if err != nil {
 		return errors.Wrapf(err, "failed to create ceph filesystem subvolume group %q", cephFilesystemSubVolumeGroup.Name)
 	}
@@ -419,11 +440,11 @@ func (r *ReconcileCephFilesystemSubVolumeGroup) createOrUpdateSubVolumeGroup(cep
 
 // Delete the ceph filesystem subvolume group
 func (r *ReconcileCephFilesystemSubVolumeGroup) deleteSubVolumeGroup(cephFilesystemSubVolumeGroup *cephv1.CephFilesystemSubVolumeGroup,
-	cephCluster *cephv1.CephCluster,
+	cephFSName string, cephCluster *cephv1.CephCluster,
 ) error {
 	nsName := opcontroller.NsName(cephFilesystemSubVolumeGroup.Namespace, cephFilesystemSubVolumeGroup.Name)
 	log.NamedInfo(nsName, logger, "deleting ceph filesystem subvolume group object")
-	if err := cephclient.DeleteCephFSSubVolumeGroup(r.context, r.clusterInfo, cephFilesystemSubVolumeGroup.Spec.FilesystemName, getSubvolumeGroupName(cephFilesystemSubVolumeGroup)); err != nil {
+	if err := cephclient.DeleteCephFSSubVolumeGroup(r.context, r.clusterInfo, cephFSName, getSubvolumeGroupName(cephFilesystemSubVolumeGroup)); err != nil {
 		code, ok := exec.ExitStatus(err)
 		// If the subvolume group does not exist, we should not return an error
 		if ok && code == int(syscall.ENOENT) {
@@ -436,7 +457,7 @@ func (r *ReconcileCephFilesystemSubVolumeGroup) deleteSubVolumeGroup(cephFilesys
 			msg := fmt.Sprintf("failed to delete ceph filesystem subvolume group %q, remove the subvolumes first", cephFilesystemSubVolumeGroup.Name)
 			if opcontroller.ForceDeleteRequested(cephFilesystemSubVolumeGroup.GetAnnotations()) {
 				// cleanup cephFS subvolumes
-				cleanupErr := r.cleanup(cephFilesystemSubVolumeGroup, cephCluster)
+				cleanupErr := r.cleanup(cephFilesystemSubVolumeGroup, cephFSName, cephCluster)
 				if cleanupErr != nil {
 					return errors.Wrapf(cleanupErr, "failed to clean up all the ceph resources created by subVolumeGroup %q", nsName)
 				}
@@ -498,7 +519,7 @@ func buildClusterID(cephFilesystemSubVolumeGroup *cephv1.CephFilesystemSubVolume
 	return k8sutil.Hash(clusterID)
 }
 
-func (r *ReconcileCephFilesystemSubVolumeGroup) cleanup(svg *cephv1.CephFilesystemSubVolumeGroup, cephCluster *cephv1.CephCluster) error {
+func (r *ReconcileCephFilesystemSubVolumeGroup) cleanup(svg *cephv1.CephFilesystemSubVolumeGroup, cephFSName string, cephCluster *cephv1.CephCluster) error {
 	nsName := opcontroller.NsName(svg.Namespace, svg.Name)
 	log.NamedInfo(nsName, logger, "starting cleanup of the ceph resources for subVolumeGroup")
 	svgName := svg.Spec.Name
@@ -508,7 +529,7 @@ func (r *ReconcileCephFilesystemSubVolumeGroup) cleanup(svg *cephv1.CephFilesyst
 	}
 	cleanupConfig := map[string]string{
 		opcontroller.CephFSSubVolumeGroupNameEnv: svgName,
-		opcontroller.CephFSNameEnv:               svg.Spec.FilesystemName,
+		opcontroller.CephFSNameEnv:               cephFSName,
 		opcontroller.CSICephFSRadosNamesaceEnv:   "csi",
 		opcontroller.CephFSMetaDataPoolNameEnv:   file.GenerateMetaDataPoolName(svg.Spec.FilesystemName),
 	}

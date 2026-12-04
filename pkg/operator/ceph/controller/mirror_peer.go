@@ -102,7 +102,7 @@ func CreateBootstrapPeerSecret(ctx *clusterd.Context, clusterInfo *cephclient.Cl
 
 	case *cephv1.CephFilesystem:
 		ns = objectType.Namespace
-		name = objectType.Name
+		name = objectType.GetNameInCeph()
 		daemonType = "cephfs"
 		bootstrapToken, err = cephclient.CreateFSMirrorBootstrapPeer(ctx, clusterInfo, name)
 		if err != nil {

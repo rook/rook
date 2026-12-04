@@ -59,9 +59,11 @@ func TestCephFilesystemDependents(t *testing.T) {
 		},
 	}
 
+	oldGetFilesystem := client.GetFilesystem
 	oldListGroups := client.ListSubvolumeGroups
 	oldListSubvols := client.ListSubvolumesInGroup
 	defer func() {
+		client.GetFilesystem = oldGetFilesystem
 		client.ListSubvolumeGroups = oldListGroups
 		client.ListSubvolumesInGroup = oldListSubvols
 	}()
@@ -137,6 +139,39 @@ func TestCephFilesystemDependents(t *testing.T) {
 		assert.NoError(t, err)
 		assert.False(t, deps.Empty())
 		assert.ElementsMatch(t, deps.PluralKinds(), []string{"CephFilesystemSubVolumeGroups"})
+		assert.ElementsMatch(t, deps.OfKind("CephFilesystemSubVolumeGroups"), []string{"subvolgroup1"})
+	})
+
+	t.Run("filesystem with a different name in ceph", func(t *testing.T) {
+		fsWithName := fs.DeepCopy()
+		fsWithName.Spec.Name = "my_ceph_fs"
+		// ceph is asked about the filesystem by its name in ceph
+		client.GetFilesystem = func(
+			context *clusterd.Context, clusterInfo *client.ClusterInfo, fsName string,
+		) (*client.CephFilesystemDetails, error) {
+			assert.Equal(t, "my_ceph_fs", fsName)
+			return &client.CephFilesystemDetails{}, nil
+		}
+		defer func() { client.GetFilesystem = existsCephFilesystem }()
+		client.ListSubvolumeGroups = func(
+			context *clusterd.Context, clusterInfo *client.ClusterInfo, fsName string,
+		) (client.SubvolumeGroupList, error) {
+			assert.Equal(t, "my_ceph_fs", fsName)
+			return client.SubvolumeGroupList{client.SubvolumeGroup{Name: "csi"}}, nil
+		}
+		client.ListSubvolumesInGroup = func(
+			context *clusterd.Context, clusterInfo *client.ClusterInfo, fsName, groupName string,
+		) (client.SubvolumeList, error) {
+			assert.Equal(t, "my_ceph_fs", fsName)
+			return client.SubvolumeList{}, nil
+		}
+
+		// a CephFilesystemSubVolumeGroup refers to the filesystem by the name of the resource
+		c := newClusterdCtx()
+		_, err := c.RookClientset.CephV1().CephFilesystemSubVolumeGroups(clusterInfo.Namespace).Create(ctx, &cephv1.CephFilesystemSubVolumeGroup{ObjectMeta: meta("subvolgroup1"), Spec: cephv1.CephFilesystemSubVolumeGroupSpec{FilesystemName: "myfs"}}, v1.CreateOptions{})
+		assert.NoError(t, err)
+		deps, err := CephFilesystemDependents(c, clusterInfo, fsWithName)
+		assert.NoError(t, err)
 		assert.ElementsMatch(t, deps.OfKind("CephFilesystemSubVolumeGroups"), []string{"subvolgroup1"})
 	})
 
