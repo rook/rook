@@ -377,6 +377,9 @@ Integration tests will be run in Github actions. If an integration test fails, e
 * Add the label `debug-ci` to the PR and push your changes again.
 
 See the action details of the step 'consider (pre-job) debugging' for an ssh connection to the Github runner.
+Only the user who started or re-ran the workflow can connect, using an SSH key registered on their GitHub account.
+If that user has no SSH keys on GitHub, no session is started.
+When you are done, type `exit` or run `touch $GITHUB_WORKSPACE/continue`; disconnecting without doing so leaves the job waiting until it times out.
 
 ## Commit structure
 

@@ -11,19 +11,28 @@ runs:
       shell: bash --noprofile --norc -eo pipefail -x {0}
       if: runner.debug || inputs.debug-ci == 'true'
       run: |
-        # Enable upterm only in the main Rook repo, where the USE_TMATE secret is set in the repo, or if the action is re-run
+        # Enable upterm only in the main Rook repo, or if the action is re-run
         if [ "$GITHUB_REPOSITORY_OWNER" = "rook" ] || [ "$GITHUB_RUN_ATTEMPT" -gt 1 ]; then
-          echo ENABLE_UPTERM=1 >> "$GITHUB_ENV"
+          # upterm refuses to start a session for a user with no SSH keys on GitHub (older
+          # releases admitted any client instead), so skip the session for such a user.
+          keys="$RUNNER_TEMP/upterm-user.keys"
+          if curl -fsSL --retry 3 -o "$keys" "https://github.com/${GITHUB_TRIGGERING_ACTOR}.keys" && [ -s "$keys" ]; then
+            echo ENABLE_UPTERM=1 >> "$GITHUB_ENV"
+          else
+            echo "::warning::not starting an upterm session: could not read any SSH public keys from GitHub for ${GITHUB_TRIGGERING_ACTOR}"
+          fi
         fi
 
     - name: set up upterm session
       if: ${{ env.ENABLE_UPTERM }}
-      uses: owenthereal/action-upterm@f26ebc11e22a09b8365f39d2cdafd06f63b42053 # v1.14.0
+      # a debug session that fails to start must not fail the job it was meant to debug
+      continue-on-error: true
+      uses: owenthereal/action-upterm@6c2d60e09009f59cb4c45c88767c78701f14d121 # v2.8.1
       with:
         ## Pin the version of upterm used by the action:
-        upterm-version: v0.26.0
-        ## whether to limit ssh access and adds the ssh public key for the user which triggered the workflow:
-        limit-access-to-actor: false
-        ## If no one connects within five minutes, shut down the server:
+        upterm-version: v0.41.1
+        ## Only the user who started or re-ran the workflow may connect, with an SSH key from their GitHub account:
+        limit-access-to-users: ${{ github.triggering_actor }}
+        ## Unless someone has connected, shut the session down a minute after the job's steps finish:
         wait-timeout-minutes: 1
         detached: true
