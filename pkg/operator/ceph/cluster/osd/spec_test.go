@@ -1404,11 +1404,15 @@ func TestActivateOSDInitContainerLockboxCaps(t *testing.T) {
 	if err != nil {
 		t.Skip("bash is required to run the activate script")
 	}
+	mktemp, err := exec.LookPath("mktemp")
+	if err != nil {
+		t.Skip("mktemp is required to run the activate script")
+	}
 
 	// Run the script of the activate container for an encrypted lvm OSD, with a ceph stub that
-	// records its arguments, and return them. PATH holds only the stub, so the script stops at its
-	// next external command (mv) instead of acting on the host, and the paths it writes to before
-	// then are rewritten into a temporary directory.
+	// records its arguments, and return them. PATH holds only the stub and mktemp, so the script
+	// stops at its next external command (mv) instead of acting on the host, and the temporary file
+	// it writes to before then is created in a temporary directory.
 	lockboxRequestArgs := func(t *testing.T, osdUUID string) []string {
 		c := &Cluster{clusterInfo: &cephclient.ClusterInfo{FSID: "c5b8e5d0-4a7e-4a8b-9f0e-6b1d2c3e4f50"}}
 		osd := OSDInfo{ID: 7, UUID: osdUUID, BlockPath: "/dev/ceph-vg/osd-block", CVMode: "lvm", Encrypted: true}
@@ -1421,13 +1425,11 @@ func TestActivateOSDInitContainerLockboxCaps(t *testing.T) {
 		stub := "#!" + bash + "\nprintf '%s\\0' \"$@\" > '" + argsFile + "'\n"
 		// #nosec G306 -- the stub has to be executable to be run from PATH
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "ceph"), []byte(stub), 0o700))
+		require.NoError(t, os.Symlink(mktemp, filepath.Join(dir, "mktemp")))
 
 		script := container.Command[2]
-		require.Contains(t, script, "/tmp/lockbox.keyring")
-		script = strings.NewReplacer("/tmp/", dir+"/", "/etc/lvm/", dir+"/").Replace(script)
-
 		cmd := exec.CommandContext(t.Context(), bash, "-c", script)
-		cmd.Env = []string{"PATH=" + dir}
+		cmd.Env = []string{"PATH=" + dir, "TMPDIR=" + dir}
 		for _, e := range container.Env {
 			if e.ValueFrom == nil {
 				cmd.Env = append(cmd.Env, e.Name+"="+e.Value)
@@ -1457,5 +1459,142 @@ func TestActivateOSDInitContainerLockboxCaps(t *testing.T) {
 	t.Run("cap argument stays one argument when the uuid contains whitespace", func(t *testing.T) {
 		const osdUUID = "a b"
 		assert.Equal(t, expectedArgs(osdUUID), lockboxRequestArgs(t, osdUUID))
+	})
+}
+
+func TestOSDInitContainerKeyFileMode(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is required to run the init container scripts")
+	}
+	hostCommands := map[string]string{}
+	for _, name := range []string{"mktemp", "mv"} {
+		p, err := exec.LookPath(name)
+		if err != nil {
+			t.Skipf("%s is required to run the init container scripts", name)
+		}
+		hostCommands[name] = p
+	}
+
+	type result struct {
+		keyPath   string
+		tmpDir    string
+		chownArgs []string
+	}
+
+	// Run the script of an init container under the container runtime's default umask, after an
+	// earlier start left keyFile in OSD 7's directory readable by everyone. The host paths the
+	// script writes to are rewritten into a temporary directory. The ceph stub prints a new key,
+	// or part of one and fails when fetchFails is set. The chown stub records its arguments, since
+	// only root can give a file to ceph, and fails if its file is gone, as chown would. PATH holds
+	// only the stubs, mktemp and mv, so the script stops at its next external command after it
+	// updates keyFile instead of acting on the host.
+	runWithKeyFile := func(t *testing.T, container corev1.Container, keyFile string, fetchFails bool) result {
+		root := t.TempDir()
+		osdDir := filepath.Join(root, "var/lib/ceph/osd/ceph-7")
+		require.NoError(t, os.MkdirAll(osdDir, 0o755))
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "etc/lvm"), 0o755))
+		res := result{keyPath: filepath.Join(osdDir, keyFile), tmpDir: t.TempDir()}
+		// #nosec G306 -- the mode an earlier start left the file with
+		require.NoError(t, os.WriteFile(res.keyPath, []byte("old key\n"), 0o644))
+
+		bin := t.TempDir()
+		called := filepath.Join(bin, "ceph-called")
+		cephStub := "#!" + bash + "\n: > '" + called + "'\necho 'new key'\n"
+		if fetchFails {
+			cephStub = "#!" + bash + "\n: > '" + called + "'\necho 'new'\nexit 1\n"
+		}
+		chownArgs := filepath.Join(bin, "chown-args")
+		chownStub := "#!" + bash + "\n[ -f \"$2\" ] || exit 1\nprintf '%s\\0' \"$@\" > '" + chownArgs + "'\n"
+		// #nosec G306 -- the stubs have to be executable to be run from PATH
+		require.NoError(t, os.WriteFile(filepath.Join(bin, "ceph"), []byte(cephStub), 0o700))
+		// #nosec G306 -- the stubs have to be executable to be run from PATH
+		require.NoError(t, os.WriteFile(filepath.Join(bin, "chown"), []byte(chownStub), 0o700))
+		for name, p := range hostCommands {
+			require.NoError(t, os.Symlink(p, filepath.Join(bin, name)))
+		}
+
+		require.Len(t, container.Command, 3)
+		require.Equal(t, []string{"/bin/bash", "-c"}, container.Command[:2])
+		script := container.Command[2]
+		require.Contains(t, script, "/var/lib/ceph/osd/ceph-")
+		script = "umask 0022\n" + strings.NewReplacer(
+			"/var/lib/ceph/osd/", root+"/var/lib/ceph/osd/",
+			"/etc/lvm/", root+"/etc/lvm/",
+		).Replace(script)
+
+		cmd := exec.CommandContext(t.Context(), bash, "-c", script)
+		cmd.Env = []string{"PATH=" + bin, "TMPDIR=" + res.tmpDir}
+		for _, e := range container.Env {
+			if e.ValueFrom == nil {
+				cmd.Env = append(cmd.Env, e.Name+"="+e.Value)
+			}
+		}
+		out, err := cmd.CombinedOutput()
+		t.Logf("%s script exited with %v:\n%s", container.Name, err, out)
+		require.FileExists(t, called, "the script did not run ceph")
+
+		if args, err := os.ReadFile(chownArgs); err == nil {
+			res.chownArgs = strings.Split(strings.TrimSuffix(string(args), "\x00"), "\x00")
+		}
+		return res
+	}
+
+	assertKeyFile := func(t *testing.T, keyPath, content string) {
+		t.Helper()
+
+		b, err := os.ReadFile(keyPath)
+		require.NoError(t, err)
+		assert.Equal(t, content, string(b))
+	}
+
+	assertOwnerOnly := func(t *testing.T, keyPath string) {
+		t.Helper()
+
+		fi, err := os.Stat(keyPath)
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0o600), fi.Mode().Perm())
+	}
+
+	c := &Cluster{clusterInfo: &cephclient.ClusterInfo{FSID: "c5b8e5d0-4a7e-4a8b-9f0e-6b1d2c3e4f50"}}
+
+	t.Run("cephx-keyring-update", func(t *testing.T) {
+		_, container := c.getCephxKeyUpdateInitContainer("7", osdProperties{})
+
+		t.Run("fetched key is readable only by ceph", func(t *testing.T) {
+			res := runWithKeyFile(t, container, "keyring", false)
+
+			assertKeyFile(t, res.keyPath, "new key\n")
+			assertOwnerOnly(t, res.keyPath)
+			// the temporary file is given to ceph, before it replaces the keyring
+			require.Len(t, res.chownArgs, 2)
+			assert.Equal(t, "ceph:ceph", res.chownArgs[0])
+			assert.Equal(t, res.tmpDir, filepath.Dir(res.chownArgs[1]))
+		})
+
+		t.Run("on-disk key is kept when the key cannot be fetched", func(t *testing.T) {
+			res := runWithKeyFile(t, container, "keyring", true)
+
+			assertKeyFile(t, res.keyPath, "old key\n")
+		})
+	})
+
+	t.Run("activate", func(t *testing.T) {
+		// the script of an encrypted lvm OSD gives its whole directory to ceph after activation
+		osd := OSDInfo{ID: 7, UUID: "6e7c4d3f-3494-4dc1-90dc-58527fdf05d7", BlockPath: "/dev/ceph-vg/osd-block", CVMode: "lvm", Encrypted: true}
+		_, container := c.getActivateOSDInitContainer("/var/lib/rook", "ns", "7", osd, osdProperties{})
+
+		t.Run("fetched lockbox key is readable only by its owner", func(t *testing.T) {
+			res := runWithKeyFile(t, *container, "lockbox.keyring", false)
+
+			assertKeyFile(t, res.keyPath, "new key\n")
+			assertOwnerOnly(t, res.keyPath)
+		})
+
+		t.Run("on-disk lockbox key is kept when the key cannot be fetched", func(t *testing.T) {
+			res := runWithKeyFile(t, *container, "lockbox.keyring", true)
+
+			assertKeyFile(t, res.keyPath, "old key\n")
+		})
 	})
 }
