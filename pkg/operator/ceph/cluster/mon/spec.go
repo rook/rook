@@ -276,13 +276,12 @@ func (c *Cluster) makeMonPod(monConfig *monConfig, canary bool) (*corev1.Pod, er
 // Init and daemon containers require the same context, so we call it 'pod' context
 
 func (c *Cluster) makeChownInitContainer(monConfig *monConfig) corev1.Container {
-	return controller.ChownCephDataDirsInitContainer(
+	return controller.DaemonDataDirsInitContainer(
 		*monConfig.DataPathMap,
 		c.spec.CephVersion.Image,
 		controller.GetContainerImagePullPolicy(c.spec.CephVersion.ImagePullPolicy),
 		controller.DaemonVolumeMounts(monConfig.DataPathMap, keyringStoreName, c.spec.DataDirHostPath),
 		cephv1.GetMonResources(c.spec.Resources),
-		controller.RootContainerSecurityContext(),
 		"",
 	)
 }
@@ -303,7 +302,7 @@ func (c *Cluster) makeMonFSInitContainer(monConfig *monConfig) corev1.Container 
 		Image:           c.spec.CephVersion.Image,
 		ImagePullPolicy: controller.GetContainerImagePullPolicy(c.spec.CephVersion.ImagePullPolicy),
 		VolumeMounts:    controller.DaemonVolumeMounts(monConfig.DataPathMap, keyringStoreName, c.spec.DataDirHostPath),
-		SecurityContext: controller.DefaultContainerSecurityContext(),
+		SecurityContext: controller.DaemonContainerSecurityContext(),
 		// filesystem creation does not require ports to be exposed
 		Env:       controller.DaemonEnvVars(&c.spec),
 		Resources: cephv1.GetMonResources(c.spec.Resources),
@@ -335,7 +334,7 @@ func (c *Cluster) makeMonDaemonContainer(monConfig *monConfig) corev1.Container 
 		Image:           c.spec.CephVersion.Image,
 		ImagePullPolicy: controller.GetContainerImagePullPolicy(c.spec.CephVersion.ImagePullPolicy),
 		VolumeMounts:    controller.DaemonVolumeMounts(monConfig.DataPathMap, keyringStoreName, c.spec.DataDirHostPath),
-		SecurityContext: controller.DefaultContainerSecurityContext(),
+		SecurityContext: controller.DaemonContainerSecurityContext(),
 		Ports: []corev1.ContainerPort{
 			{
 				Name:          DefaultMsgr2PortName,
