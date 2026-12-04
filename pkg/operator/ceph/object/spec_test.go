@@ -276,6 +276,7 @@ func TestRGWProbeHandlerFromCRIsIgnored(t *testing.T) {
 		c := newConfig(cephv1.ProtocolSpec{})
 		container, err := c.makeDaemonContainer(rgwConfig)
 		require.NoError(t, err)
+		assert.Contains(t, container.Args, "--rgw-enable-apis=s3,s3website,admin,sts,iam,notifications")
 		defaultStartup, err := c.defaultStartupProbe()
 		require.NoError(t, err)
 		defaultReadiness, err := c.defaultReadinessProbe()
@@ -634,7 +635,8 @@ func TestDefaultProbes(t *testing.T) {
 			store.Spec.Gateway.SecurePort = tt.environment.SecurePort
 			store.Spec.Gateway.SSLCertificateRef = "foo"
 			c := &clusterConfig{
-				store: store,
+				clusterInfo: clienttest.CreateTestClusterInfo(1),
+				store:       store,
 				clusterSpec: &cephv1.ClusterSpec{
 					Network: cephv1.NetworkSpec{
 						HostNetwork: tt.environment.HostNetwork,
@@ -1615,8 +1617,11 @@ func TestGetHostnameFromEndpoint(t *testing.T) {
 }
 
 func Test_buildRGWEnableAPIsConfigVal(t *testing.T) {
+	squidTentacleDefault := []string{"s3", "s3website", "admin", "sts", "iam", "notifications"}
+	major22Default := []string{"s3", "s3control", "s3website", "admin", "sts", "iam", "notifications", "s3vectors"}
 	type args struct {
 		protocolSpec cephv1.ProtocolSpec
+		cephVersion  cephver.CephVersion
 	}
 	tests := []struct {
 		name string
@@ -1624,11 +1629,157 @@ func Test_buildRGWEnableAPIsConfigVal(t *testing.T) {
 		want []string
 	}{
 		{
-			name: "nothing set",
+			name: "default, zero version",
 			args: args{
 				protocolSpec: cephv1.ProtocolSpec{},
 			},
-			want: nil,
+			want: squidTentacleDefault,
+		},
+		{
+			name: "default Squid",
+			args: args{
+				protocolSpec: cephv1.ProtocolSpec{},
+				cephVersion:  cephver.Squid,
+			},
+			want: squidTentacleDefault,
+		},
+		{
+			name: "default Tentacle",
+			args: args{
+				protocolSpec: cephv1.ProtocolSpec{},
+				cephVersion:  cephver.Tentacle,
+			},
+			want: squidTentacleDefault,
+		},
+		{
+			name: "default Umbrella",
+			args: args{
+				protocolSpec: cephv1.ProtocolSpec{},
+				cephVersion:  cephver.Umbrella,
+			},
+			want: []string{"s3", "s3control", "s3website", "admin", "sts", "iam", "notifications"},
+		},
+		{
+			name: "default 22",
+			args: args{
+				protocolSpec: cephv1.ProtocolSpec{},
+				cephVersion:  cephver.CephVersion{Major: 22},
+			},
+			want: major22Default,
+		},
+		{
+			name: "default 23",
+			args: args{
+				protocolSpec: cephv1.ProtocolSpec{},
+				cephVersion:  cephver.CephVersion{Major: 23},
+			},
+			want: major22Default,
+		},
+		{
+			name: "empty enableAPIs",
+			args: args{
+				protocolSpec: cephv1.ProtocolSpec{
+					EnableAPIs: []cephv1.ObjectStoreAPI{},
+				},
+				cephVersion: cephver.Tentacle,
+			},
+			want: squidTentacleDefault,
+		},
+		{
+			name: "swift section opts in",
+			args: args{
+				protocolSpec: cephv1.ProtocolSpec{
+					Swift: &cephv1.SwiftSpec{},
+				},
+				cephVersion: cephver.Tentacle,
+			},
+			want: []string{"s3", "s3website", "swift", "swift_auth", "admin", "sts", "iam", "notifications"},
+		},
+		{
+			name: "swift section opts in, Umbrella",
+			args: args{
+				protocolSpec: cephv1.ProtocolSpec{
+					Swift: &cephv1.SwiftSpec{
+						UrlPrefix: new("swift"),
+					},
+				},
+				cephVersion: cephver.Umbrella,
+			},
+			want: []string{"s3", "s3control", "s3website", "swift", "swift_auth", "admin", "sts", "iam", "notifications"},
+		},
+		{
+			name: "s3 disabled, no swift section",
+			args: args{
+				protocolSpec: cephv1.ProtocolSpec{
+					S3: &cephv1.S3Spec{
+						Enabled: new(false),
+					},
+				},
+				cephVersion: cephver.Tentacle,
+			},
+			want: []string{"s3website", "admin", "sts", "iam", "notifications"},
+		},
+		{
+			name: "s3 disabled, no swift section, Umbrella",
+			args: args{
+				protocolSpec: cephv1.ProtocolSpec{
+					S3: &cephv1.S3Spec{
+						Enabled: new(false),
+					},
+				},
+				cephVersion: cephver.Umbrella,
+			},
+			want: []string{"s3website", "admin", "sts", "iam", "notifications"},
+		},
+		{
+			name: "s3 disabled with swift section, 22",
+			args: args{
+				protocolSpec: cephv1.ProtocolSpec{
+					S3: &cephv1.S3Spec{
+						Enabled: new(false),
+					},
+					Swift: &cephv1.SwiftSpec{},
+				},
+				cephVersion: cephver.CephVersion{Major: 22},
+			},
+			want: []string{"s3website", "swift", "swift_auth", "admin", "sts", "iam", "notifications"},
+		},
+		{
+			name: "s3 disabled with swift section",
+			args: args{
+				protocolSpec: cephv1.ProtocolSpec{
+					S3: &cephv1.S3Spec{
+						Enabled: new(false),
+					},
+					Swift: &cephv1.SwiftSpec{},
+				},
+				cephVersion: cephver.Tentacle,
+			},
+			want: []string{"s3website", "swift", "swift_auth", "admin", "sts", "iam", "notifications"},
+		},
+		{
+			name: "swift prefix '/' disables s3",
+			args: args{
+				protocolSpec: cephv1.ProtocolSpec{
+					Swift: &cephv1.SwiftSpec{
+						UrlPrefix: new("/"),
+					},
+				},
+				cephVersion: cephver.Tentacle,
+			},
+			want: []string{"s3website", "swift", "swift_auth", "admin", "sts", "iam", "notifications"},
+		},
+		{
+			name: "swift prefix not '/' keeps s3",
+			args: args{
+				protocolSpec: cephv1.ProtocolSpec{
+					Swift: &cephv1.SwiftSpec{
+						UrlPrefix: new("swift"),
+					},
+				},
+				cephVersion: cephver.Tentacle,
+			},
+			want: []string{"s3", "s3website", "swift", "swift_auth", "admin", "sts", "iam", "notifications"},
 		},
 		{
 			name: "only admin enabled",
@@ -1666,39 +1817,6 @@ func Test_buildRGWEnableAPIsConfigVal(t *testing.T) {
 			want: []string{"s3", "swift"},
 		},
 		{
-			name: "s3 disabled",
-			args: args{
-				protocolSpec: cephv1.ProtocolSpec{
-					S3: &cephv1.S3Spec{
-						Enabled: new(bool),
-					},
-				},
-			},
-			want: rgwAPIwithoutS3,
-		},
-		{
-			name: "s3 disabled when swift prefix is '/'",
-			args: args{
-				protocolSpec: cephv1.ProtocolSpec{
-					Swift: &cephv1.SwiftSpec{
-						UrlPrefix: new("/"),
-					},
-				},
-			},
-			want: rgwAPIwithoutS3,
-		},
-		{
-			name: "s3 is not disabled when swift prefix is not '/'",
-			args: args{
-				protocolSpec: cephv1.ProtocolSpec{
-					Swift: &cephv1.SwiftSpec{
-						UrlPrefix: new("object/"),
-					},
-				},
-			},
-			want: nil,
-		},
-		{
 			name: "enableAPIs overrides s3 option",
 			args: args{
 				protocolSpec: cephv1.ProtocolSpec{
@@ -1731,15 +1849,22 @@ func Test_buildRGWEnableAPIsConfigVal(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := buildRGWEnableAPIsConfigVal(tt.args.protocolSpec)
-			assert.ElementsMatch(t, got, tt.want)
+			got := buildRGWEnableAPIsConfigVal(tt.args.protocolSpec, tt.args.cephVersion)
+			assert.Equal(t, tt.want, got)
 		})
 	}
+}
+
+func Test_defaultRGWEnableAPIsReturnsCopy(t *testing.T) {
+	first := defaultRGWEnableAPIs(cephver.Tentacle)
+	first[0] = "changed"
+	assert.Equal(t, "s3", defaultRGWEnableAPIs(cephver.Tentacle)[0])
 }
 
 func Test_buildRGWConfigFlags(t *testing.T) {
 	type args struct {
 		objectStore *cephv1.CephObjectStore
+		cephVersion cephver.CephVersion
 	}
 	tests := []struct {
 		name string
@@ -1747,11 +1872,24 @@ func Test_buildRGWConfigFlags(t *testing.T) {
 		want []string
 	}{
 		{
-			name: "nothing set",
+			name: "default Squid",
 			args: args{
 				objectStore: &cephv1.CephObjectStore{},
+				cephVersion: cephver.Squid,
 			},
-			want: nil,
+			want: []string{
+				"--rgw-enable-apis=s3,s3website,admin,sts,iam,notifications",
+			},
+		},
+		{
+			name: "default Umbrella",
+			args: args{
+				objectStore: &cephv1.CephObjectStore{},
+				cephVersion: cephver.Umbrella,
+			},
+			want: []string{
+				"--rgw-enable-apis=s3,s3control,s3website,admin,sts,iam,notifications",
+			},
 		},
 		{
 			name: "enabled APIs set",
@@ -1774,7 +1912,7 @@ func Test_buildRGWConfigFlags(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := buildRGWConfigFlags(tt.args.objectStore); !reflect.DeepEqual(got, tt.want) {
+			if got := buildRGWConfigFlags(tt.args.objectStore, tt.args.cephVersion); !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("buildRGWConfigFlags() = %v, want %v", got, tt.want)
 			}
 		})
@@ -1784,6 +1922,7 @@ func Test_buildRGWConfigFlags(t *testing.T) {
 func Test_getRGWProbePathAndCode(t *testing.T) {
 	type args struct {
 		protocolSpec cephv1.ProtocolSpec
+		cephVersion  cephver.CephVersion
 	}
 	tests := []struct {
 		name        string
@@ -1792,7 +1931,43 @@ func Test_getRGWProbePathAndCode(t *testing.T) {
 		wantDisable bool
 	}{
 		{
-			name: "all apis enabled - return s3 probe",
+			name: "default Tentacle - return s3 probe",
+			args: args{
+				protocolSpec: cephv1.ProtocolSpec{},
+				cephVersion:  cephver.Tentacle,
+			},
+			wantPath:    "",
+			wantDisable: false,
+		},
+		{
+			name: "s3 disabled without swift section - disable probe",
+			args: args{
+				protocolSpec: cephv1.ProtocolSpec{
+					S3: &cephv1.S3Spec{
+						Enabled: new(false),
+					},
+				},
+				cephVersion: cephver.Tentacle,
+			},
+			wantPath:    "",
+			wantDisable: true,
+		},
+		{
+			name: "s3 disabled with swift section - return default swift probe",
+			args: args{
+				protocolSpec: cephv1.ProtocolSpec{
+					S3: &cephv1.S3Spec{
+						Enabled: new(false),
+					},
+					Swift: &cephv1.SwiftSpec{},
+				},
+				cephVersion: cephver.Tentacle,
+			},
+			wantPath:    "/swift/info",
+			wantDisable: false,
+		},
+		{
+			name: "empty enableAPIs with swift section - return s3 probe",
 			args: args{
 				protocolSpec: cephv1.ProtocolSpec{
 					EnableAPIs: []cephv1.ObjectStoreAPI{},
@@ -1885,7 +2060,7 @@ func Test_getRGWProbePathAndCode(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			gotPath, gotDisable := getRGWProbePath(tt.args.protocolSpec)
+			gotPath, gotDisable := getRGWProbePath(tt.args.protocolSpec, tt.args.cephVersion)
 			if gotPath != tt.wantPath {
 				t.Errorf("getRGWProbePath() gotPath = %v, want %v", gotPath, tt.wantPath)
 			}

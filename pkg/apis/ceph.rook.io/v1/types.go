@@ -2318,7 +2318,8 @@ type EndpointAddress struct {
 // ProtocolSpec represents a Ceph Object Store protocol specification
 type ProtocolSpec struct {
 	// Represents RGW 'rgw_enable_apis' config option. See: https://docs.ceph.com/en/reef/radosgw/config-ref/#confval-rgw_enable_apis
-	// If no value provided then all APIs will be enabled: s3, s3website, swift, swift_auth, admin, sts, iam, notifications
+	// If no value provided then the APIs that Ceph enables by default for the running release are enabled,
+	// except swift and swift_auth, which are enabled only when the swift section is set.
 	// If enabled APIs are set, all remaining APIs will be disabled.
 	// This option overrides S3.Enabled value.
 	// +optional
@@ -2330,7 +2331,7 @@ type ProtocolSpec struct {
 	// +nullable
 	S3 *S3Spec `json:"s3,omitempty"`
 
-	// The spec for Swift
+	// The spec for Swift. Setting it enables the swift and swift_auth APIs when enableAPIs is not set.
 	// +optional
 	// +nullable
 	Swift *SwiftSpec `json:"swift"`

@@ -11,6 +11,14 @@ Notes for the v1.22.0 release, including breaking changes and new features.
 
 ## Breaking Changes
 
+- A CephObjectStore no longer serves the `swift` and `swift_auth` APIs unless `spec.protocols.swift` is set or
+  `spec.protocols.enableAPIs` lists them, and `protocols.s3.enabled: false` no longer enables Swift on its own. A
+  store that uses Swift through neither setting must add one of them before upgrading. The RGW pods of stores that do
+  not set `enableAPIs` restart during the upgrade, because their arguments change.
+- Rook now always passes `--rgw-enable-apis` to RGW on the command line, which takes precedence over the Ceph config
+  database. An `rgw_enable_apis` value set through Ceph config (the CephObjectStore `gateway.rgwConfig` or
+  `gateway.rgwConfigFromSecret`, the CephCluster `cephConfig`, `ceph config set`, or the config-override ConfigMap) no
+  longer takes effect. Set `spec.protocols.enableAPIs` instead.
 
 ## Features
 

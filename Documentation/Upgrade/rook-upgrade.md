@@ -35,6 +35,28 @@ those releases.
     official releases. Builds from the master branch can have functionality changed or removed at any
     time without compatibility support and without prior notice.
 
+## Breaking changes in v1.22
+
+* A CephObjectStore no longer serves the `swift` and `swift_auth` APIs unless `spec.protocols.swift` is set or `spec.protocols.enableAPIs` lists them, because Rook no longer enables APIs a store does not use. Setting `spec.protocols.s3.enabled: false` no longer enables Swift on its own. A store that uses Swift must add one of these settings before upgrading, either the `swift` section:
+
+    ```yaml
+    spec:
+      protocols:
+        swift: {}
+    ```
+
+    or an explicit list of APIs, which enables only the APIs it lists:
+
+    ```yaml
+    spec:
+      protocols:
+        enableAPIs: ["s3", "s3website", "swift", "swift_auth", "admin", "sts", "iam", "notifications"]
+    ```
+
+    On Ceph Umbrella (v21) and later, also include `s3control` in the list, and on Ceph v22 and later also `s3vectors`, so as not to drop APIs that Ceph enables by default.
+
+* Rook now always passes `--rgw-enable-apis` to RGW on the command line, which takes precedence over the Ceph config database. An `rgw_enable_apis` value set through Ceph config (the CephObjectStore `gateway.rgwConfig` or `gateway.rgwConfigFromSecret`, the CephCluster `cephConfig`, `ceph config set`, or the config-override ConfigMap) no longer takes effect. Set `spec.protocols.enableAPIs` instead.
+
 ## Breaking changes in v1.21
 
 
