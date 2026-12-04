@@ -13,8 +13,8 @@ runs:
       run: |
         # Enable upterm only in the main Rook repo, where the USE_TMATE secret is set in the repo, or if the action is re-run
         if [ "$GITHUB_REPOSITORY_OWNER" = "rook" ] || [ "$GITHUB_RUN_ATTEMPT" -gt 1 ]; then
-          # upterm admits any client when the allowed user has no SSH keys, so start a session
-          # only if the user has at least one public key on GitHub.
+          # upterm refuses to start a session for a user with no SSH keys on GitHub (older
+          # releases admitted any client instead), so skip the session for such a user.
           keys="$RUNNER_TEMP/upterm-user.keys"
           if curl -fsSL --retry 3 -o "$keys" "https://github.com/${GITHUB_TRIGGERING_ACTOR}.keys" && [ -s "$keys" ]; then
             echo ENABLE_UPTERM=1 >> "$GITHUB_ENV"
@@ -27,10 +27,10 @@ runs:
       if: ${{ env.ENABLE_UPTERM }}
       # a debug session that fails to start must not fail the job it was meant to debug
       continue-on-error: true
-      uses: owenthereal/action-upterm@f26ebc11e22a09b8365f39d2cdafd06f63b42053 # v1.14.0
+      uses: owenthereal/action-upterm@6c2d60e09009f59cb4c45c88767c78701f14d121 # v2.8.1
       with:
         ## Pin the version of upterm used by the action:
-        upterm-version: v0.26.0
+        upterm-version: v0.41.1
         ## Only the user who started or re-ran the workflow may connect, with an SSH key from their GitHub account:
         limit-access-to-users: ${{ github.triggering_actor }}
         ## If no one connects within five minutes, shut down the server:
