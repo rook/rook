@@ -20,6 +20,7 @@ import errno
 import hmac
 import json
 import re
+import shlex
 import subprocess
 import sys
 from base64 import encodebytes as encodestring
@@ -52,6 +53,27 @@ except ModuleNotFoundError as noModErr:
 
 class ExecutionFailureException(Exception):
     pass
+
+
+def bash_quote(value):
+    """Quotes value for bash so that neither the shell nor a terminal showing it acts on it."""
+    value = str(value)
+    if all(c == "\n" or c.isprintable() for c in value):
+        return shlex.quote(value)
+    escaped = []
+    for c in value:
+        if c == "\\":
+            escaped.append("\\\\")
+        elif (c == "\n" or c.isprintable()) and c not in "'!":
+            escaped.append(c)
+        else:
+            # ' and ! are escaped too: a shell without $'...' support, or older bash
+            # history expansion, would otherwise end the quoting at a '.
+            # One escape per UTF-8 byte keeps the value independent of the shell's locale.
+            escaped.extend(
+                f"\\x{b:02x}" for b in c.encode("utf-8", errors="surrogatepass")
+            )
+    return "$'" + "".join(escaped) + "'"
 
 
 ################################################
@@ -1686,8 +1708,7 @@ class RadosJSON:
         self.validate_rados_namespace()
         self._excluded_keys.add("K8S_CLUSTER_NAME")
         self.get_cephfs_data_pool_details()
-        # double string needed for upstream exports of flags
-        self.out_map["ARGS"] = f'"{self.getFinalUsedArgs()}"'
+        self.out_map["ARGS"] = self.getFinalUsedArgs()
         self.out_map["CEPHX_KEY_GENERATION"] = generation
         self.out_map["NAMESPACE"] = self._arg_parser.namespace
         self.out_map["K8S_CLUSTER_NAME"] = self._arg_parser.k8s_cluster_name
@@ -1841,7 +1862,7 @@ class RadosJSON:
         shOutIO = StringIO()
         for k, v in self.out_map.items():
             if v and k not in self._excluded_keys:
-                shOutIO.write(f"export {k}={v}{LINESEP}")
+                shOutIO.write(f"export {k}={bash_quote(v)}{LINESEP}")
         shOut = shOutIO.getvalue()
         shOutIO.close()
         return shOut
@@ -1855,7 +1876,8 @@ class RadosJSON:
                 "name": "external-cluster-user-command",
                 "kind": "ConfigMap",
                 "data": {
-                    "args": self.out_map["ARGS"],
+                    # the JSON output has always carried args in double quotes
+                    "args": f'"{self.out_map["ARGS"]}"',
                 },
             },
             {

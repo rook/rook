@@ -12,12 +12,15 @@ limitations under the License.
 """
 
 import unittest
+from unittest import mock
 
 # This package is available since python 3.x and this is the unit test so backward compatibility will not be an issue.
 import importlib
 import sys
 import os
 import json
+import subprocess
+import tempfile
 
 file_path = os.path.dirname(__file__)
 sys.path.append(file_path)
@@ -63,6 +66,52 @@ class TestRadosJSON(unittest.TestCase):
             self.fail("Function should have thrown an Exception")
         except ext.ExecutionFailureException as err:
             print(f"Exception thrown successfully: {err}")
+
+    def test_shell_output_is_quoted(self):
+        values = {
+            "ARGS": "[Configurations]\nrbd-data-pool-name = abc\n",
+            "RBD_POOL_NAME": "pool$(touch subst)`touch backtick`",
+            "CEPHFS_FS_NAME": 'it\'s "quoted" $PATH \\ *',
+            "RGW_TLS_CERT": "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----",
+            "CEPHX_KEY_GENERATION": 1,
+            "CEPHFS_METADATA_POOL_NAME": "x\rtouch cr #\x1b[2K\u202e\u00e9'!$(touch esc)\x01a\\\r\n",
+            "CEPHFS_POOL_NAME": "lone\ud800surrogate",
+        }
+        self.rjObj.out_map = dict(values)
+        shell_out = self.rjObj.gen_shell_out(0)
+        self.assertTrue(all(c == "\n" or c.isprintable() for c in shell_out))
+        escaped = ext.bash_quote(values["CEPHFS_METADATA_POOL_NAME"])
+        self.assertTrue(escaped.startswith("$'") and escaped.endswith("'"))
+        self.assertNotRegex(escaped[2:-1], "['!]")
+        print_values = "".join(f'printf "%s\\0" "${k}"\n' for k in values)
+        with tempfile.TemporaryDirectory() as work_dir:
+            result = subprocess.run(
+                ["bash", "-c", shell_out + print_values],
+                stdin=subprocess.DEVNULL,
+                cwd=work_dir,
+                env={"PATH": os.environ["PATH"]},
+                capture_output=True,
+                check=True,
+            )
+            self.assertEqual(os.listdir(work_dir), [])
+        self.assertEqual(result.stderr, b"")
+        self.assertEqual(
+            result.stdout.decode("utf-8", errors="surrogatepass").split("\0")[:-1],
+            [str(v) for v in values.values()],
+        )
+
+    def test_args_raw_and_json_quoted(self):
+        rjObj = ext.RadosJSON(
+            ["--rbd-data-pool-name=abc", "--skip-monitoring-endpoint", "--format=json"]
+        )
+        rjObj.cluster = ext.DummyRados.Rados()
+        with mock.patch.object(ext.subprocess, "check_output", return_value=b""):
+            json_out = json.loads(rjObj.gen_json_out(0))
+        user_command = next(
+            i for i in json_out if i["name"] == "external-cluster-user-command"
+        )
+        self.assertEqual(rjObj.out_map["ARGS"], rjObj.getFinalUsedArgs())
+        self.assertEqual(user_command["data"]["args"], f'"{rjObj.getFinalUsedArgs()}"')
 
     def test_method_create_cephCSIKeyring_cephFSProvisioner(self):
         csiKeyring = self.rjObj.create_cephCSIKeyring_user(
