@@ -14656,7 +14656,8 @@ settings are ignored.</p>
 <td>
 <em>(Optional)</em>
 <p>Represents RGW &lsquo;rgw_enable_apis&rsquo; config option. See: <a href="https://docs.ceph.com/en/reef/radosgw/config-ref/#confval-rgw_enable_apis">https://docs.ceph.com/en/reef/radosgw/config-ref/#confval-rgw_enable_apis</a>
-If no value provided then all APIs will be enabled: s3, s3website, swift, swift_auth, admin, sts, iam, notifications
+If no value provided then the APIs that Ceph enables by default for the running release are enabled,
+except swift and swift_auth, which are enabled only when the swift section is set.
 If enabled APIs are set, all remaining APIs will be disabled.
 This option overrides S3.Enabled value.</p>
 </td>
@@ -14686,7 +14687,7 @@ SwiftSpec
 </td>
 <td>
 <em>(Optional)</em>
-<p>The spec for Swift</p>
+<p>The spec for Swift. Setting it enables the swift and swift_auth APIs when enableAPIs is not set.</p>
 </td>
 </tr>
 </tbody>
