@@ -2336,7 +2336,7 @@ type ProtocolSpec struct {
 	Swift *SwiftSpec `json:"swift"`
 }
 
-// +kubebuilder:validation:Enum=s3;s3website;swift;swift_auth;admin;sts;iam;notifications
+// +kubebuilder:validation:Enum=s3;s3control;s3website;swift;swift_auth;admin;sts;iam;notifications;s3vectors
 type ObjectStoreAPI string
 
 // S3Spec represents Ceph Object Store specification for the S3 API

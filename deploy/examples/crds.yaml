@@ -15797,6 +15797,7 @@ spec:
                       items:
                         enum:
                           - s3
+                          - s3control
                           - s3website
                           - swift
                           - swift_auth
@@ -15804,6 +15805,7 @@ spec:
                           - sts
                           - iam
                           - notifications
+                          - s3vectors
                         type: string
                       nullable: true
                       type: array
