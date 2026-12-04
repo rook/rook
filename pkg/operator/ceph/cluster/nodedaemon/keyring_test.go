@@ -39,7 +39,11 @@ const (
 
 func TestCephCrashCollectorKeyringCaps(t *testing.T) {
 	caps := cephCrashCollectorKeyringCaps()
-	assert.Equal(t, caps, []string{"mon", "allow profile crash", "mgr", "allow rw"})
+	assert.Equal(t, []string{"mon", "allow profile crash", "mgr", "allow profile crash, allow command 'crash prune'"}, caps)
+
+	keyringFile := fmt.Sprintf(crashKeyringTemplate, key)
+	assert.Contains(t, keyringFile, `caps mon = "allow profile crash"`)
+	assert.Contains(t, keyringFile, `caps mgr = "allow profile crash, allow command 'crash prune'"`)
 }
 
 func TestExporterKeyringCaps(t *testing.T) {
