@@ -54,7 +54,7 @@ kubectl create -f operator.yaml -f common-external.yaml -f cluster-external.yaml
     NAMESPACE=${NAMESPACE:="new-namespace"}
     ```
 
-4. Run the import script.
+4. Run the import script, which requires `jq`.
 
     !!! note
         If your Rook cluster nodes are running a kernel earlier than or equivalent to 5.4, remove
