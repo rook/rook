@@ -16,6 +16,8 @@ from unittest import mock
 
 # This package is available since python 3.x and this is the unit test so backward compatibility will not be an issue.
 import importlib
+import contextlib
+import io
 import sys
 import os
 import json
@@ -204,6 +206,30 @@ class TestRadosJSON(unittest.TestCase):
             self.fail("An Exception was expected to be thrown")
         except ext.ExecutionFailureException as err:
             print(f"Successfully thrown error: {err}")
+
+    def test_multi_data_pool_warning(self):
+        cmd_key = self.rjObj.cluster.cmd_names["fs ls"]
+        cmd_json_out = json.loads(self.rjObj.cluster.cmd_output_map[cmd_key])
+        cmd_json_out[0]["data_pools"].insert(0, "$(touch subst)\n`touch tick`")
+        cmd_json_out[0]["data_pools"].append("it's\rtouch cr #\x1b[1A$(touch esc)")
+        self.rjObj.cluster.cmd_output_map[cmd_key] = json.dumps(cmd_json_out)
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            self.rjObj.get_cephfs_data_pool_details()
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertIn("Multiple data pools detected", stderr.getvalue())
+        for pool in cmd_json_out[0]["data_pools"]:
+            self.assertIn(ext.bash_quote(pool), stderr.getvalue())
+        self.assertTrue(all(c == "\n" or c.isprintable() for c in stderr.getvalue()))
+        with tempfile.TemporaryDirectory() as work_dir:
+            subprocess.run(
+                ["bash", "-c", stderr.getvalue()],
+                stdin=subprocess.DEVNULL,
+                cwd=work_dir,
+                env={"PATH": os.environ["PATH"]},
+                capture_output=True,
+            )
+            self.assertEqual(os.listdir(work_dir), [])
 
     def test_valid_rgw_endpoint(self):
         self.rjObj._invalid_endpoint("10.10.212.133:8000")

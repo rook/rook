@@ -1247,10 +1247,13 @@ class RadosJSON:
             # if there are more than one 'data_pools' exist,
             # then warn the user that we are using the selected name
             if len(matching_json_out["data_pools"]) > 1:
+                # shell-quoted: printed above the output that gets pasted into a shell
+                pools = " ".join(bash_quote(x) for x in matching_json_out["data_pools"])
+                selected = bash_quote(self._arg_parser.cephfs_data_pool_name)
                 print(
-                    "WARNING: Multiple data pools detected: "
-                    f"{[str(x) for x in matching_json_out['data_pools']]}\n"
-                    f"Using the data-pool: '{self._arg_parser.cephfs_data_pool_name}'\n"
+                    f"WARNING: Multiple data pools detected: {pools}\n"
+                    f"Using the data-pool: {selected}\n",
+                    file=sys.stderr,
                 )
 
     def create_checkerKey(self, user, generation):
