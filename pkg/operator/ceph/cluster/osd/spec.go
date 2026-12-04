@@ -120,14 +120,17 @@ if [ "$ENCRYPTED" == "true" ] ; then
 	LOCKBOX_KEYRING_FILE="$OSD_DATA_DIR"/lockbox.keyring
 	LOCKBOX_USER=client.osd-lockbox."$OSD_UUID"
 
+	# mktemp creates the file readable only by its owner, and mv keeps that mode on the keyring,
+	# which is in a directory on the host
+	LOCKBOX_KEYRING_TMP="$(mktemp)"
 	if ! ceph --name client.admin auth get-or-create "$LOCKBOX_USER" \
 			mon 'allow command "config-key get" with key="dm-crypt/osd/'"$OSD_UUID"'/luks"' \
-			--keyring /etc/ceph/admin-keyring-store/keyring > /tmp/lockbox.keyring; then
+			--keyring /etc/ceph/admin-keyring-store/keyring > "$LOCKBOX_KEYRING_TMP"; then
 		echo "failed to get latest cephx lockbox key for OSD. continuing OSD startup using on-disk key" >/dev/stderr
 		# allowing OSD to attempt to start could avoid full OSD outage due to mon/system issues
 	else
 		echo "got latest cephx lockbox key for OSD successfully. updating on-disk key" >/dev/stderr
-		mv /tmp/lockbox.keyring "$LOCKBOX_KEYRING_FILE"
+		mv "$LOCKBOX_KEYRING_TMP" "$LOCKBOX_KEYRING_FILE"
 	fi
 fi
 
@@ -1570,16 +1573,22 @@ set -o xtrace
 OSD_ID="` + osdID + `"
 KEYRING_FILE=/var/lib/ceph/osd/ceph-"${OSD_ID}"/keyring
 
-# If this fails, it still writes to redirected file, so use temp file
+# If this fails, it still writes to redirected file, so use temp file. mktemp creates it readable
+# only by its owner, and mv keeps that mode on the keyring, which is in a directory on the host.
+KEYRING_TMP="$(mktemp)"
 if ! ceph --name client.admin auth get-or-create osd."${OSD_ID}" \
 		mon 'allow profile osd' mgr 'allow profile osd' osd 'allow *' \
-		--keyring /etc/ceph/admin-keyring-store/keyring > /tmp/keyring; then
+		--keyring /etc/ceph/admin-keyring-store/keyring > "$KEYRING_TMP"; then
 	echo "failed to get latest cephx key for OSD. continuing OSD startup using on-disk key" >/dev/stderr
 	exit 0
 fi
 
 echo "got latest cephx key for OSD successfully. updating on-disk key" >/dev/stderr
-mv /tmp/keyring "$KEYRING_FILE"
+# the OSD reads the keyring after dropping to the ceph user, and nothing after this container
+# chowns the directory of an OSD on a host. Chown the temp file rather than the keyring: the
+# directory belongs to ceph, so a link put in place of the keyring would redirect the chown.
+chown ceph:ceph "$KEYRING_TMP"
+mv "$KEYRING_TMP" "$KEYRING_FILE"
 `
 	// ^ (above) Continue on failure here. Getting latest key can fail due to system issues that
 	// blocking here could make worse. Key rotation is rare, so on-disk key is likely good. If not,
