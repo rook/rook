@@ -393,6 +393,12 @@ func Create(t *testing.T, k8sh *utils.K8sHelper, installer *installer.CephInstal
 		func(d *appsv1.Deployment) bool { return d.Status.ReadyReplicas == cfg.Instances },
 		7*time.Minute, "rgw gateways for %q did not all become ready", storeName)
 
+	// INSTRUMENTATION, NOT FOR MERGE: rook issue 18226 asks whether the rgw
+	// restart seen in CI is the thread-pool abort reproduced locally. The
+	// teardown check that reports the restart runs after the store is deleted,
+	// so this reads the evidence here, while the pods still exist.
+	reportRgwRestarts(ctx, t, k8sh, ns, storeName)
+
 	{
 		_, err := k8sh.Clientset.CoreV1().Services(ns).Create(ctx, svc, metav1.CreateOptions{})
 		require.NoError(t, err)
@@ -459,4 +465,45 @@ func Create(t *testing.T, k8sh *utils.K8sHelper, installer *installer.CephInstal
 	}
 
 	return s
+}
+
+// reportRgwRestarts logs why each of a store's rgw containers restarted, if any
+// did. INSTRUMENTATION, NOT FOR MERGE — see rook issue 18226.
+func reportRgwRestarts(ctx context.Context, t *testing.T, k8sh *utils.K8sHelper, ns, storeName string) {
+	t.Helper()
+
+	pods, err := k8sh.Clientset.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{
+		LabelSelector: "app=rook-ceph-rgw,rook_object_store=" + storeName,
+	})
+	if err != nil {
+		t.Logf("18226: listing rgw pods for %q failed: %v", storeName, err)
+		return
+	}
+	t.Logf("18226: store %q has %d rgw pod(s)", storeName, len(pods.Items))
+
+	for i := range pods.Items {
+		pod := pods.Items[i]
+		for _, cs := range pod.Status.ContainerStatuses {
+			if cs.Name != "rgw" {
+				continue
+			}
+			t.Logf("18226: pod %s rgw restartCount=%d", pod.Name, cs.RestartCount)
+			if term := cs.LastTerminationState.Terminated; term != nil {
+				t.Logf("18226: pod %s rgw last termination exitCode=%d signal=%d reason=%q started=%s finished=%s",
+					pod.Name, term.ExitCode, term.Signal, term.Reason,
+					term.StartedAt.String(), term.FinishedAt.String())
+			}
+			if cs.RestartCount == 0 {
+				continue
+			}
+			raw, err := k8sh.Clientset.CoreV1().Pods(ns).
+				GetLogs(pod.Name, &corev1.PodLogOptions{Container: "rgw", Previous: true}).
+				Do(ctx).Raw()
+			if err != nil {
+				t.Logf("18226: pod %s previous rgw log unavailable: %v", pod.Name, err)
+				continue
+			}
+			t.Logf("18226: pod %s previous rgw log:\n%s", pod.Name, string(raw))
+		}
+	}
 }
