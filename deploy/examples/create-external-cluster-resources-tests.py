@@ -178,6 +178,395 @@ class TestRadosJSON(unittest.TestCase):
         self.rjObj._arg_parser.rgw_pool_prefix = "default"
         self.rjObj.main()
 
+    def upgrade_csi_user(self, flags, user, existing_caps, generation=0):
+        """
+        Runs upgrade_user_permissions for a user holding existing_caps and returns the
+        caps it sets. The 'auth caps' commands it sends are left in self.auth_caps_cmds,
+        so a test can check that a failed upgrade sent none.
+        """
+        self.rjObj = ext.RadosJSON(
+            ["--upgrade", f"--run-as-user={user}", "--format=json"] + flags
+        )
+        # tests call this many times, and leaving every real connection open
+        # exhausts the toolbox's threads
+        self.rjObj.shutdown()
+        self.rjObj.cluster = ext.DummyRados.Rados()
+        self.rjObj.cluster.cmd_output_map[
+            json.dumps(
+                {"entity": user, "format": "json", "prefix": "auth get"},
+                sort_keys=True,
+            )
+        ] = json.dumps(
+            [
+                {
+                    "entity": user,
+                    "key": "AQDFkbNeft5bFRAATndLNUSEKruozxiZi3lrdA==",
+                    "caps": existing_caps,
+                }
+            ]
+        )
+        self.auth_caps_cmds = []
+        dummy_mon_command = self.rjObj.cluster.mon_command
+
+        def mon_command(cmd, out):
+            json_cmd = json.loads(cmd)
+            if json_cmd["prefix"] == "auth caps":
+                self.auth_caps_cmds.append(json_cmd)
+                return 0, "", ""
+            return dummy_mon_command(cmd, out)
+
+        self.rjObj.cluster.mon_command = mon_command
+        self.rjObj.upgrade_user_permissions(user, generation)
+        self.assertEqual(len(self.auth_caps_cmds), 1)
+        self.assertEqual(self.auth_caps_cmds[0]["entity"], user)
+        caps = self.auth_caps_cmds[0]["caps"]
+        return dict(zip(caps[0::2], caps[1::2]))
+
+    def test_is_restricted_csi_user(self):
+        for user in [
+            "client.csi-rbd-node-rookstorage-replicapool",
+            "client.csi-rbd-node-rookstorage-replicapool.1",
+            "client.csi-rbd-provisioner-rookstorage-replicapool-ns1",
+            "client.csi-cephfs-node-rookstorage",
+            "client.csi-cephfs-provisioner-rookstorage-myfs.12",
+        ]:
+            self.assertTrue(ext.RadosJSON.is_restricted_csi_user(user), user)
+        for user in [
+            "client.csi-rbd-node",
+            "client.csi-rbd-node.1",
+            "client.csi-rbd-provisioner",
+            "client.csi-cephfs-node.3",
+            "client.csi-cephfs-provisioner",
+            "client.csi-rbd-node-",
+            "client.csi-rbd-node-.1",
+            "client.csi-rbd-nodes",
+            "client.healthchecker",
+            "client.healthchecker-rookstorage",
+            "client.admin",
+        ]:
+            self.assertFalse(ext.RadosJSON.is_restricted_csi_user(user), user)
+
+    def test_upgrade_restricted_rbd_node_resets_osd(self):
+        flags = ["--rbd-data-pool-name=replicapool", "--k8s-cluster-name=rookstorage"]
+        caps = self.upgrade_csi_user(
+            flags,
+            "client.csi-rbd-node-rookstorage-replicapool",
+            {
+                "mon": "profile rbd",
+                "osd": "profile rbd pool=replicapool, profile rbd",
+            },
+        )
+        self.assertEqual(caps["osd"], "profile rbd pool=replicapool")
+        self.assertEqual(caps["mon"], "profile rbd, allow command 'osd blocklist'")
+
+        # the user's own generation suffix names it, not the run-wide generation
+        for user, generation in [
+            ("client.csi-rbd-node-rookstorage-replicapool", 2),
+            ("client.csi-rbd-node-rookstorage-replicapool.2", 0),
+        ]:
+            caps = self.upgrade_csi_user(
+                flags,
+                user,
+                {"mon": "profile rbd", "osd": "profile rbd"},
+                generation,
+            )
+            self.assertEqual(caps["osd"], "profile rbd pool=replicapool")
+
+    def test_upgrade_restricted_rbd_provisioner(self):
+        flags = ["--rbd-data-pool-name=replicapool", "--k8s-cluster-name=rookstorage"]
+        caps = self.upgrade_csi_user(
+            flags,
+            "client.csi-rbd-provisioner-rookstorage-replicapool",
+            {
+                "mon": "profile rbd",
+                "mgr": "allow rw",
+                "osd": "profile rbd pool=replicapool, profile rbd",
+            },
+        )
+        self.assertEqual(caps["osd"], "profile rbd pool=replicapool")
+        self.assertEqual(caps["mon"], "profile rbd, allow command 'osd blocklist'")
+
+        caps = self.upgrade_csi_user(
+            flags + ["--rados-namespace=ns1"],
+            "client.csi-rbd-provisioner-rookstorage-replicapool-ns1",
+            {
+                "mon": "profile rbd",
+                "mgr": "allow rw",
+                "osd": "profile rbd pool=replicapool namespace=ns1, profile rbd",
+            },
+        )
+        self.assertEqual(caps["osd"], "profile rbd pool=replicapool namespace=ns1")
+
+    def test_upgrade_restricted_cephfs_users(self):
+        cases = [
+            (
+                "client.csi-cephfs-node-rookstorage-myfs",
+                ["--cephfs-filesystem-name=myfs"],
+                "allow rw tag cephfs *=myfs, allow rw tag cephfs *=*",
+                "allow rw tag cephfs *=myfs",
+            ),
+            (
+                "client.csi-cephfs-node-rookstorage",
+                [],
+                "allow rw tag cephfs *=*",
+                "allow rw tag cephfs *=*",
+            ),
+            (
+                "client.csi-cephfs-provisioner-rookstorage-myfs",
+                ["--cephfs-filesystem-name=myfs"],
+                "allow rw tag cephfs metadata=myfs, allow rw tag cephfs metadata=*",
+                "allow rw tag cephfs metadata=myfs",
+            ),
+            (
+                "client.csi-cephfs-provisioner-rookstorage",
+                [],
+                "allow rw tag cephfs metadata=*",
+                "allow rw tag cephfs metadata=*",
+            ),
+        ]
+        for user, fs_flags, existing_osd, want_osd in cases:
+            caps = self.upgrade_csi_user(
+                ["--k8s-cluster-name=rookstorage"] + fs_flags,
+                user,
+                {
+                    "mon": "allow r",
+                    "mgr": "allow rw",
+                    "osd": existing_osd,
+                    "mds": "allow r",
+                },
+            )
+            self.assertEqual(caps["osd"], want_osd, user)
+            self.assertEqual(
+                caps["mon"], "allow r, allow command 'osd blocklist'", user
+            )
+            self.assertTrue(caps["mds"].startswith("allow r, "), user)
+
+    def test_upgrade_restricted_user_with_mismatched_flags(self):
+        user = "client.csi-rbd-node-rookstorage-replicapool"
+        existing_caps = {"mon": "profile rbd", "osd": "profile rbd pool=replicapool"}
+        for flags, rebuilt in [
+            (
+                ["--rbd-data-pool-name=otherpool", "--k8s-cluster-name=rookstorage"],
+                "client.csi-rbd-node-rookstorage-otherpool",
+            ),
+            (
+                ["--rbd-data-pool-name=replicapool", "--k8s-cluster-name=othercluster"],
+                "client.csi-rbd-node-othercluster-replicapool",
+            ),
+        ]:
+            with self.assertRaises(ext.ExecutionFailureException) as ctx:
+                self.upgrade_csi_user(flags, user, existing_caps)
+            self.assertIn(f"'{rebuilt}'", str(ctx.exception))
+            self.assertIn(f"'{user}'", str(ctx.exception))
+            self.assertEqual(self.auth_caps_cmds, [])
+
+        # a single filesystem names the user even when it was created without the flag
+        user = "client.csi-cephfs-node-rookstorage-myfs"
+        with self.assertRaises(ext.ExecutionFailureException) as ctx:
+            self.upgrade_csi_user(
+                ["--k8s-cluster-name=rookstorage"],
+                user,
+                {"mon": "allow r", "osd": "allow rw tag cephfs *=myfs"},
+            )
+        self.assertIn("'client.csi-cephfs-node-rookstorage'", str(ctx.exception))
+        self.assertIn("Pass --cephfs-filesystem-name", str(ctx.exception))
+        self.assertEqual(self.auth_caps_cmds, [])
+
+        user = "client.csi-cephfs-node-rookstorage"
+        with self.assertRaises(ext.ExecutionFailureException) as ctx:
+            self.upgrade_csi_user(
+                ["--k8s-cluster-name=rookstorage", "--cephfs-filesystem-name=myfs"],
+                user,
+                {"mon": "allow r", "osd": "allow rw tag cephfs *=*"},
+            )
+        self.assertIn("'client.csi-cephfs-node-rookstorage-myfs'", str(ctx.exception))
+        self.assertIn(
+            "created without --cephfs-filesystem-name, so drop it", str(ctx.exception)
+        )
+        self.assertNotIn("Pass --cephfs-filesystem-name", str(ctx.exception))
+        self.assertEqual(self.auth_caps_cmds, [])
+
+    def test_upgrade_restricted_user_keeps_grants_it_cannot_rebuild(self):
+        cases = [
+            (
+                "EC metadata pool added by hand",
+                [
+                    "--rbd-data-pool-name=ecdata",
+                    "--rbd-metadata-ec-pool-name=ecmeta",
+                    "--k8s-cluster-name=rookstorage",
+                ],
+                "client.csi-rbd-node-rookstorage-ecdata",
+                "profile rbd pool=ecdata, profile rbd pool=ecmeta",
+                ["profile rbd pool=ecmeta"],
+            ),
+            (
+                "mistyped pool behind an alias",
+                [
+                    "--rbd-data-pool-name=tenantb.rbd",
+                    "--alias-rbd-data-pool-name=tenanta",
+                    "--k8s-cluster-name=rookstorage",
+                ],
+                "client.csi-rbd-node-rookstorage-tenanta",
+                "profile rbd pool=tenanta.rbd",
+                ["profile rbd pool=tenanta.rbd"],
+            ),
+            (
+                "namespace in the name, pool-wide grant",
+                [
+                    "--rbd-data-pool-name=replicapool",
+                    "--rados-namespace=radosnamespace",
+                    "--k8s-cluster-name=rookstorage",
+                ],
+                "client.csi-rbd-node-rookstorage-replicapool-radosnamespace",
+                "profile rbd pool=replicapool",
+                ["profile rbd pool=replicapool"],
+            ),
+            (
+                "filesystem read as part of the cluster name",
+                ["--k8s-cluster-name=rookstorage-myfs"],
+                "client.csi-cephfs-node-rookstorage-myfs",
+                "allow rw tag cephfs *=myfs",
+                ["allow rw tag cephfs *=myfs"],
+            ),
+        ]
+        for name, flags, user, existing_osd, dropped in cases:
+            with self.assertRaises(ext.ExecutionFailureException, msg=name) as ctx:
+                self.upgrade_csi_user(
+                    flags, user, {"mon": "allow r", "osd": existing_osd}
+                )
+            for grant in dropped:
+                self.assertIn(f"'{grant}'", str(ctx.exception), name)
+            self.assertIn("ceph auth caps", str(ctx.exception), name)
+            self.assertEqual(self.auth_caps_cmds, [], name)
+            self.assertIs(self.rjObj._arg_parser.restricted_auth_permission, False)
+
+    def test_upgrade_restricted_user_repairs_widened_osd(self):
+        for flags, user, existing_osd, want_osd in [
+            (
+                [
+                    "--rbd-data-pool-name=replicapool",
+                    "--rados-namespace=ns1",
+                    "--k8s-cluster-name=rookstorage",
+                ],
+                "client.csi-rbd-provisioner-rookstorage-replicapool-ns1",
+                "profile rbd, profile rbd pool=replicapool namespace=ns1, profile rbd",
+                "profile rbd pool=replicapool namespace=ns1",
+            ),
+            (
+                ["--k8s-cluster-name=rookstorage", "--cephfs-filesystem-name=myfs"],
+                "client.csi-cephfs-provisioner-rookstorage-myfs",
+                "allow rw tag cephfs metadata=*, allow rw tag cephfs metadata=myfs",
+                "allow rw tag cephfs metadata=myfs",
+            ),
+        ]:
+            caps = self.upgrade_csi_user(
+                flags, user, {"mon": "allow r", "osd": existing_osd}
+            )
+            self.assertEqual(caps["osd"], want_osd, user)
+
+    def test_upgrade_legacy_restricted_cephfs_node(self):
+        flags = ["--k8s-cluster-name=rookstorage", "--cephfs-filesystem-name=myfs"]
+        user = "client.csi-cephfs-node-rookstorage-myfs"
+        for existing_osd in [
+            "allow rw tag cephfs data=myfs",
+            "allow rw tag cephfs data=myfs, allow rw tag cephfs *=*",
+        ]:
+            caps = self.upgrade_csi_user(
+                flags, user, {"mon": "allow r", "osd": existing_osd}
+            )
+            self.assertEqual(caps["osd"], "allow rw tag cephfs *=myfs", existing_osd)
+
+        with self.assertRaises(ext.ExecutionFailureException) as ctx:
+            self.upgrade_csi_user(
+                flags,
+                user,
+                {
+                    "mon": "allow r",
+                    "osd": "allow rw tag cephfs data=myfs, allow rw tag cephfs data=otherfs",
+                },
+            )
+        self.assertIn("'allow rw tag cephfs data=otherfs'", str(ctx.exception))
+        self.assertNotIn("'allow rw tag cephfs data=myfs'", str(ctx.exception))
+        self.assertEqual(self.auth_caps_cmds, [])
+
+        # only the node user ever held the legacy grant
+        with self.assertRaises(ext.ExecutionFailureException) as ctx:
+            self.upgrade_csi_user(
+                flags,
+                "client.csi-cephfs-provisioner-rookstorage-myfs",
+                {"mon": "allow r", "osd": "allow rw tag cephfs data=myfs"},
+            )
+        self.assertIn("'allow rw tag cephfs data=myfs'", str(ctx.exception))
+        self.assertEqual(self.auth_caps_cmds, [])
+
+    def test_upgrade_restricted_user_named_with_trailing_number(self):
+        flags = ["--rbd-data-pool-name=replicapool", "--k8s-cluster-name=rookstorage"]
+        existing_caps = {
+            "mon": "profile rbd",
+            "osd": "profile rbd pool=replicapool namespace=team.2, profile rbd",
+        }
+        for user in [
+            "client.csi-rbd-node-rookstorage-replicapool-team.2",
+            "client.csi-rbd-node-rookstorage-replicapool-team.2.1",
+        ]:
+            caps = self.upgrade_csi_user(
+                flags + ["--rados-namespace=team.2"], user, existing_caps
+            )
+            self.assertEqual(
+                caps["osd"], "profile rbd pool=replicapool namespace=team.2", user
+            )
+
+        caps = self.upgrade_csi_user(
+            flags,
+            "client.csi-rbd-node-rookstorage-replicapool.1",
+            {"mon": "profile rbd", "osd": "profile rbd pool=replicapool, profile rbd"},
+        )
+        self.assertEqual(caps["osd"], "profile rbd pool=replicapool")
+
+    def test_upgrade_default_csi_users_append(self):
+        for user, generation in [
+            ("client.csi-rbd-node", 0),
+            ("client.csi-rbd-node", 2),
+            ("client.csi-rbd-node.2", 2),
+        ]:
+            caps = self.upgrade_csi_user(
+                [],
+                user,
+                {"mon": "profile rbd", "osd": "allow r pool=foo"},
+                generation,
+            )
+            self.assertEqual(caps["osd"], "allow r pool=foo, profile rbd", user)
+            self.assertEqual(
+                caps["mon"], "profile rbd, allow command 'osd blocklist'", user
+            )
+
+    def test_upgrade_restores_restricted_auth_permission(self):
+        user = "client.csi-rbd-node-rookstorage-replicapool"
+        existing_caps = {"mon": "profile rbd", "osd": "profile rbd pool=replicapool"}
+        flags = ["--rbd-data-pool-name=replicapool", "--k8s-cluster-name=rookstorage"]
+        self.upgrade_csi_user(flags, user, existing_caps)
+        self.assertIs(self.rjObj._arg_parser.restricted_auth_permission, False)
+
+        self.upgrade_csi_user(
+            flags + ["--restricted-auth-permission=true"], user, existing_caps
+        )
+        self.assertEqual(self.rjObj._arg_parser.restricted_auth_permission, "true")
+
+        # missing --rbd-data-pool-name makes the restricted caps builder raise
+        with self.assertRaises(ext.ExecutionFailureException):
+            self.upgrade_csi_user(
+                ["--k8s-cluster-name=rookstorage"], user, existing_caps
+            )
+        self.assertIs(self.rjObj._arg_parser.restricted_auth_permission, False)
+
+        with self.assertRaises(ext.ExecutionFailureException):
+            self.upgrade_csi_user(
+                ["--rbd-data-pool-name=otherpool", "--k8s-cluster-name=rookstorage"],
+                user,
+                existing_caps,
+            )
+        self.assertIs(self.rjObj._arg_parser.restricted_auth_permission, False)
+
     def test_monitoring_endpoint_validation(self):
         self.rjObj = ext.RadosJSON(["--rbd-data-pool-name=abc", "--format=json"])
         self.rjObj.cluster = ext.DummyRados.Rados()
