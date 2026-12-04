@@ -2059,7 +2059,7 @@ type ObjectSharedPoolsSpec struct {
 	// +optional
 	DataPoolName string `json:"dataPoolName,omitempty"`
 
-	// Whether the RADOS namespaces should be preserved on deletion of the object store
+	// NOT IMPLEMENTED: This setting has no effect. See https://github.com/rook/rook/issues/13921.
 	// +optional
 	PreserveRadosNamespaceDataOnDelete bool `json:"preserveRadosNamespaceDataOnDelete"`
 
@@ -2391,7 +2391,7 @@ type KeystoneSpec struct {
 	// +optional
 	// +nullable
 	TokenCacheSize *int `json:"tokenCacheSize,omitempty"`
-	// The number of seconds between token revocation checks.
+	// NOT IMPLEMENTED: This setting has no effect.
 	// +optional
 	// +nullable
 	RevocationInterval *int `json:"revocationInterval,omitempty"`
@@ -3117,10 +3117,10 @@ type NotificationFilterSpec struct {
 	// Filters based on the object's key
 	// +optional
 	KeyFilters []NotificationKeyFilterRule `json:"keyFilters,omitempty"`
-	// Filters based on the object's metadata
+	// NOT IMPLEMENTED: This setting has no effect. See https://github.com/rook/rook/issues/18360.
 	// +optional
 	MetadataFilters []NotificationFilterRule `json:"metadataFilters,omitempty"`
-	// Filters based on the object's tags
+	// NOT IMPLEMENTED: This setting has no effect. See https://github.com/rook/rook/issues/18360.
 	// +optional
 	TagFilters []NotificationFilterRule `json:"tagFilters,omitempty"`
 }
@@ -3767,7 +3767,7 @@ type DisruptionManagementSpec struct {
 	// +optional
 	OSDMaintenanceTimeout time.Duration `json:"osdMaintenanceTimeout,omitempty"`
 
-	// DEPRECATED: PGHealthCheckTimeout is no longer implemented
+	// NOT IMPLEMENTED: This setting has no effect.
 	// +optional
 	PGHealthCheckTimeout time.Duration `json:"pgHealthCheckTimeout,omitempty"`
 
@@ -3776,11 +3776,11 @@ type DisruptionManagementSpec struct {
 	// +optional
 	PGHealthyRegex string `json:"pgHealthyRegex,omitempty"`
 
-	// Deprecated. This enables management of machinedisruptionbudgets.
+	// NOT IMPLEMENTED: This setting has no effect.
 	// +optional
 	ManageMachineDisruptionBudgets bool `json:"manageMachineDisruptionBudgets,omitempty"`
 
-	// Deprecated. Namespace to look for MDBs by the machineDisruptionBudgetController
+	// NOT IMPLEMENTED: This setting has no effect.
 	// +optional
 	MachineDisruptionBudgetNamespace string `json:"machineDisruptionBudgetNamespace,omitempty"`
 }
@@ -4191,7 +4191,7 @@ type Selection struct {
 	// +nullable
 	// +optional
 	Devices []Device `json:"devices,omitempty"`
-	// PersistentVolumeClaims to use as storage
+	// NOT IMPLEMENTED: This setting has no effect. Use storageClassDeviceSets[].volumeClaimTemplates to back OSDs with PVCs.
 	// +optional
 	VolumeClaimTemplates []VolumeClaimTemplate `json:"volumeClaimTemplates,omitempty"`
 }
@@ -4260,7 +4260,7 @@ type StorageClassDeviceSet struct {
 	// +nullable
 	// +optional
 	PreparePlacement *Placement `json:"preparePlacement,omitempty"` // Placement constraints for the device preparation
-	// Provider-specific device configuration
+	// NOT IMPLEMENTED: This setting has no effect.
 	// +kubebuilder:pruning:PreserveUnknownFields
 	// +nullable
 	// +optional
