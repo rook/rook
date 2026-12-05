@@ -4733,6 +4733,11 @@ func (in *ObjectStoreUserSpec) DeepCopyInto(out *ObjectStoreUserSpec) {
 	}
 	out.AccountRef = in.AccountRef
 	in.SecretTemplate.DeepCopyInto(&out.SecretTemplate)
+	if in.PurgeDataOnDelete != nil {
+		in, out := &in.PurgeDataOnDelete, &out.PurgeDataOnDelete
+		*out = new(bool)
+		**out = **in
+	}
 	return
 }
 

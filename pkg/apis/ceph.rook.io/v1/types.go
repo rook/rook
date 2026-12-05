@@ -2603,6 +2603,12 @@ type ObjectStoreUserSpec struct {
 	// +optional
 	// +kubebuilder:validation:XValidation:rule="!has(self.labels) || self.labels.all(k, !(k in ['app', 'user', 'rook_cluster', 'rook_object_store']))",message="label keys app, user, rook_cluster and rook_object_store are reserved by Rook"
 	SecretTemplate SecretTemplate `json:"secretTemplate,omitzero"`
+	// PurgeDataOnDelete controls whether the user's buckets and their objects
+	// are permanently deleted from the object store when this CR is deleted,
+	// equivalent to `radosgw-admin user rm --purge-data`. Defaults to false so
+	// that deleting a CR does not destroy data unless explicitly requested.
+	// +optional
+	PurgeDataOnDelete *bool `json:"purgeDataOnDelete,omitempty"`
 }
 
 // SecretTemplate defines labels and annotations to add to a Secret that Rook

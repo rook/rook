@@ -100,6 +100,9 @@ spec:
     * `annotations`: 1 to 32 annotations, at most 256 KiB in total, the limit Kubernetes sets for a Secret's
         annotations. The key `cephx-keyring`, and keys with a `rook.io` or `*.rook.io` prefix, are reserved by Rook
         and rejected.
+* `purgeDataOnDelete`: When `true`, deleting the `CephObjectStoreUser` permanently deletes all buckets and objects
+    owned by the user from the object store (equivalent to `radosgw-admin user rm --purge-data`). Defaults to `false`,
+    in which case RGW refuses to delete a user that still owns buckets so that data is not silently destroyed.
 
 !!! warning
     Anyone who can create or edit a CephObjectStoreUser can use `secretTemplate` to hand the user's credentials to any

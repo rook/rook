@@ -2308,6 +2308,21 @@ The labels app, user, rook_cluster and rook_object_store, which Rook
 sets on this Secret, are reserved.</p>
 </td>
 </tr>
+<tr>
+<td>
+<code>purgeDataOnDelete</code><br/>
+<em>
+bool
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>PurgeDataOnDelete controls whether the user&rsquo;s buckets and their objects
+are permanently deleted from the object store when this CR is deleted,
+equivalent to <code>radosgw-admin user rm --purge-data</code>. Defaults to false so
+that deleting a CR does not destroy data unless explicitly requested.</p>
+</td>
+</tr>
 </table>
 </td>
 </tr>
@@ -13374,6 +13389,21 @@ tool that copies Secrets into other namespaces. Anyone who can edit this
 CephObjectStoreUser can use it to hand the credentials to such a tool.
 The labels app, user, rook_cluster and rook_object_store, which Rook
 sets on this Secret, are reserved.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>purgeDataOnDelete</code><br/>
+<em>
+bool
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>PurgeDataOnDelete controls whether the user&rsquo;s buckets and their objects
+are permanently deleted from the object store when this CR is deleted,
+equivalent to <code>radosgw-admin user rm --purge-data</code>. Defaults to false so
+that deleting a CR does not destroy data unless explicitly requested.</p>
 </td>
 </tr>
 </tbody>
