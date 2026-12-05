@@ -8,6 +8,8 @@ Rook supports the creation of bucket notifications via two custom resources:
 See the Ceph documentation for detailed information: [Bucket Notifications - Ceph Object Gateway - Ceph Documentation](https://docs.ceph.com/en/latest/radosgw/notifications/).
 * a `CephBucketTopic` is custom resource which represents a bucket notification topic and is described by a CRD shown below. A bucket notification topic represents an endpoint (or a "topic" inside this endpoint) to which bucket notifications could be sent.
 
+Creating, editing or deleting CephBucketNotifications, CephBucketTopics and ObjectBucketClaims is an administrative operation: grant it only to trusted administrators. See [Admin Access](../../Getting-Started/Prerequisites/prerequisites.md#admin-access).
+
 ## Notifications
 
 A CephBucketNotification defines what bucket actions trigger the notification and which topic to send notifications to. A CephBucketNotification may also define a filter, based on the object's name and other object attributes. Notifications can be associated with buckets created via ObjectBucketClaims by adding labels to an ObjectBucketClaim with the following format:
