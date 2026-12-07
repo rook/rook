@@ -303,6 +303,11 @@ func (r *ReconcileCephBlockPool) reconcile(request reconcile.Request) (reconcile
 		return reconcile.Result{}, *cephBlockPool, nil
 	}
 
+	// Scan all pools to populate deviceClass cache before validation
+	if _, err := ClusterUsesDeviceClasses(r.opManagerContext, r.client, clusterInfo); err != nil {
+		return opcontroller.ImmediateRetryResult, *cephBlockPool, errors.Wrap(err, "failed to scan device classes")
+	}
+
 	// validate the pool settings
 	if err := validatePool(r.context, clusterInfo, &cephCluster.Spec, cephBlockPool); err != nil {
 		if strings.Contains(err.Error(), opcontroller.UninitializedCephConfigError) {

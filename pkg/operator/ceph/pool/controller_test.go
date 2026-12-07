@@ -340,7 +340,8 @@ func TestCephBlockPoolController(t *testing.T) {
 
 	// Register operator types with the runtime scheme.
 	s := scheme.Scheme
-	s.AddKnownTypes(cephv1.SchemeGroupVersion, pool, &cephv1.CephClusterList{})
+	s.AddKnownTypes(cephv1.SchemeGroupVersion, pool, &cephv1.CephClusterList{},
+		&cephv1.CephFilesystemList{}, &cephv1.CephObjectStoreList{}, &cephv1.CephObjectZoneList{})
 
 	// Create a fake client to mock API calls.
 	cl := fake.NewClientBuilder().WithRuntimeObjects(object...).Build()
@@ -658,6 +659,9 @@ func TestDeletionBlocked(t *testing.T) {
 		&cephv1.CephBlockPoolRadosNamespaceList{},
 		&cephv1.CephBlockPool{},
 		&cephv1.CephBlockPoolRadosNamespace{},
+		&cephv1.CephFilesystemList{},
+		&cephv1.CephObjectStoreList{},
+		&cephv1.CephObjectZoneList{},
 	)
 	blockImageCount := 0
 	rnsImageCount := 0
@@ -795,6 +799,11 @@ func TestIsAnyRadosNamespaceMirrored(t *testing.T) {
 	object := []runtime.Object{}
 	// Register operator types with the runtime scheme.
 	s := scheme.Scheme
+	s.AddKnownTypes(cephv1.SchemeGroupVersion,
+		&cephv1.CephFilesystemList{},
+		&cephv1.CephObjectStoreList{},
+		&cephv1.CephObjectZoneList{},
+	)
 	cl := fake.NewClientBuilder().WithScheme(s).WithRuntimeObjects(object...).Build()
 	executor := &exectest.MockExecutor{}
 	c := &clusterd.Context{
@@ -1160,9 +1169,14 @@ func TestMirrorPeerKeyRotationStatus(t *testing.T) {
 	s.AddKnownTypes(cephv1.SchemeGroupVersion, &cephv1.CephBlockPool{})
 	s.AddKnownTypes(cephv1.SchemeGroupVersion, &cephv1.CephCluster{}, &cephv1.CephClusterList{})
 	s.AddKnownTypes(cephv1.SchemeGroupVersion, &cephv1.CephBlockPoolList{})
+	s.AddKnownTypes(cephv1.SchemeGroupVersion,
+		&cephv1.CephFilesystemList{},
+		&cephv1.CephObjectStoreList{},
+		&cephv1.CephObjectZoneList{},
+	)
 
 	// Create a fake client to mock API calls.
-	cl := fake.NewClientBuilder().WithRuntimeObjects(object...).Build()
+	cl := fake.NewClientBuilder().WithScheme(s).WithRuntimeObjects(object...).Build()
 
 	c := &clusterd.Context{
 		Client:        cl,
@@ -1369,9 +1383,10 @@ func TestCephBlockPoolControllerPoolReachesReady(t *testing.T) {
 			}
 
 			s := scheme.Scheme
-			s.AddKnownTypes(cephv1.SchemeGroupVersion, &cephv1.CephBlockPool{}, &cephv1.CephCluster{}, &cephv1.CephClusterList{}, &cephv1.CephBlockPoolList{})
+			s.AddKnownTypes(cephv1.SchemeGroupVersion, &cephv1.CephBlockPool{}, &cephv1.CephCluster{}, &cephv1.CephClusterList{}, &cephv1.CephBlockPoolList{},
+				&cephv1.CephFilesystemList{}, &cephv1.CephObjectStoreList{}, &cephv1.CephObjectZoneList{})
 
-			cl := fake.NewClientBuilder().WithRuntimeObjects(objects...).Build()
+			cl := fake.NewClientBuilder().WithScheme(s).WithRuntimeObjects(objects...).Build()
 
 			c := &clusterd.Context{
 				Executor:      executor,
