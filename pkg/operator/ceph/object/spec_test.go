@@ -17,6 +17,7 @@ limitations under the License.
 package object
 
 import (
+	"context"
 	_ "embed"
 	"fmt"
 	"reflect"
@@ -42,6 +43,8 @@ import (
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/scheme"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
 func configureSSEWithVaultAgent(c *clusterConfig) {
@@ -490,10 +493,18 @@ func TestValidateSpec(t *testing.T) {
 		}
 		return "", errors.Errorf("unexpected ceph command %q", args)
 	}
-	context := &clusterd.Context{Executor: executor}
+	ctx := &clusterd.Context{Executor: executor}
+
+	// Register ceph types in k8s scheme so fake client knows them
+	assert.NoError(t, cephv1.AddToScheme(scheme.Scheme))
+
+	// Create fake k8s client for testing
+	fakeClient := fake.NewClientBuilder().WithScheme(scheme.Scheme).Build()
 
 	r := &ReconcileCephObjectStore{
-		context: context,
+		context:          ctx,
+		opManagerContext: context.Background(),
+		client:           fakeClient,
 		clusterSpec: &cephv1.ClusterSpec{
 			External: cephv1.ExternalSpec{
 				Enable: false,

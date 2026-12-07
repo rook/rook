@@ -49,28 +49,28 @@ func TestValidateSpec(t *testing.T) {
 	clusterSpec := &cephv1.ClusterSpec{}
 
 	// missing name
-	assert.NotNil(t, validateFilesystem(context, clusterInfo, clusterSpec, fs))
+	assert.NotNil(t, validateFilesystem(context, clusterInfo, clusterSpec, fs, false))
 	fs.Name = "myfs"
 
 	// missing namespace
-	assert.NotNil(t, validateFilesystem(context, clusterInfo, clusterSpec, fs))
+	assert.NotNil(t, validateFilesystem(context, clusterInfo, clusterSpec, fs, false))
 	fs.Namespace = "myns"
 
 	// missing data pools
-	assert.NotNil(t, validateFilesystem(context, clusterInfo, clusterSpec, fs))
+	assert.NotNil(t, validateFilesystem(context, clusterInfo, clusterSpec, fs, false))
 	p := cephv1.PoolSpec{Replicated: cephv1.ReplicatedSpec{Size: 1, RequireSafeReplicaSize: false}}
 	fs.Spec.DataPools = append(fs.Spec.DataPools, cephv1.NamedPoolSpec{PoolSpec: p})
 
 	// missing metadata pool
-	assert.NotNil(t, validateFilesystem(context, clusterInfo, clusterSpec, fs))
+	assert.NotNil(t, validateFilesystem(context, clusterInfo, clusterSpec, fs, false))
 	fs.Spec.MetadataPool.PoolSpec = p
 
 	// missing mds count
-	assert.NotNil(t, validateFilesystem(context, clusterInfo, clusterSpec, fs))
+	assert.NotNil(t, validateFilesystem(context, clusterInfo, clusterSpec, fs, false))
 	fs.Spec.MetadataServer.ActiveCount = 1
 
 	// valid!
-	assert.Nil(t, validateFilesystem(context, clusterInfo, clusterSpec, fs))
+	assert.Nil(t, validateFilesystem(context, clusterInfo, clusterSpec, fs, false))
 }
 
 func TestHasDuplicatePoolNames(t *testing.T) {

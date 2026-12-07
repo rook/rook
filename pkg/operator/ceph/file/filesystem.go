@@ -137,7 +137,7 @@ func deleteFilesystem(
 	return nil
 }
 
-func validateFilesystem(context *clusterd.Context, clusterInfo *cephclient.ClusterInfo, clusterSpec *cephv1.ClusterSpec, f *cephv1.CephFilesystem) error {
+func validateFilesystem(context *clusterd.Context, clusterInfo *cephclient.ClusterInfo, clusterSpec *cephv1.ClusterSpec, f *cephv1.CephFilesystem, usesDeviceClass bool) error {
 	if f.Name == "" {
 		return errors.New("missing name")
 	}
@@ -160,12 +160,12 @@ func validateFilesystem(context *clusterd.Context, clusterInfo *cephclient.Clust
 	}
 
 	localMetadataPoolSpec := f.Spec.MetadataPool.PoolSpec
-	if err := cephpool.ValidatePoolSpec(context, clusterInfo, clusterSpec, &localMetadataPoolSpec); err != nil {
+	if err := cephpool.ValidatePoolSpec(context, clusterInfo, clusterSpec, &localMetadataPoolSpec, usesDeviceClass); err != nil {
 		return errors.Wrap(err, "invalid metadata pool")
 	}
 	for _, p := range f.Spec.DataPools {
 		localPoolSpec := p.PoolSpec
-		if err := cephpool.ValidatePoolSpec(context, clusterInfo, clusterSpec, &localPoolSpec); err != nil {
+		if err := cephpool.ValidatePoolSpec(context, clusterInfo, clusterSpec, &localPoolSpec, usesDeviceClass); err != nil {
 			return errors.Wrap(err, "Invalid data pool")
 		}
 	}
