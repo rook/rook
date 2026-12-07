@@ -5355,7 +5355,7 @@ not necessarily a reflection of PriorKeyCount config here.</p>
 <h3 id="ceph.rook.io/v1.CephxConfig">CephxConfig
 </h3>
 <p>
-(<em>Appears on:</em><a href="#ceph.rook.io/v1.CephXConfigWithPriorCount">CephXConfigWithPriorCount</a>, <a href="#ceph.rook.io/v1.ClientSecuritySpec">ClientSecuritySpec</a>, <a href="#ceph.rook.io/v1.ClusterCephxConfig">ClusterCephxConfig</a>)
+(<em>Appears on:</em><a href="#ceph.rook.io/v1.CephXConfigWithPriorCount">CephXConfigWithPriorCount</a>, <a href="#ceph.rook.io/v1.ClientSecuritySpec">ClientSecuritySpec</a>, <a href="#ceph.rook.io/v1.ClusterCephxConfig">ClusterCephxConfig</a>, <a href="#ceph.rook.io/v1.RBDMirrorPeerCephxConfig">RBDMirrorPeerCephxConfig</a>)
 </p>
 <div>
 </div>
@@ -5828,8 +5828,8 @@ Ceph cluster. Daemon CephX keys can be rotated without affecting client connecti
 <td>
 <code>rbdMirrorPeer</code><br/>
 <em>
-<a href="#ceph.rook.io/v1.CephxConfig">
-CephxConfig
+<a href="#ceph.rook.io/v1.RBDMirrorPeerCephxConfig">
+RBDMirrorPeerCephxConfig
 </a>
 </em>
 </td>
@@ -14788,6 +14788,78 @@ uint64
 </td>
 </tr>
 </tbody>
+</table>
+<h3 id="ceph.rook.io/v1.RBDMirrorPeerCephxConfig">RBDMirrorPeerCephxConfig
+</h3>
+<p>
+(<em>Appears on:</em><a href="#ceph.rook.io/v1.ClusterCephxConfig">ClusterCephxConfig</a>)
+</p>
+<div>
+</div>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>
+<code>CephxConfig</code><br/>
+<em>
+<a href="#ceph.rook.io/v1.CephxConfig">
+CephxConfig
+</a>
+</em>
+</td>
+<td>
+<p>
+(Members of <code>CephxConfig</code> are embedded into this type.)
+</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>keyStrategy</code><br/>
+<em>
+<a href="#ceph.rook.io/v1.RBDMirrorPeerKeyStrategy">
+RBDMirrorPeerKeyStrategy
+</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>KeyStrategy controls whether Rook manages the cluster-wide <code>rbd-mirror-peer</code> CephX user.
+- <code>Manage</code> (default) - Rook creates and manages the key including key rotations.
+- <code>Remove</code> - Rook ensures the key is removed. Recommended when the CephCluster is not mirrored via RBD mirroring.</p>
+</td>
+</tr>
+</tbody>
+</table>
+<h3 id="ceph.rook.io/v1.RBDMirrorPeerKeyStrategy">RBDMirrorPeerKeyStrategy
+(<code>string</code> alias)</h3>
+<p>
+(<em>Appears on:</em><a href="#ceph.rook.io/v1.RBDMirrorPeerCephxConfig">RBDMirrorPeerCephxConfig</a>)
+</p>
+<div>
+<p>RBDMirrorPeerKeyStrategy selects whether Rook manages the cluster-wide <code>rbd-mirror-peer</code> key.
+Supported values: Manage, Remove.</p>
+</div>
+<table>
+<thead>
+<tr>
+<th>Value</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody><tr><td><p>&#34;Manage&#34;</p></td>
+<td><p>RBDMirrorPeerKeyStrategyManage creates and maintains the cluster-wide rbd-mirror-peer key and token Secret.</p>
+</td>
+</tr><tr><td><p>&#34;Remove&#34;</p></td>
+<td><p>RBDMirrorPeerKeyStrategyRemove removes the cluster-wide rbd-mirror-peer key and token Secret.</p>
+</td>
+</tr></tbody>
 </table>
 <h3 id="ceph.rook.io/v1.RBDMirrorStatus">RBDMirrorStatus
 </h3>

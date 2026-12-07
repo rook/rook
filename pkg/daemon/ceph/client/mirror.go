@@ -475,6 +475,11 @@ So the scenario looks like:
  6. Repeat the steps flipping source and destination to enable
     bi-directional mirroring
 */
+// DeleteRBDMirrorPeerKey deletes the cluster-wide rbd-mirror-peer user, which is not an error if it does not exist
+func DeleteRBDMirrorPeerKey(context *clusterd.Context, clusterInfo *ClusterInfo) error {
+	return AuthDelete(context, clusterInfo, getQualifiedUser(rbdMirrorPeerKeyringID))
+}
+
 func CreateRBDMirrorBootstrapPeerWithoutPool(context *clusterd.Context, clusterInfo *ClusterInfo, keyType string, rotateMirrorPeerKey bool) ([]byte, error) {
 	fullClientName := getQualifiedUser(rbdMirrorPeerKeyringID)
 	logger.Infof("create rbd-mirror bootstrap peer token %q", fullClientName)

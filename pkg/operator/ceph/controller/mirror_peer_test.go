@@ -20,15 +20,23 @@ package controller
 import (
 	"encoding/base64"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/pkg/errors"
 	cephv1 "github.com/rook/rook/pkg/apis/ceph.rook.io/v1"
 	"github.com/rook/rook/pkg/clusterd"
 	cephclient "github.com/rook/rook/pkg/daemon/ceph/client"
+	"github.com/rook/rook/pkg/operator/k8sutil"
 	exectest "github.com/rook/rook/pkg/util/exec/test"
 	"github.com/stretchr/testify/assert"
+	v1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	k8sfake "k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
 func TestValidatePeerToken(t *testing.T) {
@@ -103,4 +111,83 @@ func TestExpandBootstrapPeerToken(t *testing.T) {
 	newTokenDecoded, err := base64.StdEncoding.DecodeString(string(newToken))
 	assert.NoError(t, err)
 	assert.Contains(t, string(newTokenDecoded), "namespace")
+}
+
+func TestCreateBootstrapPeerSecretClusterKeyStrategy(t *testing.T) {
+	sch := scheme.Scheme
+	sch.AddKnownTypes(cephv1.SchemeGroupVersion, &cephv1.CephCluster{}, &cephv1.CephClusterList{})
+
+	// "testing" is the cluster name used by AdminTestClusterInfo
+	newCluster := func(strategy cephv1.RBDMirrorPeerKeyStrategy) *cephv1.CephCluster {
+		c := &cephv1.CephCluster{}
+		c.Name = "testing"
+		c.Namespace = "myns"
+		c.UID = "cluster-uid"
+		c.Spec.Security.CephX.RBDMirrorPeer.KeyStrategy = strategy
+		return c
+	}
+
+	// existing is a Secret that is already in the namespace before the reconcile
+	run := func(strategy cephv1.RBDMirrorPeerKeyStrategy, existing func(owner *cephv1.CephCluster) *v1.Secret) (commands []string, secrets int, reconcileErr error) {
+		cluster := newCluster(strategy)
+		executor := &exectest.MockExecutor{
+			MockExecuteCommandWithOutput: func(command string, args ...string) (string, error) {
+				cmd := command + " " + strings.Join(args, " ")
+				commands = append(commands, cmd)
+				if strings.Contains(cmd, "auth del") {
+					return "", nil
+				}
+				return "", errors.Errorf("unexpected command %s %v", command, args)
+			},
+		}
+		clientset := k8sfake.NewSimpleClientset()
+		if existing != nil {
+			_, err := clientset.CoreV1().Secrets("myns").Create(t.Context(), existing(cluster), metav1.CreateOptions{})
+			assert.NoError(t, err)
+		}
+		c := &clusterd.Context{
+			Executor:  executor,
+			Clientset: clientset,
+			Client:    fake.NewClientBuilder().WithScheme(sch).WithRuntimeObjects([]runtime.Object{cluster}...).Build(),
+		}
+		_, reconcileErr = CreateBootstrapPeerSecret(c, cephclient.AdminTestClusterInfo("myns"), cluster, k8sutil.NewOwnerInfo(cluster, sch))
+		list, err := clientset.CoreV1().Secrets("myns").List(t.Context(), metav1.ListOptions{})
+		assert.NoError(t, err)
+		return commands, len(list.Items), reconcileErr
+	}
+
+	ownedSecret := func(owner *cephv1.CephCluster) *v1.Secret {
+		s := GenerateBootstrapPeerSecret(owner, []byte("token"))
+		assert.NoError(t, k8sutil.NewOwnerInfo(owner, sch).SetControllerReference(s))
+		return s
+	}
+
+	t.Run("Remove deletes the key and the token secret", func(t *testing.T) {
+		commands, secrets, _ := run(cephv1.RBDMirrorPeerKeyStrategyRemove, ownedSecret)
+		assert.Len(t, commands, 1)
+		assert.Contains(t, commands[0], "auth del client.rbd-mirror-peer")
+		assert.Equal(t, 0, secrets)
+	})
+
+	t.Run("Remove keeps a token secret that Rook does not own", func(t *testing.T) {
+		unowned := func(owner *cephv1.CephCluster) *v1.Secret {
+			return GenerateBootstrapPeerSecret(owner, []byte("token"))
+		}
+		_, secrets, _ := run(cephv1.RBDMirrorPeerKeyStrategyRemove, unowned)
+		assert.Equal(t, 1, secrets)
+	})
+
+	// the default and Manage must still reach Ceph to create the key
+	for name, strategy := range map[string]cephv1.RBDMirrorPeerKeyStrategy{
+		"unset":  "",
+		"Manage": cephv1.RBDMirrorPeerKeyStrategyManage,
+	} {
+		t.Run(name+" still creates the key", func(t *testing.T) {
+			commands, secrets, err := run(strategy, nil)
+			assert.Error(t, err)
+			assert.NotEmpty(t, commands)
+			assert.NotContains(t, commands[0], "auth del")
+			assert.Equal(t, 0, secrets)
+		})
+	}
 }

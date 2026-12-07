@@ -76,6 +76,18 @@ func CreateBootstrapPeerSecret(ctx *clusterd.Context, clusterInfo *cephclient.Cl
 		ns = objectType.Namespace
 		daemonType = "cluster-rbd"
 
+		// the cluster-wide key and token Secret are opt-out, see spec.security.cephx.rbdMirrorPeer.keyStrategy
+		if objectType.Spec.Security.CephX.RBDMirrorPeer.KeyStrategy == cephv1.RBDMirrorPeerKeyStrategyRemove {
+			log.NamespacedDebug(ns, logger, "removing the cluster rbd-mirror-peer key and bootstrap peer token")
+			if err := cephclient.DeleteRBDMirrorPeerKey(ctx, clusterInfo); err != nil {
+				return ImmediateRetryResult, errors.Wrap(err, "failed to remove the cluster rbd-mirror-peer key")
+			}
+			if err := deleteClusterBootstrapPeerSecret(clusterInfo, ctx, objectType, ownerInfo); err != nil {
+				return ImmediateRetryResult, errors.Wrap(err, "failed to remove the cluster rbd-mirror bootstrap peer secret")
+			}
+			return reconcile.Result{}, nil
+		}
+
 		// check if rbd-mirror-peer user needs to be rotated
 		shouldRotateKeys, keyType, err := shouldRotateMirrorPeerKeys(ctx, clusterInfo)
 		if err != nil {
@@ -240,6 +252,15 @@ func expandBootstrapPeerToken(ctx *clusterd.Context, clusterInfo *cephclient.Clu
 	return []byte(base64.StdEncoding.EncodeToString(decodedTokenBackToJSON)), nil
 }
 
+// deleteClusterBootstrapPeerSecret deletes the cluster-wide bootstrap peer token Secret if Rook created it
+func deleteClusterBootstrapPeerSecret(clusterInfo *cephclient.ClusterInfo, ctx *clusterd.Context, cluster *cephv1.CephCluster, ownerInfo *k8sutil.OwnerInfo) error {
+	s := GenerateBootstrapPeerSecret(cluster, nil)
+	if err := ownerInfo.SetControllerReference(s); err != nil {
+		return errors.Wrapf(err, "failed to set owner reference for bootstrap peer secret %q", s.Name)
+	}
+	return k8sutil.DeleteSecretIfOwnedBy(clusterInfo.Context, ctx.Clientset, s.Name, s.Namespace, *metav1.GetControllerOf(s))
+}
+
 func shouldRotateMirrorPeerKeys(c *clusterd.Context, clusterInfo *cephclient.ClusterInfo) (bool, string, error) {
 	cephObj := &cephv1.CephCluster{}
 	if err := c.Client.Get(clusterInfo.Context, clusterInfo.NamespacedName(), cephObj); err != nil {
@@ -252,7 +273,7 @@ func shouldRotateMirrorPeerKeys(c *clusterd.Context, clusterInfo *cephclient.Clu
 
 	// do not ignore key type for non-daemon rbd mirror peer key
 	shouldRotateKeys, err := keyring.ShouldRotateCephxKeys(
-		cephObj.Spec.Security.CephX.RBDMirrorPeer, runningCephVersion, desiredCephVersion, cephObj.Status.Cephx.RBDMirrorPeer, false, clusterInfo.Namespace)
+		cephObj.Spec.Security.CephX.RBDMirrorPeer.CephxConfig, runningCephVersion, desiredCephVersion, cephObj.Status.Cephx.RBDMirrorPeer, false, clusterInfo.Namespace)
 	if err != nil {
 		return false, "", errors.Wrap(err, "failed to check if mirror peer keys should be rotated or not")
 	}
@@ -271,7 +292,7 @@ func updateCephClusterCephxRbdMirrorStatus(c *clusterd.Context, clusterInfo *cep
 			return errors.Wrapf(err, "failed to get cluster %v to update the conditions.", clusterInfo.NamespacedName())
 		}
 		keyType := cluster.Spec.Security.CephX.RBDMirrorPeer.KeyType // assume key type is what was specified
-		updatedStatus := keyring.UpdatedCephxStatus(didRotate, cluster.Spec.Security.CephX.RBDMirrorPeer, clusterInfo.CephVersion, cluster.Status.Cephx.RBDMirrorPeer, keyType)
+		updatedStatus := keyring.UpdatedCephxStatus(didRotate, cluster.Spec.Security.CephX.RBDMirrorPeer.CephxConfig, clusterInfo.CephVersion, cluster.Status.Cephx.RBDMirrorPeer, keyType)
 		cluster.Status.Cephx.RBDMirrorPeer = updatedStatus
 		log.NamespacedDebug(clusterInfo.Namespace, logger, "updating rbd-mirror cephx status to %+v", cluster.Status.Cephx.RBDMirrorPeer)
 		if err := reporting.UpdateStatus(c.Client, cluster); err != nil {
