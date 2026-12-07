@@ -18,6 +18,7 @@ limitations under the License.
 package pool
 
 import (
+	"context"
 	"testing"
 
 	"github.com/pkg/errors"
@@ -27,6 +28,8 @@ import (
 	exectest "github.com/rook/rook/pkg/util/exec/test"
 	"github.com/stretchr/testify/assert"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/scheme"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
 func TestValidatePool(t *testing.T) {
@@ -206,6 +209,163 @@ func TestValidatePool(t *testing.T) {
 		assert.Error(t, err)
 		assert.EqualError(t, err, "failure and subfailure domain cannot be identical")
 	})
+
+	t.Run("fail when deviceClass not set and cache says cluster has device classes", func(t *testing.T) {
+		clusterDeviceClassCache.Delete("myns")
+		clusterDeviceClassCache.Store("myns", true)
+
+		p := cephv1.CephBlockPool{ObjectMeta: metav1.ObjectMeta{Name: "mypool", Namespace: "myns"}}
+		p.Spec.Replicated.Size = 3
+		err := validatePool(context, clusterInfo, clusterSpec, &p)
+		assert.Error(t, err)
+		assert.Contains(t, err.Error(), "pool must specify a deviceClass")
+	})
+
+	t.Run("succeed when deviceClass not set and cache says cluster has no device classes", func(t *testing.T) {
+		clusterDeviceClassCache.Delete("myns")
+		clusterDeviceClassCache.Store("myns", false)
+
+		p := cephv1.CephBlockPool{ObjectMeta: metav1.ObjectMeta{Name: "mypool", Namespace: "myns"}}
+		p.Spec.Replicated.Size = 3
+		err := validatePool(context, clusterInfo, clusterSpec, &p)
+		assert.NoError(t, err)
+	})
+
+	t.Run("succeed when deviceClass is set and cache says cluster has device classes", func(t *testing.T) {
+		clusterDeviceClassCache.Delete("myns")
+		clusterDeviceClassCache.Store("myns", true)
+
+		p := cephv1.CephBlockPool{ObjectMeta: metav1.ObjectMeta{Name: "mypool", Namespace: "myns"}}
+		p.Spec.Replicated.Size = 3
+		p.Spec.DeviceClass = "ssd"
+		err := validatePool(context, clusterInfo, clusterSpec, &p)
+		assert.NoError(t, err)
+	})
+
+	t.Run("succeed when cache is empty (namespace not populated yet)", func(t *testing.T) {
+		clusterDeviceClassCache.Delete("myns")
+
+		p := cephv1.CephBlockPool{ObjectMeta: metav1.ObjectMeta{Name: "mypool", Namespace: "myns"}}
+		p.Spec.Replicated.Size = 3
+		err := validatePool(context, clusterInfo, clusterSpec, &p)
+		assert.NoError(t, err)
+	})
+}
+
+func TestScanClusterDeviceClasses(t *testing.T) {
+	t.Run("returns true when CephBlockPool has deviceClass", func(t *testing.T) {
+		clusterDeviceClassCache.Delete("test-ns-1")
+		blockPool := cephv1.CephBlockPool{}
+		blockPool.Spec.DeviceClass = "ssd"
+		blockPools := []cephv1.CephBlockPool{blockPool}
+
+		hasDeviceClass := ScanClusterDeviceClasses("test-ns-1", blockPools, nil, nil, nil)
+		assert.True(t, hasDeviceClass)
+
+		cached, exists := clusterDeviceClassCache.Load("test-ns-1")
+		assert.True(t, exists)
+		assert.True(t, cached.(bool))
+	})
+
+	t.Run("returns true when CephFilesystem datapool has deviceClass", func(t *testing.T) {
+		clusterDeviceClassCache.Delete("test-ns-2")
+		dataPool := cephv1.NamedPoolSpec{}
+		dataPool.DeviceClass = "ssd"
+		fs := cephv1.CephFilesystem{}
+		fs.Spec.DataPools = []cephv1.NamedPoolSpec{dataPool}
+		fileSystems := []cephv1.CephFilesystem{fs}
+
+		hasDeviceClass := ScanClusterDeviceClasses("test-ns-2", nil, fileSystems, nil, nil)
+		assert.True(t, hasDeviceClass)
+
+		cached, exists := clusterDeviceClassCache.Load("test-ns-2")
+		assert.True(t, exists)
+		assert.True(t, cached.(bool))
+	})
+
+	t.Run("returns true when CephObjectStore datapool has deviceClass", func(t *testing.T) {
+		clusterDeviceClassCache.Delete("test-ns-3")
+		store := cephv1.CephObjectStore{}
+		store.Spec.DataPool.DeviceClass = "ssd"
+		objectStores := []cephv1.CephObjectStore{store}
+
+		hasDeviceClass := ScanClusterDeviceClasses("test-ns-3", nil, nil, objectStores, nil)
+		assert.True(t, hasDeviceClass)
+
+		cached, exists := clusterDeviceClassCache.Load("test-ns-3")
+		assert.True(t, exists)
+		assert.True(t, cached.(bool))
+	})
+
+	t.Run("returns false when no pools have deviceClass", func(t *testing.T) {
+		clusterDeviceClassCache.Delete("test-ns-4")
+		blockPool := cephv1.CephBlockPool{}
+		blockPool.Spec.DeviceClass = ""
+		blockPools := []cephv1.CephBlockPool{blockPool}
+
+		hasDeviceClass := ScanClusterDeviceClasses("test-ns-4", blockPools, nil, nil, nil)
+		assert.False(t, hasDeviceClass)
+
+		cached, exists := clusterDeviceClassCache.Load("test-ns-4")
+		assert.True(t, exists)
+		assert.False(t, cached.(bool))
+	})
+
+	t.Run("returns true when multiple pool types have deviceClass", func(t *testing.T) {
+		clusterDeviceClassCache.Delete("test-ns-5")
+		blockPool := cephv1.CephBlockPool{}
+		blockPool.Spec.DeviceClass = ""
+		blockPools := []cephv1.CephBlockPool{blockPool}
+
+		dataPool := cephv1.NamedPoolSpec{}
+		dataPool.DeviceClass = "ssd"
+		fs := cephv1.CephFilesystem{}
+		fs.Spec.DataPools = []cephv1.NamedPoolSpec{dataPool}
+		fileSystems := []cephv1.CephFilesystem{fs}
+
+		hasDeviceClass := ScanClusterDeviceClasses("test-ns-5", blockPools, fileSystems, nil, nil)
+		assert.True(t, hasDeviceClass)
+	})
+
+	t.Run("early exit when first CephBlockPool has deviceClass", func(t *testing.T) {
+		clusterDeviceClassCache.Delete("test-ns-6")
+		blockPool1 := cephv1.CephBlockPool{}
+		blockPool1.Spec.DeviceClass = "ssd"
+		blockPool2 := cephv1.CephBlockPool{}
+		blockPool2.Spec.DeviceClass = "hdd"
+		blockPools := []cephv1.CephBlockPool{blockPool1, blockPool2}
+
+		hasDeviceClass := ScanClusterDeviceClasses("test-ns-6", blockPools, nil, nil, nil)
+		assert.True(t, hasDeviceClass)
+	})
+
+	t.Run("returns true when metadataPool has deviceClass", func(t *testing.T) {
+		clusterDeviceClassCache.Delete("test-ns-7")
+		store := cephv1.CephObjectStore{}
+		store.Spec.MetadataPool.DeviceClass = "ssd"
+		objectStores := []cephv1.CephObjectStore{store}
+
+		hasDeviceClass := ScanClusterDeviceClasses("test-ns-7", nil, nil, objectStores, nil)
+		assert.True(t, hasDeviceClass)
+
+		cached, exists := clusterDeviceClassCache.Load("test-ns-7")
+		assert.True(t, exists)
+		assert.True(t, cached.(bool))
+	})
+
+	t.Run("returns true when CephObjectZone has deviceClass", func(t *testing.T) {
+		clusterDeviceClassCache.Delete("test-ns-8")
+		zone := cephv1.CephObjectZone{}
+		zone.Spec.DataPool.DeviceClass = "ssd"
+		objectZones := []cephv1.CephObjectZone{zone}
+
+		hasDeviceClass := ScanClusterDeviceClasses("test-ns-8", nil, nil, nil, objectZones)
+		assert.True(t, hasDeviceClass)
+
+		cached, exists := clusterDeviceClassCache.Load("test-ns-8")
+		assert.True(t, exists)
+		assert.True(t, cached.(bool))
+	})
 }
 
 func TestValidateCrushProperties(t *testing.T) {
@@ -328,4 +488,52 @@ func TestValidateDeviceClasses(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestClusterUsesDeviceClasses(t *testing.T) {
+	assert.NoError(t, cephv1.AddToScheme(scheme.Scheme))
+
+	t.Run("successfully lists all pool types and populates cache", func(t *testing.T) {
+		clusterDeviceClassCache.Delete("test-ns")
+		blockPool := cephv1.CephBlockPool{}
+		blockPool.Spec.DeviceClass = "ssd"
+		blockPoolList := &cephv1.CephBlockPoolList{Items: []cephv1.CephBlockPool{blockPool}}
+
+		fakeClient := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithLists(blockPoolList).Build()
+		clusterInfo := cephclient.AdminTestClusterInfo("mycluster")
+		clusterInfo.Namespace = "test-ns"
+
+		_, err := ClusterUsesDeviceClasses(context.Background(), fakeClient, clusterInfo)
+		assert.NoError(t, err)
+
+		// Verify cache was populated by scanning
+		_, exists := clusterDeviceClassCache.Load("test-ns")
+		assert.True(t, exists, "cache should be populated after listing")
+	})
+
+	t.Run("returns no error when Lists succeed with empty results", func(t *testing.T) {
+		clusterDeviceClassCache.Delete("test-ns-empty")
+		blockPoolList := &cephv1.CephBlockPoolList{Items: []cephv1.CephBlockPool{}}
+		fakeClient := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithLists(blockPoolList).Build()
+		clusterInfo := cephclient.AdminTestClusterInfo("mycluster")
+		clusterInfo.Namespace = "test-ns-empty"
+
+		_, err := ClusterUsesDeviceClasses(context.Background(), fakeClient, clusterInfo)
+		assert.NoError(t, err)
+	})
+
+	t.Run("caches result for namespace when no device classes used", func(t *testing.T) {
+		clusterDeviceClassCache.Delete("test-ns-cache")
+		blockPoolList := &cephv1.CephBlockPoolList{Items: []cephv1.CephBlockPool{}}
+		fakeClient := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithLists(blockPoolList).Build()
+		clusterInfo := cephclient.AdminTestClusterInfo("mycluster")
+		clusterInfo.Namespace = "test-ns-cache"
+
+		_, err := ClusterUsesDeviceClasses(context.Background(), fakeClient, clusterInfo)
+		assert.NoError(t, err)
+
+		cached, exists := clusterDeviceClassCache.Load("test-ns-cache")
+		assert.True(t, exists)
+		assert.False(t, cached.(bool))
+	})
 }

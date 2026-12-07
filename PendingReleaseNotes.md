@@ -11,6 +11,7 @@ Notes for the v1.22.0 release, including breaking changes and new features.
 
 ## Breaking Changes
 
+- Rook now enforces consistent deviceClass usage across all pools in a cluster. All pools must either specify a `deviceClass` or all must omit it. Existing clusters with mixed pools (some with deviceClass, some without) will fail pool reconciles with the error "pool must specify a deviceClass since the cluster is using device classes; omitting deviceClass causes overlapping CRUSH roots". To resolve, either add deviceClass to all pools that lack it, or remove deviceClass from all pools that specify it.
 
 ## Features
 
