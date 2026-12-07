@@ -21,7 +21,9 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os/exec"
 	"reflect"
+	"strings"
 	"testing"
 
 	cephv1 "github.com/rook/rook/pkg/apis/ceph.rook.io/v1"
@@ -34,6 +36,7 @@ import (
 	"github.com/rook/rook/pkg/operator/test"
 	exectest "github.com/rook/rook/pkg/util/exec/test"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	v1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
@@ -782,6 +785,67 @@ func TestGetDaemonsToSkipReconcile(t *testing.T) {
 				assert.Len(t, result, 0)
 				assert.False(t, result.Has(tt.expectedDaemonID), "expected daemon ID %q NOT to be skipped", tt.expectedDaemonID)
 			}
+		})
+	}
+}
+
+func TestRgwOpsLogSidecarRedactsQueryAuth(t *testing.T) {
+	c := RgwOpsLogSidecarContainer("ops-log.log", "rook-ceph", cephv1.ClusterSpec{}, nil, v1.ResourceRequirements{})
+	script := c.Command[len(c.Command)-1]
+	assert.Equal(t, "tail -n+1 -F /var/log/ceph/ops-log.log | sed -u -E '"+opsLogRedactSedExpr+"'", script)
+
+	if out, err := exec.Command("sed", "--version").CombinedOutput(); err != nil || !strings.Contains(string(out), "GNU") {
+		t.Skip("the sidecar image ships GNU sed, which the expression's I flag requires")
+	}
+
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "SigV4 presigned GET",
+			in:   `{"uri":"GET /bkt/obj?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIA%2F20261207%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261207T000000Z&X-Amz-Expires=3600&X-Amz-SignedHeaders=host&X-Amz-Signature=0123abcd HTTP/1.1","http_status":"200"}`,
+			want: `{"uri":"GET /bkt/obj?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIA%2F20261207%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261207T000000Z&X-Amz-Expires=3600&X-Amz-SignedHeaders=host&X-Amz-Signature=REDACTED HTTP/1.1","http_status":"200"}`,
+		},
+		{
+			name: "STS session token",
+			in:   `{"uri":"PUT /bkt/obj?X-Amz-Security-Token=tok%2Bvalue&X-Amz-Signature=ff HTTP/1.1"}`,
+			want: `{"uri":"PUT /bkt/obj?X-Amz-Security-Token=REDACTED&X-Amz-Signature=REDACTED HTTP/1.1"}`,
+		},
+		{
+			name: "SigV2 presigned, lower case",
+			in:   `{"uri":"GET /bkt/obj?awsaccesskeyid=AKIA&expires=1&signature=abc%3D HTTP/1.1"}`,
+			want: `{"uri":"GET /bkt/obj?awsaccesskeyid=AKIA&expires=1&signature=REDACTED HTTP/1.1"}`,
+		},
+		{
+			name: "Swift temporary URL",
+			in:   `{"uri":"GET /swift/v1/AUTH_t/c/o?temp_url_sig=da39a3ee&temp_url_expires=1 HTTP/1.1"}`,
+			want: `{"uri":"GET /swift/v1/AUTH_t/c/o?temp_url_sig=REDACTED&temp_url_expires=1 HTTP/1.1"}`,
+		},
+		{
+			name: "STS web identity token",
+			in:   `{"uri":"GET /?Action=AssumeRoleWithWebIdentity&RoleArn=arn&WebIdentityToken=eyJhbGci.eyJzdWIi.c2ln HTTP/1.1"}`,
+			want: `{"uri":"GET /?Action=AssumeRoleWithWebIdentity&RoleArn=arn&WebIdentityToken=REDACTED HTTP/1.1"}`,
+		},
+		{
+			name: "JSON escape in a redacted value is kept",
+			in:   `{"uri":"GET /?Signature=x\" HTTP/1.1","user":"anonymous"}`,
+			want: `{"uri":"GET /?Signature=REDACTED\" HTTP/1.1","user":"anonymous"}`,
+		},
+		{
+			name: "similarly named parameters are kept",
+			in:   `{"uri":"GET /bkt/obj?prefix=X-Amz-Signature%3Dx&MySignature=keep HTTP/1.1"}`,
+			want: `{"uri":"GET /bkt/obj?prefix=X-Amz-Signature%3Dx&MySignature=keep HTTP/1.1"}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := exec.Command("sed", "-u", "-E", opsLogRedactSedExpr)
+			cmd.Stdin = strings.NewReader(tt.in + "\n")
+			out, err := cmd.Output()
+			require.NoError(t, err)
+			assert.Equal(t, tt.want+"\n", string(out))
 		})
 	}
 }
