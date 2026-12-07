@@ -886,6 +886,15 @@ func LogCollectorContainer(daemonID, ns string, c cephv1.ClusterSpec, env []v1.E
 	}
 }
 
+// opsLogRedactSedExpr replaces the values of the query-string authentication
+// parameters that RGW records verbatim in each ops log entry's request URI. An
+// S3 presigned URL or Swift temporary URL carries its signature, and any STS
+// session or web identity token, in the query string, so printing them on
+// stdout would let anyone who can read the pod's logs replay the request until
+// it expires. A value stops at a backslash so that the JSON escape before a
+// quote in the logged URI survives and the line stays valid JSON.
+const opsLogRedactSedExpr = `s/([?&](X-Amz-Signature|X-Amz-Security-Token|Signature|temp_url_sig|WebIdentityToken)=)[^&"\\ ]*/\1REDACTED/gI`
+
 // rgw operations will be logged in sidecar ops-log
 func RgwOpsLogSidecarContainer(opsLogFile, ns string, c cephv1.ClusterSpec, env []v1.EnvVar, Resources v1.ResourceRequirements) *v1.Container {
 	return &v1.Container{
@@ -894,7 +903,7 @@ func RgwOpsLogSidecarContainer(opsLogFile, ns string, c cephv1.ClusterSpec, env 
 			"bash",
 			"-x", // Enable debugging mode
 			"-c", // Run the following command
-			fmt.Sprintf("tail -n+1 -F %s", path.Join(opconfig.VarLogCephDir, opsLogFile)),
+			fmt.Sprintf("tail -n+1 -F %s | sed -u -E '%s'", path.Join(opconfig.VarLogCephDir, opsLogFile), opsLogRedactSedExpr),
 		},
 		Image:           c.CephVersion.Image,
 		ImagePullPolicy: GetContainerImagePullPolicy(c.CephVersion.ImagePullPolicy),
