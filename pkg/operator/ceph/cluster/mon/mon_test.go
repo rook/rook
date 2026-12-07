@@ -78,7 +78,8 @@ func testGenMonConfig(monID string) *monConfig {
 		PublicIP:     fmt.Sprintf("2.4.6.%d", index+1),
 		// dataDirHostPath assumed to be /var/lib/rook
 		DataPathMap: config.NewStatefulDaemonDataPathMap(
-			"/var/lib/rook", dataDirRelativeHostPath(monID), config.MonType, monID, "rook-ceph"),
+			"/var/lib/rook", dataDirRelativeHostPath(monID), config.MonType, monID, "rook-ceph",
+		),
 	}
 }
 
@@ -355,7 +356,8 @@ func TestCreateEndpointSlices(t *testing.T) {
 					RequireMsgr2: true,
 				},
 			},
-		}, ownerInfo)
+		}, ownerInfo,
+	)
 	expectedPorts = []discoveryv1.EndpointPort{
 		{Name: new(DefaultMsgr2PortName), Protocol: ptr.To(v1.ProtocolTCP), Port: new(DefaultMsgr2Port)},
 	}
@@ -1430,6 +1432,176 @@ func TestRotateMonCephxKeys(t *testing.T) {
 	shouldRotate, err = c.RotateMonCephxKeys(cluster)
 	assert.NoError(t, err)
 	assert.False(t, shouldRotate)
+}
+
+func Test_determineMonCephxKeyType(t *testing.T) {
+	// trimmed from real `ceph auth dump-keys --format=json` output: the mon key entry is only
+	// present in the output after the mon key is rotated or imported into Ceph's auth database
+	dumpKeysJsonMonAes256k := `{"data":{"secrets":[
+		{"entity":{"type":1,"type_str":"mon","id":""},"auth":{"key":{"type":2,"type_str":"aes256k"}}}
+	]}}`
+	dumpKeysJsonMonAes := `{"data":{"secrets":[
+		{"entity":{"type":1,"type_str":"mon","id":""},"auth":{"key":{"type":1,"type_str":"aes"}}}
+	]}}`
+	dumpKeysJsonNoMon := `{"data":{"secrets":[
+		{"entity":{"type":4,"type_str":"osd","id":"0"},"auth":{"key":{"type":2,"type_str":"aes256k"}}}
+	]}}`
+
+	dumpKeysErr := errors.New("failed to dump keys")
+	authGetErr := errors.New("failed to get keyring")
+	authImportErr := errors.New("failed to import keyring")
+
+	type dumpResult struct {
+		output string
+		err    error
+	}
+	type testCase struct {
+		name             string
+		cephVersion      cephver.CephVersion
+		dumpResults      []dumpResult // sequential results for `ceph auth dump-keys` calls
+		authGetErr       error        // error to return from `ceph auth get mon. --out-file`
+		authImportErr    error        // error to return from `ceph auth import`
+		expectedKeyType  cephv1.CephxKeyType
+		expectedCommands []string // the auth subcommands that should be run, in order
+	}
+
+	cases := []testCase{
+		{
+			name:             "undefined when ceph does not support aes256k keys",
+			cephVersion:      cephver.Squid, // v19.0.0 does not support aes256k keys
+			dumpResults:      nil,           // no commands are run for versions without aes256k support
+			authGetErr:       nil,
+			authImportErr:    nil,
+			expectedKeyType:  cephv1.CephxKeyTypeUndefined,
+			expectedCommands: nil,
+		},
+		{
+			name:             "reported when the mon key is already in the auth database",
+			cephVersion:      cephver.Umbrella, // v21.0.0 supports aes256k keys
+			dumpResults:      []dumpResult{{output: dumpKeysJsonMonAes256k}},
+			authGetErr:       nil,
+			authImportErr:    nil,
+			expectedKeyType:  cephv1.CephxKeyTypeAes256k,
+			expectedCommands: []string{"dump-keys"},
+		},
+		{
+			name:             "reported for any key type when the mon key is already in the auth database",
+			cephVersion:      cephver.Umbrella,
+			dumpResults:      []dumpResult{{output: dumpKeysJsonMonAes}},
+			authGetErr:       nil,
+			authImportErr:    nil,
+			expectedKeyType:  cephv1.CephxKeyTypeAes,
+			expectedCommands: []string{"dump-keys"},
+		},
+		{
+			name:             "undefined when dumping keys fails before the mon key import",
+			cephVersion:      cephver.Umbrella,
+			dumpResults:      []dumpResult{{err: dumpKeysErr}},
+			authGetErr:       nil,
+			authImportErr:    nil,
+			expectedKeyType:  cephv1.CephxKeyTypeUndefined,
+			expectedCommands: []string{"dump-keys"},
+		},
+		{
+			name:             "undefined when getting the mon keyring fails",
+			cephVersion:      cephver.Umbrella,
+			dumpResults:      []dumpResult{{output: dumpKeysJsonNoMon}},
+			authGetErr:       authGetErr,
+			authImportErr:    nil,
+			expectedKeyType:  cephv1.CephxKeyTypeUndefined,
+			expectedCommands: []string{"dump-keys", "get"},
+		},
+		{
+			name:             "undefined when importing the mon keyring fails",
+			cephVersion:      cephver.Umbrella,
+			dumpResults:      []dumpResult{{output: dumpKeysJsonNoMon}},
+			authGetErr:       nil,
+			authImportErr:    authImportErr,
+			expectedKeyType:  cephv1.CephxKeyTypeUndefined,
+			expectedCommands: []string{"dump-keys", "get", "import"},
+		},
+		{
+			name:             "reported after importing the mon key into the auth database",
+			cephVersion:      cephver.Umbrella,
+			dumpResults:      []dumpResult{{output: dumpKeysJsonNoMon}, {output: dumpKeysJsonMonAes256k}},
+			authGetErr:       nil,
+			authImportErr:    nil,
+			expectedKeyType:  cephv1.CephxKeyTypeAes256k,
+			expectedCommands: []string{"dump-keys", "get", "import", "dump-keys"},
+		},
+		{
+			name:             "undefined when dumping keys fails after the mon key import",
+			cephVersion:      cephver.Umbrella,
+			dumpResults:      []dumpResult{{output: dumpKeysJsonNoMon}, {err: dumpKeysErr}},
+			authGetErr:       nil,
+			authImportErr:    nil,
+			expectedKeyType:  cephv1.CephxKeyTypeUndefined,
+			expectedCommands: []string{"dump-keys", "get", "import", "dump-keys"},
+		},
+		{
+			name:             "undefined when the mon key is still not in the auth database after import",
+			cephVersion:      cephver.Umbrella,
+			dumpResults:      []dumpResult{{output: dumpKeysJsonNoMon}, {output: dumpKeysJsonNoMon}},
+			authGetErr:       nil,
+			authImportErr:    nil,
+			expectedKeyType:  cephv1.CephxKeyTypeUndefined,
+			expectedCommands: []string{"dump-keys", "get", "import", "dump-keys"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			namespace := "test-determine-mon-keytype"
+			executor := &exectest.MockExecutor{}
+			var commands []string
+			dumpCalls := 0
+			executor.MockExecuteCommandWithOutput = func(command string, args ...string) (string, error) {
+				commands = append(commands, args[1])
+				switch args[1] {
+				case "dump-keys":
+					i := dumpCalls
+					dumpCalls++
+					if i >= len(tc.dumpResults) {
+						panic(fmt.Sprintf("unexpected auth dump-keys command call %d", i+1))
+					}
+					return tc.dumpResults[i].output, tc.dumpResults[i].err
+				case "get":
+					if args[2] != "mon." {
+						panic(fmt.Sprintf("auth get for unexpected entity %q", args[2]))
+					}
+					if tc.authGetErr != nil {
+						return "", tc.authGetErr
+					}
+					// simulate ceph writing the mon keyring to the file given by --out-file
+					outFile := ""
+					for i, arg := range args {
+						if arg == "--out-file" && i+1 < len(args) {
+							outFile = args[i+1]
+						}
+					}
+					if outFile == "" {
+						panic("auth get command missing --out-file argument")
+					}
+					if err := os.WriteFile(outFile, []byte("[mon.]\n\tkey = testkey\n"), 0o600); err != nil {
+						panic(err)
+					}
+					return "", nil
+				case "import":
+					return "", tc.authImportErr
+				default:
+					panic(fmt.Sprintf("unexpected command: %s %v", command, args))
+				}
+			}
+
+			c := newCluster(&clusterd.Context{Executor: executor}, namespace, true, v1.ResourceRequirements{})
+			c.ClusterInfo = cephclient.AdminTestClusterInfo(namespace)
+			c.ClusterInfo.CephVersion = tc.cephVersion
+
+			keyType := c.determineMonCephxKeyType()
+			assert.Equal(t, tc.expectedKeyType, keyType)
+			assert.Equal(t, tc.expectedCommands, commands)
+		})
+	}
 }
 
 func newFloatingMonTestCluster(t *testing.T, namespace string) *Cluster {

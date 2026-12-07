@@ -680,7 +680,8 @@ func (c *Cluster) newMonConfig(monID int, zone string) *monConfig {
 		Zone:           zone,
 		UseHostNetwork: c.spec.Network.IsHost(),
 		DataPathMap: config.NewStatefulDaemonDataPathMap(
-			c.spec.DataDirHostPath, dataDirRelativeHostPath(daemonName), config.MonType, daemonName, c.Namespace),
+			c.spec.DataDirHostPath, dataDirRelativeHostPath(daemonName), config.MonType, daemonName, c.Namespace,
+		),
 	}
 }
 
@@ -1421,7 +1422,8 @@ func (c *Cluster) persistExpectedMonDaemonsInConfigMap() error {
 	}
 
 	csiConfigValue, err := csi.FormatCsiClusterConfig(
-		c.Namespace, c.ClusterInfo.AllMonitors())
+		c.Namespace, c.ClusterInfo.AllMonitors(),
+	)
 	if err != nil {
 		return errors.Wrap(err, "failed to format csi config")
 	}
@@ -1910,7 +1912,8 @@ func (c *Cluster) RotateMonCephxKeys(clusterObj *cephv1.CephCluster) (bool, erro
 
 	// daemon key type always takes the default from setDefaultCephxKeyType()
 	shouldRotateMonKeys, err := keyring.ShouldRotateCephxKeys(
-		clusterObj.Spec.Security.CephX.Daemon, runningCephVersion, desiredCephVersion, clusterObj.Status.Cephx.Mon, true, c.ClusterInfo.Namespace)
+		clusterObj.Spec.Security.CephX.Daemon, runningCephVersion, desiredCephVersion, clusterObj.Status.Cephx.Mon, true, c.ClusterInfo.Namespace,
+	)
 	if err != nil {
 		return false, errors.Wrapf(err, "failed to check if mon daemon keys should be rotated in the namespace %q", c.ClusterInfo.Namespace)
 	}
@@ -1953,13 +1956,21 @@ func (c *Cluster) RotateMonCephxKeys(clusterObj *cephv1.CephCluster) (bool, erro
 }
 
 func (c *Cluster) UpdateMonCephxStatus(didRotate bool) error {
+	// determine the key type before the retry loop so the `ceph auth dump-keys` command isn't
+	// re-run if the status update encounters conflicts
+	// key type determination is best-effort: failures log a warning and report an undefined key
+	// type rather than failing the reconcile (see determineMonCephxKeyType)
+	keyType := c.determineMonCephxKeyType()
+
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		cluster := &cephv1.CephCluster{}
 		if err := c.context.Client.Get(c.ClusterInfo.Context, c.ClusterInfo.NamespacedName(), cluster); err != nil {
 			return errors.Wrapf(err, "failed to get cluster %v to update the mon cephx status.", c.ClusterInfo.NamespacedName())
 		}
-		keyType := cephv1.CephxKeyTypeUndefined // daemon key type always takes the default from setDefaultCephxKeyType()
 		updatedStatus := keyring.UpdatedCephxStatus(didRotate, cluster.Spec.Security.CephX.Daemon, c.ClusterInfo.CephVersion, cluster.Status.Cephx.Mon, keyType)
+		// UpdatedCephxStatus returns the previous status when keys were not rotated, so explicitly
+		// apply the key type determined from the auth dump
+		updatedStatus.KeyType = keyType
 		cluster.Status.Cephx.Mon = updatedStatus
 		log.NamespacedDebug(c.Namespace, logger, "updating mon daemon cephx status to %+v", cluster.Status.Cephx.Mon)
 		if err := reporting.UpdateStatus(c.context.Client, cluster); err != nil {
@@ -1974,4 +1985,44 @@ func (c *Cluster) UpdateMonCephxStatus(didRotate bool) error {
 	}
 
 	return nil
+}
+
+// determineMonCephxKeyType returns the CephX key type of the `mon.` key. `ceph auth import` is used
+// to load the mon key into the mon database iff it doesn't exist. Rotating the mon key also makes
+// it visible in the dump, and rotation should be attempted before this is called to avoid
+// unnecessary imports.
+// This is best-effort: when the key cannot be imported or its type cannot be
+// determined, a warning is logged and Undefined is returned rather than failing the reconcile.
+func (c *Cluster) determineMonCephxKeyType() cephv1.CephxKeyType {
+	keyType, err := keyring.DetermineSingleCephxKeyType(c.context, c.ClusterInfo, cephclient.AuthDumpKeysEntityTypeMon, "")
+	if err == nil {
+		return keyType
+	}
+
+	if !errors.Is(err, keyring.ErrNoCephxKeysFound) {
+		log.NamespacedWarning(c.Namespace, logger,
+			"failed to determine the cephx key type for mon daemons: %v", err)
+		return cephv1.CephxKeyTypeUndefined
+	}
+
+	// importing the mon key is low-risk but not zero-risk, so only import it on Ceph versions
+	// with AES256K key support
+	if !cephclient.Aes256kKeysSupported(c.ClusterInfo.CephVersion) {
+		return cephv1.CephxKeyTypeUndefined
+	}
+
+	if err := cephclient.AuthLoadMonKeyringIntoDatabase(c.context, c.ClusterInfo); err != nil {
+		log.NamespacedWarning(c.Namespace, logger,
+			"failed to import the mon cephx key into Ceph's auth database; the mon key type cannot be reported until the key is imported or rotated: %v", err)
+		return cephv1.CephxKeyTypeUndefined
+	}
+	log.NamespacedInfo(c.Namespace, logger, "imported the mon cephx key into Ceph's auth database")
+
+	keyType, err = keyring.DetermineSingleCephxKeyType(c.context, c.ClusterInfo, cephclient.AuthDumpKeysEntityTypeMon, "")
+	if err != nil {
+		log.NamespacedWarning(c.Namespace, logger,
+			"failed to determine the cephx key type for mon daemons after importing the mon key: %v", err)
+		return cephv1.CephxKeyTypeUndefined
+	}
+	return keyType
 }
