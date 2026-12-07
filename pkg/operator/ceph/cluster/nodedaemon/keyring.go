@@ -33,12 +33,14 @@ import (
 )
 
 const (
-	crashClient          = `client.crash`
+	crashClient = `client.crash`
+	// The crash profile grants only "crash post"; the pruner CronJob also runs "crash prune".
+	crashMgrCaps         = `allow profile crash, allow command 'crash prune'`
 	crashKeyringTemplate = `
 [client.crash]
 	key = %s
 	caps mon = "allow profile crash"
-	caps mgr = "allow rw"
+	caps mgr = "` + crashMgrCaps + `"
 `
 	exporterKeyringTemplate = `
 [client.ceph-exporter]
@@ -71,7 +73,7 @@ func CreateCrashCollectorSecret(context *clusterd.Context, clusterInfo *client.C
 func cephCrashCollectorKeyringCaps() []string {
 	return []string{
 		"mon", "allow profile crash",
-		"mgr", "allow rw",
+		"mgr", crashMgrCaps,
 	}
 }
 
