@@ -21,6 +21,8 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/coreos/pkg/capnslog"
@@ -105,11 +107,88 @@ func SetLogLevel() {
 	util.SetGlobalLogLevel(logLevelRaw, logger)
 }
 
+// sensitiveFlagFilter matches the names of flags whose values must never be logged.
+const sensitiveFlagFilter = "secret|keyring"
+
+// redactedValue replaces a masked value. It uses only characters exec.FormatCommand leaves
+// unquoted, so the flag name in front of it stays readable.
+const redactedValue = "_REDACTED_"
+
 // LogStartupInfo logs the version number, arguments, and all final flag values (environment variable overrides have already been taken into account)
 func LogStartupInfo(cmdFlags *pflag.FlagSet) {
-	flagValues := flags.GetFlagsAndValues(cmdFlags, "secret|keyring")
-	logger.Infof("starting Rook %s with arguments: %s", version.Version, exec.FormatCommand(os.Args[0], os.Args[1:]...))
+	flagValues := flags.GetFlagsAndValues(cmdFlags, sensitiveFlagFilter)
+	args := redactSensitiveArgs(os.Args[1:], cmdFlags, regexp.MustCompile(sensitiveFlagFilter))
+	logger.Infof("starting Rook %s with arguments: %s", version.Version, exec.FormatCommand(os.Args[0], args...))
 	logger.Infof("flag values: %s", strings.Join(flagValues, ", "))
+}
+
+// redactSensitiveArgs returns a copy of args in which the value of every flag whose name matches
+// filter is masked. It walks args the way pflag parses them, so a token is masked exactly when
+// pflag would assign it to a matching flag: "--flag=value", "--flag value", "-f value", "-fvalue",
+// "-f=value", or a shorthand closing a group such as "-bf value". Every value-taking flag consumes
+// its separate value, even one that looks like a flag or like "--". A matching long flag absent
+// from cmdFlags is assumed to take a value.
+func redactSensitiveArgs(args []string, cmdFlags *pflag.FlagSet, filter *regexp.Regexp) []string {
+	out := slices.Clone(args)
+
+	// consumeNext treats the token after i as the value of the flag at i, masking it if sensitive.
+	consumeNext := func(i int, sensitive bool) int {
+		if i+1 < len(out) {
+			i++
+			if sensitive {
+				out[i] = redactedValue
+			}
+		}
+		return i
+	}
+
+	for i := 0; i < len(out); i++ {
+		arg := out[i]
+		if arg == "--" {
+			break
+		}
+		if strings.HasPrefix(arg, "--") {
+			name, _, hasValue := strings.Cut(arg[2:], "=")
+			sensitive := filter.MatchString(name)
+			f := cmdFlags.Lookup(name)
+			switch {
+			case hasValue && sensitive:
+				out[i] = "--" + name + "=" + redactedValue
+			case hasValue:
+			case f != nil && f.NoOptDefVal == "", f == nil && sensitive:
+				i = consumeNext(i, sensitive)
+			}
+			continue
+		}
+		if !strings.HasPrefix(arg, "-") || len(arg) == 1 {
+			continue
+		}
+
+		// A shorthand group: boolean shorthands consume nothing, and the first shorthand that
+		// takes a value consumes the rest of the token, or the next token when none is left.
+		for j := 1; j < len(arg); j++ {
+			f := cmdFlags.ShorthandLookup(arg[j : j+1])
+			if f == nil {
+				break
+			}
+			rest := arg[j+1:]
+			if f.NoOptDefVal != "" && !strings.HasPrefix(rest, "=") {
+				continue
+			}
+			sensitive := filter.MatchString(f.Name)
+			switch {
+			case rest == "":
+				i = consumeNext(i, sensitive)
+			case !sensitive:
+			case strings.HasPrefix(rest, "="):
+				out[i] = arg[:j+2] + redactedValue
+			default:
+				out[i] = arg[:j+1] + redactedValue
+			}
+			break
+		}
+	}
+	return out
 }
 
 // NewContext creates and initializes a cluster context
