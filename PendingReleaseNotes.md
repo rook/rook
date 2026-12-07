@@ -11,6 +11,9 @@ Notes for the v1.22.0 release, including breaking changes and new features.
 
 ## Breaking Changes
 
+- The operator log levels `T` and `5`, which enabled trace logging, now give debug logging like `TRACE`. Only
+  `ROOK_LOG_LEVEL=TRACE_INSECURE` enables trace logging, which can include credentials and other secrets; it is now
+  documented with that warning.
 
 ## Features
 

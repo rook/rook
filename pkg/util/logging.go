@@ -23,15 +23,12 @@ import (
 const DefaultLogLevel = capnslog.INFO
 
 func SetGlobalLogLevel(userLogLevelSelection string, logger *capnslog.PackageLogger) {
-	// capnslog supports trace level logging, but in Rook we want to treat trace logging as insecure
-	// and block users from finding the value in most circumstances. If they request "TRACE" level
-	// logging, just output debug logs.
-	if userLogLevelSelection == "TRACE" {
+	// Trace logs may include credentials and other secrets, so every spelling capnslog parses as
+	// TRACE gets debug logs and only the explicitly named "TRACE_INSECURE" level enables them.
+	switch userLogLevelSelection {
+	case "TRACE", "T", "5":
 		userLogLevelSelection = "DEBUG"
-	}
-	// only if users give the super secret "TRACE_INSECURE" log level will they get real trace
-	// logging, which might leak credentials and other insecure nasties into their logs.
-	if userLogLevelSelection == "TRACE_INSECURE" {
+	case "TRACE_INSECURE":
 		userLogLevelSelection = "TRACE"
 	}
 
