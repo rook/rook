@@ -31,15 +31,23 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
-// minSecretLen is the shortest value worth searching for; shorter ones match
-// unrelated text too often to mean a leak.
-const minSecretLen = 8
+// minSecretRunes is the shortest value worth searching for, in characters;
+// shorter ones match unrelated text too often to mean a leak. A value is
+// measured in runes, not bytes, so that its length as text decides whatever
+// its encoding; an invalid UTF-8 byte counts as one.
+const minSecretRunes = 8
 
-// minLineFormLen is the shortest line of a multi-line value searched for on
-// its own.
-const minLineFormLen = 16
+// minLineFormRunes is the shortest line of a multi-line value searched for on
+// its own, in characters.
+const minLineFormRunes = 16
+
+// longEnough reports whether s holds at least n runes.
+func longEnough(s string, n int) bool {
+	return utf8.RuneCountInString(s) >= n
+}
 
 type exactSecret struct {
 	what  string
@@ -58,15 +66,15 @@ type exactMatch struct {
 // fmt's %q renders and that encoding/json renders with and without HTML
 // escaping. A value spanning lines is also searched for without its trailing
 // newline, in each of those forms, and raw for each of its lines, trimmed,
-// that holds no whitespace and is at least minLineFormLen bytes, as key
+// that holds no whitespace and is at least minLineFormRunes characters, as key
 // material such as a PEM body line is; PEM armor, a keyring's bracketed
 // section header and its caps lines, and the lines of a certificate, which is
-// public, are not. Values and forms shorter than minSecretLen are ignored; a
-// value without its trailing newline counts as a value.
+// public, are not. Values and forms shorter than minSecretRunes characters are
+// ignored; a value without its trailing newline counts as a value.
 func NewExactMatch(secrets []Secret) Detector {
 	d := &exactMatch{}
 	for _, s := range secrets {
-		if len(s.Value) < minSecretLen {
+		if !longEnough(s.Value, minSecretRunes) {
 			continue
 		}
 		d.secrets = append(d.secrets, exactSecret{what: s.Source + "/" + s.Name, forms: exactForms(s.Value)})
@@ -77,7 +85,7 @@ func NewExactMatch(secrets []Secret) Detector {
 func exactForms(value string) [][]byte {
 	forms := encodedForms(value)
 	if strings.Contains(value, "\n") {
-		if trimmed := strings.TrimRight(value, "\r\n"); len(trimmed) >= minSecretLen {
+		if trimmed := strings.TrimRight(value, "\r\n"); longEnough(trimmed, minSecretRunes) {
 			forms = append(forms, encodedForms(trimmed)...)
 		}
 		inCertificate := false
@@ -89,7 +97,7 @@ func exactForms(value string) [][]byte {
 			case strings.HasPrefix(line, "-----END "):
 				inCertificate = false
 			case isKeyringHeader(line):
-			case !inCertificate && len(line) >= minLineFormLen && !strings.ContainsFunc(line, unicode.IsSpace):
+			case !inCertificate && longEnough(line, minLineFormRunes) && !strings.ContainsFunc(line, unicode.IsSpace):
 				forms = append(forms, line)
 			}
 		}
@@ -97,7 +105,7 @@ func exactForms(value string) [][]byte {
 
 	var unique [][]byte
 	for _, form := range forms {
-		if len(form) >= minSecretLen && !slices.ContainsFunc(unique, func(u []byte) bool { return string(u) == form }) {
+		if longEnough(form, minSecretRunes) && !slices.ContainsFunc(unique, func(u []byte) bool { return string(u) == form }) {
 			unique = append(unique, []byte(form))
 		}
 	}
