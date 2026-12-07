@@ -76,6 +76,16 @@ func CreateBootstrapPeerSecret(ctx *clusterd.Context, clusterInfo *cephclient.Cl
 		ns = objectType.Namespace
 		daemonType = "cluster-rbd"
 
+		// the cluster-wide key and token Secret are opt-out, see spec.security.cephx.rbdMirrorPeerKeyStrategy
+		skip, err := rbdMirrorPeerKeyDisabled(ctx, clusterInfo)
+		if err != nil {
+			return ImmediateRetryResult, errors.Wrap(err, "failed to check if the rbd-mirror-peer key should be created")
+		}
+		if skip {
+			log.NamespacedDebug(ns, logger, "skipping the cluster rbd-mirror-peer key and bootstrap peer token, rbdMirrorPeerKeyStrategy is %q", cephv1.RBDMirrorPeerKeyStrategyRemove)
+			return reconcile.Result{}, nil
+		}
+
 		// check if rbd-mirror-peer user needs to be rotated
 		shouldRotateKeys, keyType, err := shouldRotateMirrorPeerKeys(ctx, clusterInfo)
 		if err != nil {
@@ -238,6 +248,15 @@ func expandBootstrapPeerToken(ctx *clusterd.Context, clusterInfo *cephclient.Clu
 
 	// Return the base64 encoded token
 	return []byte(base64.StdEncoding.EncodeToString(decodedTokenBackToJSON)), nil
+}
+
+// rbdMirrorPeerKeyDisabled returns true when the CephCluster opted out of the cluster-wide rbd-mirror-peer key
+func rbdMirrorPeerKeyDisabled(c *clusterd.Context, clusterInfo *cephclient.ClusterInfo) (bool, error) {
+	cephObj := &cephv1.CephCluster{}
+	if err := c.Client.Get(clusterInfo.Context, clusterInfo.NamespacedName(), cephObj); err != nil {
+		return false, errors.Wrapf(err, "failed to get cluster %v to get the rbd-mirror-peer key strategy", clusterInfo.NamespacedName())
+	}
+	return cephObj.Spec.Security.CephX.RBDMirrorPeerKeyStrategy == cephv1.RBDMirrorPeerKeyStrategyRemove, nil
 }
 
 func shouldRotateMirrorPeerKeys(c *clusterd.Context, clusterInfo *cephclient.ClusterInfo) (bool, string, error) {

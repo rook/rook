@@ -366,6 +366,16 @@ type ClusterCephxConfig struct {
 	// +optional
 	RBDMirrorPeer CephxConfig `json:"rbdMirrorPeer,omitempty"`
 
+	// RBDMirrorPeerKeyStrategy controls whether Rook creates the cluster-wide `rbd-mirror-peer` CephX user
+	// and the `cluster-peer-token-<cluster name>` Secret holding the bootstrap peer token built from it.
+	// `Create` keeps the Rook behavior of creating and maintaining both for every CephCluster.
+	// `Remove` stops Rook from creating or updating the user and the Secret, and `rbdMirrorPeer` is ignored.
+	// Rook does not delete a user or Secret that already exists. Per-pool peer tokens are not affected.
+	// The default when unset is `Create`.
+	// +kubebuilder:validation:Enum="";Create;Remove
+	// +optional
+	RBDMirrorPeerKeyStrategy RBDMirrorPeerKeyStrategy `json:"rbdMirrorPeerKeyStrategy,omitempty"`
+
 	// CSI configures CephX key rotation settings for the Ceph-CSI daemons in the current Kubernetes cluster.
 	// CSI key rotation can affect existing PV connections, so take care when exercising this option.
 	// +optional
@@ -429,6 +439,17 @@ type CephxKeyRotationPolicy string
 // +kubebuilder:validation:MinLength=3
 // +kubebuilder:validation:MaxLength=8
 type CephxKeyType string
+
+// RBDMirrorPeerKeyStrategy selects whether Rook manages the cluster-wide `rbd-mirror-peer` key.
+// Supported values: Create, Remove.
+type RBDMirrorPeerKeyStrategy string
+
+const (
+	// RBDMirrorPeerKeyStrategyCreate creates and maintains the cluster-wide rbd-mirror-peer key and token Secret.
+	RBDMirrorPeerKeyStrategyCreate RBDMirrorPeerKeyStrategy = "Create"
+	// RBDMirrorPeerKeyStrategyRemove stops Rook from creating or updating the key and token Secret.
+	RBDMirrorPeerKeyStrategyRemove RBDMirrorPeerKeyStrategy = "Remove"
+)
 
 const (
 	DisabledCephxKeyRotationPolicy      CephxKeyRotationPolicy = "Disabled"
