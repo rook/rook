@@ -277,6 +277,15 @@ Once enabled, logs can be accessed in RGW pod `ops-log` sidecar containers. For 
 kubectl --namespace rook-ceph logs rook-ceph-rgw-my-store-a-59d48474d8-jv7ps --container ops-log
 ```
 
+The `ops-log` container replaces the values of the `X-Amz-Signature`, `X-Amz-Security-Token`,
+`Signature`, `temp_url_sig` and `WebIdentityToken` query parameters with `REDACTED`. S3 presigned URLs and Swift temporary URLs carry these values in their query string,
+and they allow the request to be replayed until the URL expires.
+
+!!! warning
+    Other RGW logs still record these values. The main `rgw` container logs every request's URL, query
+    string included, and the unfiltered operations log file is written to the host under
+    `dataDirHostPath`. Limit who can read RGW pod logs and the host log directory accordingly.
+
 ## Zone Settings
 
 The [zone](../../Storage-Configuration/Object-Storage-RGW/ceph-object-multisite.md) settings allow the object store to join custom created [ceph-object-zone](ceph-object-zone-crd.md).
