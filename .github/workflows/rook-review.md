@@ -43,7 +43,7 @@ engine:
   bare: false
 model: copilot/claude-opus-5.5
 plugins:
-  - jhoblitt/rook-claude/plugins/rook-maintainer@12fee62d531d9f59844312cfa1da3ab1663f99f5 # v0.28.0
+  - jhoblitt/rook-claude/plugins/rook-maintainer@f35bbe9948fa043fe3e27c62726c65e2b989f0fc # v0.33.1
 network:
   # Links outside these domains are redacted from the review; rook.io is the docs.
   allowed: [defaults, go, github, rook.io]
