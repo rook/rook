@@ -35,46 +35,48 @@ const (
 )
 
 func createOBResources(name, provisioner string) (*bktv1alpha1.ObjectBucketClaim, *bktv1alpha1.ObjectBucket) {
-	return &bktv1alpha1.ObjectBucketClaim{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      name,
-				Namespace: testNamespace,
-				Labels:    map[string]string{bucketProvisionerLabelKey: provisioner},
-			},
-			TypeMeta: metav1.TypeMeta{
-				Kind: "ObjectBucketClaim",
-			},
-			Spec: bktv1alpha1.ObjectBucketClaimSpec{
-				StorageClassName:   testSCName,
-				GenerateBucketName: name,
-			},
-			Status: bktv1alpha1.ObjectBucketClaimStatus{
-				Phase: bktv1alpha1.ObjectBucketClaimStatusPhasePending,
-			},
-		}, &bktv1alpha1.ObjectBucket{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      name,
-				Namespace: testNamespace,
-				Labels:    map[string]string{bucketProvisionerLabelKey: provisioner},
-			},
-			TypeMeta: metav1.TypeMeta{
-				Kind: "ObjectBucket",
-			},
-			Spec: bktv1alpha1.ObjectBucketSpec{
-				StorageClassName: testSCName,
-				Connection: &bktv1alpha1.Connection{
-					Endpoint: &bktv1alpha1.Endpoint{
-						BucketHost: "rook-ceph-rgw-test-store.rook-ceph.svc",
-					},
-				},
-				ClaimRef: &corev1.ObjectReference{
-					Name: name,
+	obc := &bktv1alpha1.ObjectBucketClaim{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      name,
+			Namespace: testNamespace,
+			Labels:    map[string]string{bucketProvisionerLabelKey: provisioner},
+		},
+		TypeMeta: metav1.TypeMeta{
+			Kind: "ObjectBucketClaim",
+		},
+		Spec: bktv1alpha1.ObjectBucketClaimSpec{
+			StorageClassName:   testSCName,
+			GenerateBucketName: name,
+		},
+		Status: bktv1alpha1.ObjectBucketClaimStatus{
+			Phase: bktv1alpha1.ObjectBucketClaimStatusPhasePending,
+		},
+	}
+	ob := &bktv1alpha1.ObjectBucket{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      name,
+			Namespace: testNamespace,
+			Labels:    map[string]string{bucketProvisionerLabelKey: provisioner},
+		},
+		TypeMeta: metav1.TypeMeta{
+			Kind: "ObjectBucket",
+		},
+		Spec: bktv1alpha1.ObjectBucketSpec{
+			StorageClassName: testSCName,
+			Connection: &bktv1alpha1.Connection{
+				Endpoint: &bktv1alpha1.Endpoint{
+					BucketHost: "rook-ceph-rgw-test-store.rook-ceph.svc",
 				},
 			},
-			Status: bktv1alpha1.ObjectBucketStatus{
-				Phase: bktv1alpha1.ObjectBucketStatusPhaseBound,
+			ClaimRef: &corev1.ObjectReference{
+				Name: name,
 			},
-		}
+		},
+		Status: bktv1alpha1.ObjectBucketStatus{
+			Phase: bktv1alpha1.ObjectBucketStatusPhaseBound,
+		},
+	}
+	return obc, ob
 }
 
 func createBucketNotification(name string) *cephv1.CephBucketNotification {
