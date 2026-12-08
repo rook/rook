@@ -4,7 +4,7 @@
 #
 # Usage:  ./sync-csi-operator.sh <version>  (e.g. v1.1.0)
 #
-# Run from the rook repo root.  Expects ../ceph/ceph-csi-operator to exist
+# Run from the rook repo root.  Expects ../../ceph/ceph-csi-operator to exist
 # (override with CEPH_CSI_OPERATOR_DIR).
 # Needs yq v4+ (https://github.com/mikefarah/yq).
 #
