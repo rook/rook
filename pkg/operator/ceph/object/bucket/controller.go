@@ -179,8 +179,8 @@ func (r *ReconcileBucket) reconcile(request reconcile.Request) (reconcile.Result
 
 	// Check for errors when running the bucket controller
 	select {
-	case <-errChan:
-		return opcontroller.ImmediateRetryResult, errors.Wrap(err, "failed to run bucket controller")
+	case runErr := <-errChan:
+		return opcontroller.ImmediateRetryResult, errors.Wrap(runErr, "failed to run bucket controller")
 	default:
 		log.NamedInfo(request.NamespacedName, logger, "successfully reconciled bucket provisioner")
 		return reconcile.Result{}, nil
