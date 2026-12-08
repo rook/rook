@@ -147,7 +147,7 @@ func TestExactMatchMultiLineValueLines(t *testing.T) {
 }
 
 // A line of a multi-line value is a form only if it is whitespace free and at
-// least 16 bytes, as key material is; a keyring's section header, key line
+// least 16 characters, as key material is; a keyring's section header, key line
 // and caps lines are not. Its key is collected as a secret of its own instead.
 func TestExactMatchKeyringStructureLinesAreNotForms(t *testing.T) {
 	const keyringKey = "AQBkeyringkeyexamplevalue012345=="
@@ -338,5 +338,22 @@ func TestExactMatchValueWithoutTrailingNewline(t *testing.T) {
 
 	assert.Equal(t, []Finding{
 		{Detector: d.Name(), What: "k8s-secret/ns/s:password", Location: Location{File: rel, Line: 1}},
+	}, findings)
+}
+
+// The floor counts characters, not bytes, so a value of seven two-byte
+// characters is not searched for.
+func TestExactMatchFloorCountsRunes(t *testing.T) {
+	path, rel := writeLog(t, "ééééééé\nüüüüüüüü\n")
+
+	d := NewExactMatch([]Secret{
+		{Source: "registered", Name: "seven-runes", Value: "ééééééé"},
+		{Source: "registered", Name: "eight-runes", Value: "üüüüüüüü"},
+	})
+	findings, err := d.ScanFile(path, rel)
+	require.NoError(t, err)
+
+	assert.Equal(t, []Finding{
+		{Detector: d.Name(), What: "registered/eight-runes", Location: Location{File: rel, Line: 2}},
 	}, findings)
 }

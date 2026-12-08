@@ -147,7 +147,7 @@ func TestKubernetesSecretValuesFilters(t *testing.T) {
 	secrets := secretValues(
 		newSecret("objectstore", "app-credentials", map[string]string{
 			"password": "0123456789abcdef",
-			"pin":      "0123456789abcde",
+			"pin":      "0123456",
 		}),
 		newSecret("rook-ceph", "rook-ceph-mon", map[string]string{
 			"mon-secret": monSecret,
@@ -188,7 +188,7 @@ func TestKubernetesSecretValuesKeyringKeys(t *testing.T) {
 	const (
 		rgwKey   = "AQBrgwkeyexamplevalue0123456789ab=="
 		monKey   = "AQBmonkeyexamplevalue0123456789ab=="
-		shortKey = "AQBshort"
+		shortKey = "AQBshrt"
 	)
 	rgwKeyring := "\n[client.rgw.my.store.a]\nkey = " + rgwKey + "\ncaps mon = \"allow rw\"\ncaps osd = \"allow rwx\"\n"
 	monKeyring := "[mon.]\n\tkey = " + monKey + "\n\tcaps mon = \"allow *\"\n[client.admin]\n\tkey=" + adminKey + "\n\tcaps mon = \"allow *\"\n"
@@ -384,4 +384,35 @@ func TestRegistrySecretsIsACopy(t *testing.T) {
 	require.Len(t, again, 1)
 	assert.Equal(t, "rgw-admin", again[0].Name)
 	assert.True(t, again[0].Value == "rgw-admin-secret-value")
+}
+
+// The floor counts characters, not bytes: é is two bytes in UTF-8, so seven of
+// them are fourteen bytes and still too short.
+func TestKubernetesSecretValuesFloorCountsRunes(t *testing.T) {
+	secrets := secretValues(newSecret("ns", "app-credentials", map[string]string{
+		"eight-ascii": "01234567",
+		"eight-runes": "éééééééé",
+		"seven-ascii": "0123456",
+		"seven-runes": "ééééééé",
+	}))
+
+	assert.Equal(t, []string{"ns/app-credentials:eight-ascii", "ns/app-credentials:eight-runes"}, secretNames(secrets))
+}
+
+// Beside its password, the keystone service user's Secret holds its user,
+// project and domain names and its auth type, which are public, so only the
+// password is searched for. Its identity API version, which Rook accepts only
+// as 3, is under the floor.
+func TestKubernetesSecretValuesSkipsKeystoneSettings(t *testing.T) {
+	secrets := secretValues(newSecret("keystoneauth-ns", "usersecret", map[string]string{
+		"OS_AUTH_TYPE":            "password",
+		"OS_IDENTITY_API_VERSION": "3",
+		"OS_PASSWORD":             "keystone-service-password",
+		"OS_PROJECT_DOMAIN_NAME":  "service-domain",
+		"OS_PROJECT_NAME":         "service-project",
+		"OS_USER_DOMAIN_NAME":     "service-domain",
+		"OS_USERNAME":             "rook-user",
+	}))
+
+	assert.Equal(t, []string{"keystoneauth-ns/usersecret:OS_PASSWORD"}, secretNames(secrets))
 }

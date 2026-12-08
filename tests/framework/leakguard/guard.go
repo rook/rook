@@ -277,7 +277,7 @@ func (g *Guard) scan(c collection) Result {
 func searchable(secrets []Secret) int {
 	n := 0
 	for _, s := range secrets {
-		if len(s.Value) >= minSecretLen {
+		if longEnough(s.Value, minSecretRunes) {
 			n++
 		}
 	}
