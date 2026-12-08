@@ -141,6 +141,24 @@ kubectl create -f deploy/examples/csi/nvmeof/nvmeof-pool.yaml
 
 ---
 
+### Host Key Encryption
+
+The gateway encrypts the DH-HMAC-CHAP and TLS PSK keys of the hosts it allows before it stores
+them with the rest of its state in the `.nvmeof` pool. The gateway keeps that state per gateway
+group, so the key belongs to the group, not to the CR: the operator creates it in the Secret
+`rook-ceph-nvmeof-group-<group>-encryption-key` when it first reconciles a `CephNVMeOFGateway` of
+the group, and every gateway of the group uses it, whichever CR created the gateway. The group is
+the one the gateways actually join: `group` in the generated configuration, which `nvmeofConfig`
+can override, or in the ConfigMap that `configMapRef` names. If the group name cannot be part of a
+Secret name, a hash of it is used instead; the Secret's `ceph.rook.io/nvmeof-group` annotation
+names the group in either case.
+
+The Secret is never rotated and has no owner reference, so it is kept when the CR is deleted:
+the gateway state in the pool outlives the CR, and the gateways of a CR created again for the
+group, under any name, must find the same key. If the Secret is lost or replaced, the gateway can
+no longer decrypt the host keys it has stored. Back it up together with the cluster's other
+Secrets.
+
 ## In-Cluster Deployment (for Pods)
 
 This section covers consuming NVMe-oF volumes from pods inside the Kubernetes cluster

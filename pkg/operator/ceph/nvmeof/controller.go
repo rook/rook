@@ -331,6 +331,15 @@ func (r *ReconcileCephNVMeOFGateway) reconcileCreateCephNVMeOFGateway(cephNVMeOF
 }
 
 func (r *ReconcileCephNVMeOFGateway) upCephNVMeOFGateway(cephNVMeOFGateway *cephv1.CephNVMeOFGateway) error {
+	gatewayConfig, err := r.effectiveGatewayConfig(cephNVMeOFGateway)
+	if err != nil {
+		return err
+	}
+	// Before any deployment: its pods cannot start without the Secret.
+	if err := r.ensureEncryptionKeySecret(cephNVMeOFGateway, gatewayGroup(gatewayConfig)); err != nil {
+		return err
+	}
+
 	for i := 0; i < cephNVMeOFGateway.Spec.Instances; i++ {
 		daemonID := k8sutil.IndexToName(i)
 
