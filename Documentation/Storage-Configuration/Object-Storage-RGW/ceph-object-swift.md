@@ -73,6 +73,7 @@ spec:
       tokenCacheSize: 1000
       url: https://keystone.rook-ceph.svc/
   protocols:
+    # the swift section is what enables the Swift API (swift and swift_auth)
     swift:
       accountInUrl: true
       urlPrefix: swift

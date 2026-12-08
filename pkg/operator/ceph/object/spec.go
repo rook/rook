@@ -92,7 +92,8 @@ var (
 	serviceUniqueIDSquidMinVersion    = cephver.CephVersion{Major: 19, Minor: 2, Extra: 4}
 	serviceUniqueIDTentacleMinVersion = cephver.CephVersion{Major: 20, Minor: 2, Extra: 1}
 
-	rgwAPIwithoutS3 = []string{"s3website", "swift", "swift_auth", "admin", "sts", "iam", "notifications"}
+	// The S3 protocol and its extensions, so turning S3 off removes all of them.
+	rgwS3APIs = []string{"s3", "s3control", "s3vectors"}
 
 	// used to pass Pod name and namespace to Pod container arguments.
 	podNameEnvVars = []v1.EnvVar{
@@ -577,9 +578,7 @@ func (c *clusterConfig) makeDaemonContainer(rgwConfig *rgwConfig) (v1.Container,
 		}
 	}
 
-	if flags := buildRGWConfigFlags(c.store); len(flags) != 0 {
-		container.Args = append(container.Args, flags...)
-	}
+	container.Args = append(container.Args, buildRGWConfigFlags(c.store, c.clusterInfo.CephVersion)...)
 
 	s3EncryptionEnabled, err := c.CheckRGWSSES3Enabled()
 	if err != nil {
@@ -658,7 +657,7 @@ func noLivenessProbe() *v1.Probe {
 
 func (c *clusterConfig) defaultReadinessProbe() (*v1.Probe, error) {
 	nsName := controller.NsName(c.store.Namespace, c.store.Name)
-	probePath, disableProbe := getRGWProbePath(c.store.Spec.Protocols)
+	probePath, disableProbe := getRGWProbePath(c.store.Spec.Protocols, c.clusterInfo.CephVersion)
 	if disableProbe {
 		log.NamedInfo(nsName, logger, "disabling startup probe for %q store", c.store.Name)
 		return nil, nil
@@ -695,13 +694,8 @@ func (c *clusterConfig) defaultReadinessProbe() (*v1.Probe, error) {
 }
 
 // getRGWProbePath - returns custom path for RGW probe and returns true if probe should be disabled.
-func getRGWProbePath(protocolSpec cephv1.ProtocolSpec) (path string, disable bool) {
-	enabledAPIs := buildRGWEnableAPIsConfigVal(protocolSpec)
-	if len(enabledAPIs) == 0 {
-		// all apis including s3 are enabled
-		// using default s3 Probe
-		return "", false
-	}
+func getRGWProbePath(protocolSpec cephv1.ProtocolSpec, cephVersion cephver.CephVersion) (path string, disable bool) {
+	enabledAPIs := buildRGWEnableAPIsConfigVal(protocolSpec, cephVersion)
 	if slices.Contains(enabledAPIs, "s3") {
 		// using default s3 Probe
 		return "", false
@@ -729,7 +723,7 @@ func getRGWProbePath(protocolSpec cephv1.ProtocolSpec) (path string, disable boo
 func (c *clusterConfig) defaultStartupProbe() (*v1.Probe, error) {
 	nsName := controller.NsName(c.store.Namespace, c.store.Name)
 
-	probePath, disableProbe := getRGWProbePath(c.store.Spec.Protocols)
+	probePath, disableProbe := getRGWProbePath(c.store.Spec.Protocols, c.clusterInfo.CephVersion)
 	if disableProbe {
 		log.NamedInfo(nsName, logger, "disabling startup probe for %q store", c.store.Name)
 		return nil, nil
@@ -1212,19 +1206,38 @@ func (c *clusterConfig) sseS3VaultTLSOptions(setOptions bool) []string {
 //
 // Otherwise set rgw config parameter to mon database in ./config.go -> setFlagsMonConfigStore()
 // CLI flags override values from mon db: see ceph config docs: https://docs.ceph.com/en/latest/rados/configuration/ceph-conf/#config-sources
-func buildRGWConfigFlags(objectStore *cephv1.CephObjectStore) []string {
+func buildRGWConfigFlags(objectStore *cephv1.CephObjectStore, cephVersion cephver.CephVersion) []string {
 	nsName := controller.NsName(objectStore.Namespace, objectStore.Name)
 
 	var res []string
 	// todo: move all flags here
-	if enableAPIs := buildRGWEnableAPIsConfigVal(objectStore.Spec.Protocols); len(enableAPIs) != 0 {
-		res = append(res, cephconfig.NewFlag("rgw_enable_apis", strings.Join(enableAPIs, ",")))
-		log.NamedDebug(nsName, logger, "Enabling APIs for RGW instance %q: %s", objectStore.Name, enableAPIs)
-	}
+	enableAPIs := buildRGWEnableAPIsConfigVal(objectStore.Spec.Protocols, cephVersion)
+	res = append(res, cephconfig.NewFlag("rgw_enable_apis", strings.Join(enableAPIs, ",")))
+	log.NamedDebug(nsName, logger, "Enabling APIs for RGW instance %q: %s", objectStore.Name, enableAPIs)
 	return res
 }
 
-func buildRGWEnableAPIsConfigVal(protocolSpec cephv1.ProtocolSpec) []string {
+// defaultRGWEnableAPIs returns Ceph's default rgw_enable_apis for the release, in Ceph's order.
+// Releases newer than the last one listed get its list until Rook learns their default.
+func defaultRGWEnableAPIs(cephVersion cephver.CephVersion) []string {
+	switch {
+	case cephVersion.Major >= 22:
+		return []string{"s3", "s3control", "s3website", "swift", "swift_auth", "admin", "sts", "iam", "notifications", "s3vectors"}
+	case cephVersion.Major >= cephver.Umbrella.Major:
+		return []string{"s3", "s3control", "s3website", "swift", "swift_auth", "admin", "sts", "iam", "notifications"}
+	default:
+		return []string{"s3", "s3website", "swift", "swift_auth", "admin", "sts", "iam", "notifications"}
+	}
+}
+
+// withoutAPIs removes the dropped APIs from apis in place and returns the shortened slice.
+func withoutAPIs(apis []string, drop ...string) []string {
+	return slices.DeleteFunc(apis, func(api string) bool {
+		return slices.Contains(drop, api)
+	})
+}
+
+func buildRGWEnableAPIsConfigVal(protocolSpec cephv1.ProtocolSpec, cephVersion cephver.CephVersion) []string {
 	if len(protocolSpec.EnableAPIs) != 0 {
 		// handle explicit enabledAPIs spec
 		enabledAPIs := make([]string, len(protocolSpec.EnableAPIs))
@@ -1234,17 +1247,22 @@ func buildRGWEnableAPIsConfigVal(protocolSpec cephv1.ProtocolSpec) []string {
 		return enabledAPIs
 	}
 
+	enabledAPIs := defaultRGWEnableAPIs(cephVersion)
+	if protocolSpec.Swift == nil {
+		enabledAPIs = withoutAPIs(enabledAPIs, "swift", "swift_auth")
+	}
+
 	// if enabledAPIs not set, check if S3 should be disabled
 	if protocolSpec.S3 != nil && protocolSpec.S3.Enabled != nil && !*protocolSpec.S3.Enabled { //nolint:staticcheck // S3.Enabled is deprecated but still honored for backward compatibility
-		return rgwAPIwithoutS3
+		return withoutAPIs(enabledAPIs, rgwS3APIs...)
 	}
 	// see also https://docs.ceph.com/en/octopus/radosgw/config-ref/#swift-settings on disabling s3
 	// when using '/' as prefix
 	if protocolSpec.Swift != nil && protocolSpec.Swift.UrlPrefix != nil && *protocolSpec.Swift.UrlPrefix == "/" {
 		logger.Warning("Forcefully disabled S3 as the swift prefix is given as a slash /. Ignoring any S3 options (including Enabled=true)!")
-		return rgwAPIwithoutS3
+		return withoutAPIs(enabledAPIs, rgwS3APIs...)
 	}
-	return nil
+	return enabledAPIs
 }
 
 func renderProbe(cfg rgwProbeConfig) (string, error) {

@@ -147,7 +147,10 @@ The following options can be configured in the `keystone`-section:
 
 The protocols section is divided into three parts:
 
-- `enableAPIs` - list of APIs to be enabled in RGW instance. If no values set, all APIs will be enabled. Possible values: `s3, s3website, swift, swift_auth, admin, sts, iam, notifications`. Represents RGW [rgw_enable_apis](https://docs.ceph.com/en/reef/radosgw/config-ref/#confval-rgw_enable_apis) config parameter.
+- `enableAPIs` - list of APIs to be enabled in RGW instance. Possible values: `s3, s3control, s3website, swift, swift_auth, admin, sts, iam, notifications, s3vectors`. Represents RGW [rgw_enable_apis](https://docs.ceph.com/en/reef/radosgw/config-ref/#confval-rgw_enable_apis) config parameter. Rook always passes this list to RGW as a command-line flag, which takes precedence over the Ceph config database, so an `rgw_enable_apis` value set through Ceph config (the store's `gateway.rgwConfig` or `gateway.rgwConfigFromSecret`, the CephCluster `cephConfig`, `ceph config set`, or the config-override ConfigMap) has no effect; set `enableAPIs` instead. If set, only the listed APIs are enabled. If no values set, Rook enables the APIs that Ceph enables by default for the running release, except `swift` and `swift_auth`, which are enabled only when the `swift` section is set:
+    - Ceph Squid (v19) and Tentacle (v20): `s3, s3website, admin, sts, iam, notifications`
+    - Ceph Umbrella (v21): `s3, s3control, s3website, admin, sts, iam, notifications`
+    - Ceph v22 and later: `s3, s3control, s3website, admin, sts, iam, notifications, s3vectors`
 - a section to configure S3
 - a section to configure swift
 
@@ -156,8 +159,7 @@ spec:
   [...]
   protocols:
     enableAPIs: []
-    swift:
-      # a section to configure swift
+    swift: {} # a section to configure swift
     s3:
       # a section to configure s3
   [...]
@@ -168,9 +170,11 @@ spec:
 In the `s3` section of the `protocols` section the following options can be configured:
 
 * `authUseKeystone`: Whether S3 should also authenticated using Keystone (`true`) or not (`false`). If set to `false` the default S3 auth will be used.
-* `enabled`: Whether to enable S3 (`true`) or not (`false`). The default is `true` even if the section is not listed at all! Please note that S3 should not be disabled in a [Ceph Multi Site configuration](https://docs.ceph.com/en/latest/radosgw/multisite).
+* `enabled`: Whether to enable S3 (`true`) or not (`false`). The default is `true` even if the section is not listed at all! Please note that S3 should not be disabled in a [Ceph Multi Site configuration](https://docs.ceph.com/en/latest/radosgw/multisite). Setting it to `false` also disables `s3control` and `s3vectors`, and does not enable Swift; set the `swift` section for that.
 
 #### protocols/swift settings
+
+Setting the `swift` section enables the `swift` and `swift_auth` APIs, unless `enableAPIs` is set. To enable them with every option at its default, set the section to `{}`.
 
 In the `swift` section of the `protocols` section the following options can be configured:
 
