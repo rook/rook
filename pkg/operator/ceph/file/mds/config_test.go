@@ -17,6 +17,7 @@ limitations under the License.
 package mds
 
 import (
+	"fmt"
 	"testing"
 
 	cephv1 "github.com/rook/rook/pkg/apis/ceph.rook.io/v1"
@@ -28,6 +29,15 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
+
+func TestMDSKeyringCaps(t *testing.T) {
+	assert.Equal(t, []string{"osd", "allow rw tag cephfs *=*", "mds", "allow", "mon", "allow profile mds"}, mdsKeyringCaps())
+
+	keyringFile := fmt.Sprintf(keyringTemplate, "myfs-a", "AQBkey==")
+	assert.Contains(t, keyringFile, `caps mon = "allow profile mds"`)
+	assert.Contains(t, keyringFile, `caps osd = "allow rw tag cephfs *=*"`)
+	assert.Contains(t, keyringFile, `caps mds = "allow"`)
+}
 
 func TestSetDefaultFlagsMonConfigStore(t *testing.T) {
 	clusterInfo := &cephclient.ClusterInfo{
