@@ -218,7 +218,7 @@ func TestPodSpecs(t *testing.T) {
 		"200", "100", "1337", "500", /* resources */
 		"my-priority-class", "default", "cephobjectstores.ceph.rook.io", "ceph-rgw")
 
-	t.Run(("check rgw ConfigureProbe"), func(t *testing.T) {
+	t.Run("check rgw ConfigureProbe", func(t *testing.T) {
 		c.store.Spec.HealthCheck.StartupProbe = &cephv1.ProbeSpec{Disabled: false, Probe: &v1.Probe{InitialDelaySeconds: 1000}}
 		deployment, err := c.makeDaemonContainer(rgwConfig)
 		assert.NoError(t, err)

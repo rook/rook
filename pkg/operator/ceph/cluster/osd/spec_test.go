@@ -128,16 +128,16 @@ func TestHostBasedEncryptedOSDDeployment(t *testing.T) {
 }
 
 func TestDaemonset(t *testing.T) {
-	t.Run(("device name and all devices"), func(t *testing.T) {
+	t.Run("device name and all devices", func(t *testing.T) {
 		testPodDevices(t, "", "sda", true)
 	})
-	t.Run(("data dir and device name"), func(t *testing.T) {
+	t.Run("data dir and device name", func(t *testing.T) {
 		testPodDevices(t, "/var/lib/mydatadir", "sdb", false)
 	})
-	t.Run(("all devices"), func(t *testing.T) {
+	t.Run("all devices", func(t *testing.T) {
 		testPodDevices(t, "", "", true)
 	})
-	t.Run(("no data dir and device name"), func(t *testing.T) {
+	t.Run("no data dir and device name", func(t *testing.T) {
 		testPodDevices(t, "", "", false)
 	})
 }
@@ -204,7 +204,7 @@ func testPodDevices(t *testing.T, dataDir, deviceName string, allDevices bool) {
 	assert.Equal(t, "rook-ceph-osd-0", deployment.Name)
 	assert.Equal(t, c.clusterInfo.Namespace, deployment.Namespace)
 	assert.Equal(t, serviceAccountName, deployment.Spec.Template.Spec.ServiceAccountName)
-	assert.Equal(t, int32(1), *(deployment.Spec.Replicas))
+	assert.Equal(t, int32(1), *deployment.Spec.Replicas)
 	assert.Equal(t, "node1", deployment.Spec.Template.Spec.NodeSelector[corev1.LabelHostname])
 	assert.Equal(t, corev1.RestartPolicyAlways, deployment.Spec.Template.Spec.RestartPolicy)
 	assert.Equal(t, "my-priority-class", deployment.Spec.Template.Spec.PriorityClassName)
@@ -559,7 +559,7 @@ func testPodDevices(t *testing.T, dataDir, deviceName string, allDevices bool) {
 		panic("ShareProcessNamespace should be nil")
 	}
 
-	t.Run(("check hostpid and shareprocessnamespace"), func(t *testing.T) {
+	t.Run("check hostpid and shareprocessnamespace", func(t *testing.T) {
 		clusterInfo := &cephclient.ClusterInfo{
 			Namespace:   "ns",
 			CephVersion: cephver.Squid,
@@ -579,7 +579,7 @@ func testPodDevices(t *testing.T, dataDir, deviceName string, allDevices bool) {
 		assert.True(t, shareProcessNamespace)
 	})
 
-	t.Run(("check osd ConfigureProbe"), func(t *testing.T) {
+	t.Run("check osd ConfigureProbe", func(t *testing.T) {
 		c.spec.HealthCheck.StartupProbe = make(map[cephv1.KeyType]*cephv1.ProbeSpec)
 		c.spec.HealthCheck.StartupProbe[cephv1.KeyOSD] = &cephv1.ProbeSpec{Disabled: false, Probe: &corev1.Probe{InitialDelaySeconds: 1000}}
 		c.spec.HealthCheck.LivenessProbe = make(map[cephv1.KeyType]*cephv1.ProbeSpec)
@@ -603,7 +603,7 @@ func testPodDevices(t *testing.T, dataDir, deviceName string, allDevices bool) {
 	assert.Equal(t, "rook-ceph-osd-0", deployment.Name)
 	assert.Equal(t, c.clusterInfo.Namespace, deployment.Namespace)
 	assert.Equal(t, serviceAccountName, deployment.Spec.Template.Spec.ServiceAccountName)
-	assert.Equal(t, int32(1), *(deployment.Spec.Replicas))
+	assert.Equal(t, int32(1), *deployment.Spec.Replicas)
 	assert.Equal(t, "node1", deployment.Spec.Template.Spec.NodeSelector["my_custom_hostname_label"])
 }
 
