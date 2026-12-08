@@ -106,7 +106,7 @@ func runMgrSidecar(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			logger.Errorf("failed to reconcile services. %v", err)
 		} else {
-			logger.Infof("successfully checked mgr_role label. checking again in %ds", (int)(interval.Seconds()))
+			logger.Infof("successfully checked mgr_role label. checking again in %ds", int(interval.Seconds()))
 		}
 		time.Sleep(interval)
 	}

@@ -92,7 +92,7 @@ func testDeploymentObjectWithMonPort(t *testing.T, network cephv1.NetworkSpec, m
 	}
 	fsNamespacedname := types.NamespacedName{Name: "myfs-a", Namespace: "ns"}
 
-	t.Run(("check mds ConfigureProbe"), func(t *testing.T) {
+	t.Run("check mds ConfigureProbe", func(t *testing.T) {
 		c.fs.Spec.MetadataServer.LivenessProbe = &cephv1.ProbeSpec{Disabled: false, Probe: &v1.Probe{InitialDelaySeconds: 900}}
 		deployment, err := c.makeDeployment(mdsTestConfig, fsNamespacedname)
 		assert.Nil(t, err)

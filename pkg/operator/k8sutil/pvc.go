@@ -36,20 +36,20 @@ func ExpandPVCIfRequired(ctx context.Context, client client.Client, desiredPVC *
 
 	if desiredSize.Value() > currentSize.Value() {
 
-		if currentPVC.Spec.StorageClassName == nil || *(currentPVC.Spec.StorageClassName) == "" {
+		if currentPVC.Spec.StorageClassName == nil || *currentPVC.Spec.StorageClassName == "" {
 			logger.Infof("cannot expand PVC %q because storage class is not provided", currentPVC.ObjectMeta.Name)
 			return false
 		}
 
 		// get StorageClass
 		storageClass := &storagev1.StorageClass{}
-		err := client.Get(ctx, types.NamespacedName{Name: *(currentPVC.Spec.StorageClassName)}, storageClass)
+		err := client.Get(ctx, types.NamespacedName{Name: *currentPVC.Spec.StorageClassName}, storageClass)
 		if err != nil {
-			logger.Errorf("failed to get storageClass %q. %v", *(currentPVC.Spec.StorageClassName), err)
+			logger.Errorf("failed to get storageClass %q. %v", *currentPVC.Spec.StorageClassName, err)
 			return false
 		}
 
-		if storageClass.AllowVolumeExpansion == nil || !*(storageClass.AllowVolumeExpansion) {
+		if storageClass.AllowVolumeExpansion == nil || !*storageClass.AllowVolumeExpansion {
 			logger.Infof("cannot expand PVC %q. storage class %q does not allow expansion", currentPVC.ObjectMeta.Name, storageClass.ObjectMeta.Name)
 			return false
 		}
