@@ -31,37 +31,41 @@ const (
 	sourceCephx      = "cephx"
 	sourceK8sSecret  = "k8s-secret"
 	sourceRegistered = "registered"
-
-	// minK8sSecretLen drops short values such as flags and IDs, which would
-	// match innocent text and are not worth guarding.
-	minK8sSecretLen = 16
 )
 
 // k8sSecretKeysSkipped holds the keys whose data is public by design: the
 // cluster CA; the namespace of a service account token; the identifiers and
 // addresses Rook stores beside credentials and logs routinely, such as the
-// cluster FSID, cephx user names, monitor addresses, and an object store's
-// endpoint URL and TLS Secret name; and the identifying half of a credential
-// pair, which Rook logs too: an S3 access key ID, as stored by the object user,
-// the admin ops user and the realm keys Secrets, or a Kafka user name. A key
-// is skipped by name in every Secret of every guarded namespace, not in one
-// Secret, so never add a key whose value could be key material, a password or
-// a token in any Secret.
+// cluster FSID, cephx user names, monitor addresses, an object store's
+// endpoint URL and TLS Secret name, and a keystone service user's project and
+// domain names, which RGW logs with its configuration; the identifying half of
+// a credential pair, which is logged too: an S3 access key ID, as stored by
+// the object user, the admin ops user and the realm keys Secrets, a Kafka user
+// name, or a keystone service user name; and a keystone service user's auth
+// type, whose one accepted value is the word password. A key is skipped by
+// name in every Secret of every guarded namespace, not in one Secret, so never
+// add a key whose value could be key material, a password or a token in any
+// Secret.
 var k8sSecretKeysSkipped = map[string]bool{
-	"access-key":          true,
-	"AccessKey":           true,
-	"accessKey":           true,
-	"AWS_ACCESS_KEY_ID":   true,
-	"ca.crt":              true,
-	"ceph-username":       true,
-	"Endpoint":            true,
-	"fsid":                true,
-	"mon_host":            true,
-	"mon_initial_members": true,
-	"namespace":           true,
-	"SSLCertSecretName":   true,
-	"user-name":           true,
-	"userID":              true,
+	"access-key":             true,
+	"AccessKey":              true,
+	"accessKey":              true,
+	"AWS_ACCESS_KEY_ID":      true,
+	"ca.crt":                 true,
+	"ceph-username":          true,
+	"Endpoint":               true,
+	"fsid":                   true,
+	"mon_host":               true,
+	"mon_initial_members":    true,
+	"namespace":              true,
+	"OS_AUTH_TYPE":           true,
+	"OS_PROJECT_DOMAIN_NAME": true,
+	"OS_PROJECT_NAME":        true,
+	"OS_USER_DOMAIN_NAME":    true,
+	"OS_USERNAME":            true,
+	"SSLCertSecretName":      true,
+	"user-name":              true,
+	"userID":                 true,
 }
 
 // skipK8sSecretKey reports whether key of the Secret named secretName holds
@@ -115,8 +119,8 @@ func CephxSecrets(ctx context.Context, run ToolboxRunner, namespace string) ([]S
 	return secrets, nil
 }
 
-// kubernetesSecretValues returns the values of at least minK8sSecretLen bytes
-// in secret, ordered by Name: each data value, except of the keys
+// kubernetesSecretValues returns the values of at least minSecretRunes
+// characters in secret, ordered by Name: each data value, except of the keys
 // skipK8sSecretKey reports as public, named <namespace>/<secret>:<key>; and of
 // a value in Ceph's keyring format, the key on its nth key line, named
 // <namespace>/<secret>:<key>[keyring key <n>]. A keyring key is named by its
@@ -124,14 +128,15 @@ func CephxSecrets(ctx context.Context, run ToolboxRunner, namespace string) ([]S
 //
 // Each value is emitted whole. The exact-match detector scans line by line, so
 // of a multi-line value it also searches for each whitespace-free line of at
-// least 16 bytes outside a certificate, such as a private key's PEM body
-// lines. A keyring's key line is not one, so its key is emitted on its own:
-// CephxSecrets lists only the entities that exist when it runs, and those of
-// an object store's gateways or a filesystem's MDSs are removed with it.
+// least minLineFormRunes characters outside a certificate, such as a private
+// key's PEM body lines. A keyring's key line is not one, so its key is emitted
+// on its own: CephxSecrets lists only the entities that exist when it runs,
+// and those of an object store's gateways or a filesystem's MDSs are removed
+// with it.
 func kubernetesSecretValues(secret *corev1.Secret) []Secret {
 	var secrets []Secret
 	add := func(name, value string) {
-		if len(value) < minK8sSecretLen {
+		if !longEnough(value, minSecretRunes) {
 			return
 		}
 		secrets = append(secrets, Secret{

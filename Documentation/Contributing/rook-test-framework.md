@@ -126,8 +126,8 @@ It searches that capture for:
     toolbox before the teardown; and the values a test registers. Each value is searched raw, base64
     and hex encoded, query escaped, as the body of the string Go's `%q` or JSON renders, and as Go
     renders its bytes; the lines of a value spanning lines, such as a PEM key's body, are searched
-    too. Secret values shorter than 16 bytes, other values shorter than 8 bytes, and keys that are
-    identifiers by design (see below), are not searched for.
+    too. Values shorter than 8 characters, and keys whose values are public by design or only
+    identify a credential (see below), are not searched for.
 * **Credential patterns**: the default rules of [betterleaks](https://github.com/betterleaks/betterleaks)
     and Rook's own rules for cephx keys and S3 secret keys.
 
