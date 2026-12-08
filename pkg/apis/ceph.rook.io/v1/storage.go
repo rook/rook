@@ -72,7 +72,7 @@ func (s *StorageScopeSpec) ResolveNode(nodeName string) *Node {
 	var node *Node
 	for i := range s.Nodes {
 		if s.Nodes[i].Name == nodeName {
-			node = &(s.Nodes[i])
+			node = &s.Nodes[i]
 			break
 		}
 	}
@@ -103,8 +103,8 @@ func (s *StorageScopeSpec) resolveNodeSelection(node *Node) {
 		}
 	}
 
-	resolveString(&(node.Selection.DeviceFilter), s.Selection.DeviceFilter, "")
-	resolveString(&(node.Selection.DevicePathFilter), s.Selection.DevicePathFilter, "")
+	resolveString(&node.Selection.DeviceFilter, s.Selection.DeviceFilter, "")
+	resolveString(&node.Selection.DevicePathFilter, s.Selection.DevicePathFilter, "")
 
 	if len(node.Selection.Devices) == 0 {
 		node.Selection.Devices = s.Devices
@@ -138,7 +138,7 @@ func (s *StorageScopeSpec) NodeWithNameExists(name string) bool {
 
 // GetUseAllDevices returns whether all devices should be used.
 func (s *Selection) GetUseAllDevices() bool {
-	return s.UseAllDevices != nil && *(s.UseAllDevices)
+	return s.UseAllDevices != nil && *s.UseAllDevices
 }
 
 func resolveString(setting *string, parent, defaultVal string) {

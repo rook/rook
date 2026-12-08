@@ -238,16 +238,16 @@ func TestScheduleFailoverImmediately(t *testing.T) {
 	assert.NoError(t, err)
 
 	// mon a is assigned to a node, so it should not failover immediately
-	assert.False(t, c.shouldFailoverMonImmediately((t.Context()), "a"))
+	assert.False(t, c.shouldFailoverMonImmediately(t.Context(), "a"))
 	// mon b is not assigned to a node, so it should not failover immediately
-	assert.False(t, c.shouldFailoverMonImmediately((t.Context()), "b"))
+	assert.False(t, c.shouldFailoverMonImmediately(t.Context(), "b"))
 	// mon c is assigned to a non-existent node, so it should failover immediately
-	assert.True(t, c.shouldFailoverMonImmediately((t.Context()), "c"))
+	assert.True(t, c.shouldFailoverMonImmediately(t.Context(), "c"))
 	// Test that the function detects node deletion when called repeatedly
 	err = clientset.CoreV1().Nodes().Delete(t.Context(), "a", metav1.DeleteOptions{})
 	assert.NoError(t, err)
 	// node a has been deleted, so mon a should failover immediately
-	assert.True(t, c.shouldFailoverMonImmediately((t.Context()), "a"))
+	assert.True(t, c.shouldFailoverMonImmediately(t.Context(), "a"))
 }
 
 func TestTrackMonsOutOfQuorum(t *testing.T) {

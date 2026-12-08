@@ -66,12 +66,13 @@ type NamespacedWatcher[T, L runtime.Object] interface {
 // nameScopedListWatch returns a ListWatch restricted to a single resource name.
 func nameScopedListWatch[T, L runtime.Object](ctx context.Context, client NamespacedWatcher[T, L], name string) *cache.ListWatch {
 	fs := fields.OneTermEqualSelector("metadata.name", name).String()
+	// The caller's ctx, not the one client-go passes in, decides when these requests are cancelled.
 	return &cache.ListWatch{
-		ListFunc: func(opts metav1.ListOptions) (runtime.Object, error) {
+		ListWithContextFunc: func(_ context.Context, opts metav1.ListOptions) (runtime.Object, error) {
 			opts.FieldSelector = fs
 			return client.List(ctx, opts)
 		},
-		WatchFunc: func(opts metav1.ListOptions) (watch.Interface, error) {
+		WatchFuncWithContext: func(_ context.Context, opts metav1.ListOptions) (watch.Interface, error) {
 			opts.FieldSelector = fs
 			return client.Watch(ctx, opts)
 		},

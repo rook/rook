@@ -218,7 +218,7 @@ func TestPodSpecs(t *testing.T) {
 		"200", "100", "1337", "500", /* resources */
 		"my-priority-class", "default", "cephobjectstores.ceph.rook.io", "ceph-rgw")
 
-	t.Run(("check rgw ConfigureProbe"), func(t *testing.T) {
+	t.Run("check rgw ConfigureProbe", func(t *testing.T) {
 		c.store.Spec.HealthCheck.StartupProbe = &cephv1.ProbeSpec{Disabled: false, Probe: &v1.Probe{InitialDelaySeconds: 1000}}
 		deployment, err := c.makeDaemonContainer(rgwConfig)
 		assert.NoError(t, err)
@@ -1670,7 +1670,7 @@ func Test_buildRGWEnableAPIsConfigVal(t *testing.T) {
 			args: args{
 				protocolSpec: cephv1.ProtocolSpec{
 					S3: &cephv1.S3Spec{
-						Enabled: new(bool),
+						Enabled: new(bool), //nolint:staticcheck // S3.Enabled is deprecated but still honored for backward compatibility
 					},
 				},
 			},
@@ -1707,7 +1707,7 @@ func Test_buildRGWEnableAPIsConfigVal(t *testing.T) {
 						" swift ",
 					},
 					S3: &cephv1.S3Spec{
-						Enabled: new(bool),
+						Enabled: new(bool), //nolint:staticcheck // S3.Enabled is deprecated but still honored for backward compatibility
 					},
 				},
 			},
@@ -1809,7 +1809,7 @@ func Test_getRGWProbePathAndCode(t *testing.T) {
 				protocolSpec: cephv1.ProtocolSpec{
 					EnableAPIs: []cephv1.ObjectStoreAPI{},
 					S3: &cephv1.S3Spec{
-						Enabled: new(bool),
+						Enabled: new(bool), //nolint:staticcheck // S3.Enabled is deprecated but still honored for backward compatibility
 					},
 					Swift: &cephv1.SwiftSpec{},
 				},

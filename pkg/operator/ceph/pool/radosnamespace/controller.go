@@ -546,7 +546,7 @@ func (r *ReconcileCephBlockPoolRadosNamespace) cleanup(radosNamespace *cephv1.Ce
 }
 
 func checkBlockPoolMirroring(cephBlockPool *cephv1.CephBlockPool) bool {
-	return !(cephBlockPool.Spec.Mirroring.Enabled)
+	return !cephBlockPool.Spec.Mirroring.Enabled
 }
 
 func (r *ReconcileCephBlockPoolRadosNamespace) reconcileMirroring(cephBlockPoolRadosNamespace *cephv1.CephBlockPoolRadosNamespace, cephBlockPool *cephv1.CephBlockPool) error {
