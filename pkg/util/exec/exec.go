@@ -142,7 +142,7 @@ func executeCommandWithTimeout(timeout time.Duration, command string, stdin *str
 				// never return. Give up on the captured output after a grace period
 				// rather than blocking the caller forever.
 				select {
-				case <-done:
+				case <-done: //nolint:errcheck // the timeout is reported whatever the killed process's exit status
 					return strings.TrimSpace(b.String()), fmt.Errorf("%s the command %s to return", TimeoutWaitingForMessage, command)
 				case <-time.After(outputDrainGracePeriod):
 					return "", fmt.Errorf("%s the command %s to return", TimeoutWaitingForMessage, command)
