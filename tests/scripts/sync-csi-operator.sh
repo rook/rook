@@ -7,6 +7,9 @@
 # Run from the rook repo root.  Expects ../ceph/ceph-csi-operator to exist
 # (override with CEPH_CSI_OPERATOR_DIR).
 # Needs yq v4+ (https://github.com/mikefarah/yq).
+#
+# The tag is taken only from https://github.com/ceph/ceph-csi-operator; a local
+# tag of the same name that differs from it is an error (delete it and rerun).
 
 set -e
 
@@ -15,20 +18,24 @@ VERSION="${1:?Usage: $0 <version>  (e.g. v1.1.0)}"
 
 ROOK_ROOT="$(pwd)"
 OPERATOR_DIR="${CEPH_CSI_OPERATOR_DIR:-$ROOK_ROOT/../../ceph/ceph-csi-operator}"
+UPSTREAM="https://github.com/ceph/ceph-csi-operator.git"
 OUTPUT="$ROOK_ROOT/deploy/examples/csi-operator.yaml"
 
 [ -d "$ROOK_ROOT/deploy/examples" ] || { echo "Run from the rook repo root."; exit 1; }
 [ -d "$OPERATOR_DIR/.git" ]         || { echo "ceph-csi-operator not found at $OPERATOR_DIR"; exit 1; }
 command -v yq &>/dev/null            || { echo "yq v4+ required"; exit 1; }
 
-# Fetch tags from all remotes and checkout the requested release
+# Other remotes in this clone may carry a same-named tag, so fetch it only from
+# upstream; without --force, a local tag that differs makes the fetch fail.
 cd "$OPERATOR_DIR"
-git fetch --all --tags --force
-if ! git rev-parse --verify "refs/tags/$VERSION" >/dev/null 2>&1; then
-  echo "error: tag '$VERSION' does not exist in $OPERATOR_DIR"
+git fetch --no-tags "$UPSTREAM" "refs/tags/$VERSION:refs/tags/$VERSION" || {
+  echo "error: could not fetch tag '$VERSION' from $UPSTREAM"
+  echo "(if git reported it would clobber an existing tag, run: git -C \"$OPERATOR_DIR\" tag -d \"$VERSION\" and rerun)"
   exit 1
-fi
-git checkout "$VERSION"
+}
+# Check out the commit, not the name, which a same-named local branch would shadow.
+COMMIT="$(git rev-parse --verify "refs/tags/$VERSION^{commit}")"
+git checkout --detach "$COMMIT"
 
 # Build with NAME_PREFIX=ceph-csi- to match rook's existing resource names
 echo "Building ceph-csi-operator $VERSION installer …"
