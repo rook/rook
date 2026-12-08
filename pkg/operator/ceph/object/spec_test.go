@@ -1670,7 +1670,7 @@ func Test_buildRGWEnableAPIsConfigVal(t *testing.T) {
 			args: args{
 				protocolSpec: cephv1.ProtocolSpec{
 					S3: &cephv1.S3Spec{
-						Enabled: new(bool),
+						Enabled: new(bool), //nolint:staticcheck // S3.Enabled is deprecated but still honored for backward compatibility
 					},
 				},
 			},
@@ -1707,7 +1707,7 @@ func Test_buildRGWEnableAPIsConfigVal(t *testing.T) {
 						" swift ",
 					},
 					S3: &cephv1.S3Spec{
-						Enabled: new(bool),
+						Enabled: new(bool), //nolint:staticcheck // S3.Enabled is deprecated but still honored for backward compatibility
 					},
 				},
 			},
@@ -1809,7 +1809,7 @@ func Test_getRGWProbePathAndCode(t *testing.T) {
 				protocolSpec: cephv1.ProtocolSpec{
 					EnableAPIs: []cephv1.ObjectStoreAPI{},
 					S3: &cephv1.S3Spec{
-						Enabled: new(bool),
+						Enabled: new(bool), //nolint:staticcheck // S3.Enabled is deprecated but still honored for backward compatibility
 					},
 					Swift: &cephv1.SwiftSpec{},
 				},
