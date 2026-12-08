@@ -148,6 +148,20 @@ func add(mgr manager.Manager, r reconcile.Reconciler) error {
 		return errors.Wrap(err, "failed to watch CephNVMeOFGateway CRD")
 	}
 
+	// The gateways copy the mTLS certificates when they start; roll them out when the Secret changes.
+	err = c.Watch(
+		source.Kind(
+			mgr.GetCache(),
+			&v1.Secret{},
+			handler.TypedEnqueueRequestsFromMapFunc(func(ctx context.Context, secret *v1.Secret) []reconcile.Request {
+				return mtlsSecretOwners(ctx, mgr.GetClient(), secret)
+			}),
+		),
+	)
+	if err != nil {
+		return errors.Wrap(err, "failed to watch nvmeof mtls secrets")
+	}
+
 	for _, t := range objectsToWatch {
 		err = watchOwnedCoreObject(c, mgr, t)
 		if err != nil {
@@ -339,6 +353,9 @@ func (r *ReconcileCephNVMeOFGateway) upCephNVMeOFGateway(cephNVMeOFGateway *ceph
 	if err := r.ensureEncryptionKeySecret(cephNVMeOFGateway, gatewayGroup(gatewayConfig)); err != nil {
 		return err
 	}
+	if _, err := r.checkMTLSSecret(cephNVMeOFGateway, mtlsEnabled(gatewayConfig)); err != nil {
+		return err
+	}
 
 	for i := 0; i < cephNVMeOFGateway.Spec.Instances; i++ {
 		daemonID := k8sutil.IndexToName(i)
@@ -483,10 +500,10 @@ func getNVMeOFGatewayConfig(poolName, daemonName, podIP, anaGroup string, hostNe
 	if err != nil {
 		return "", errors.Wrap(err, "failed to create mtls section")
 	}
-	mtlsSection.Key("server_key").SetValue("./server.key")
-	mtlsSection.Key("client_key").SetValue("./client.key")
-	mtlsSection.Key("server_cert").SetValue("./server.crt")
-	mtlsSection.Key("client_cert").SetValue("./client.crt")
+	mtlsSection.Key("server_key").SetValue(mtlsDir + "/server.key")
+	mtlsSection.Key("client_key").SetValue(mtlsDir + "/client.key")
+	mtlsSection.Key("server_cert").SetValue(mtlsDir + "/server.crt")
+	mtlsSection.Key("client_cert").SetValue(mtlsDir + "/client.crt")
 
 	// Set default [spdk] section
 	spdkSection, err := cfg.NewSection("spdk")

@@ -16,6 +16,15 @@ chmod 444 /etc/ceph/ceph.conf
 chmod 440 /etc/ceph/keyring
 chmod 400 /etc/ceph/encryption.key
 
+# Mounted only when [gateway] enable_auth is on; [mtls] points here.
+if [ -d /tmp/nvmeof-mtls ]; then
+    mkdir -p /etc/ceph/mtls
+    for f in server.key server.crt client.key client.crt; do
+        cp "/tmp/nvmeof-mtls/${f}" "/etc/ceph/mtls/${f}"
+    done
+    chmod 400 /etc/ceph/mtls/*
+fi
+
 # ARGS: all args are assumed to be 'ceph' CLI args
 # Use "$@" to pass through Ceph CLI arguments (e.g., --connect-timeout, --mon-host, --keyring, etc.)
 # This allows easy passthru of arguments set by Rook's methods for Ceph CLI options

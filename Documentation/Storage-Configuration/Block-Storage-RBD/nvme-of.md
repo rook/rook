@@ -159,6 +159,60 @@ group, under any name, must find the same key. If the Secret is lost or replaced
 no longer decrypt the host keys it has stored. Back it up together with the cluster's other
 Secrets.
 
+### Gateway API Authentication
+
+The gateways are managed through a gRPC API on port 5500, which the NVMe-oF CSI driver and the
+`nvmeof` CLI use to create subsystems, namespaces and hosts. By default the API is plaintext and
+unauthenticated: anyone who can reach the port can, for example, allow any host to connect to a
+subsystem, bypassing DH-HMAC-CHAP. To require mutual TLS, set `enable_auth` in `nvmeofConfig`:
+
+```yaml
+spec:
+  nvmeofConfig:
+    gateway:
+      enable_auth: "true"
+```
+
+Before setting it, create the Secret `rook-ceph-nvmeof-<name>-mtls` in the CR's namespace with
+the keys `server.key`, `server.crt`, `client.key` and `client.crt` (PEM). The gateway presents
+the server certificate, and accepts only clients presenting the client certificate; every API
+client, including the monitor client that runs inside each gateway pod, needs the client key and
+certificate. The operator does not create these certificates because the API's clients outside
+the cluster need the same ones.
+
+```console
+kubectl -n rook-ceph create secret generic rook-ceph-nvmeof-nvmeof-mtls \
+  --from-file=server.key --from-file=server.crt \
+  --from-file=client.key --from-file=client.crt
+```
+
+The server certificate must be valid for the address clients connect to, including the
+gateway's own address, which the monitor client uses. With `hostNetwork: true` this is the
+address of the node the gateway runs on, so include the addresses of all nodes that can run a
+gateway as IP subject alternative names. With `hostNetwork: false` it is the pod IP, which changes
+whenever the pod is replaced.
+
+When `configMapRef` is set, `nvmeofConfig` is ignored and the operator reads `enable_auth` from
+the referenced ConfigMap instead, so set it there. The operator copies the files to
+`/etc/ceph/mtls`, so the `[mtls]` section of that ConfigMap must point there:
+
+```ini
+[mtls]
+server_key = /etc/ceph/mtls/server.key
+client_key = /etc/ceph/mtls/client.key
+server_cert = /etc/ceph/mtls/server.crt
+client_cert = /etc/ceph/mtls/client.crt
+```
+
+While `enable_auth` is set and the Secret is missing or lacks one of the keys, the reconcile fails
+and the gateways are not updated.
+
+The gateway pods copy the certificates when they start. When the Secret changes, for example when
+the certificates are renewed, the operator updates the gateway deployments, which restarts the
+gateways with the new certificates. Renew the certificates before they expire: a gateway whose
+server certificate has expired cannot be reached through its API, and the monitor client inside
+the pod cannot reach it either.
+
 ## In-Cluster Deployment (for Pods)
 
 This section covers consuming NVMe-oF volumes from pods inside the Kubernetes cluster
