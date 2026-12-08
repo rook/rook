@@ -139,7 +139,7 @@ The following options can be configured in the `keystone`-section:
 
 * `acceptedRoles`: The OpenStack Keystone [roles](https://docs.openstack.org/keystone/latest/admin/cli-manage-projects-users-and-roles.html#roles-and-role-assignments) accepted by RGW when authenticating against Keystone.
 * `implicitTenants`: Indicates whether to use implicit tenants. This can be `true`, `false`, `swift` and `s3`. For more details see the Ceph RadosGW documentation on [multitenancy](https://docs.ceph.com/en/latest/radosgw/multitenancy/).
-* `serviceUserSecretName`: the name of the user secret containing the credentials for the admin user to use by rgw when communicating with Keystone. See [Object Store with Keystone and Swift](../../Storage-Configuration/Object-Storage-RGW/ceph-object-swift.md) for more details on what the secret must contain.
+* `serviceUserSecretName`: the name of the user secret containing the credentials for the admin user to use by rgw when communicating with Keystone. See [Object Store with Keystone and Swift](../../Storage-Configuration/Object-Storage-RGW/ceph-object-swift.md) for more details on what the secret must contain. The password may contain special characters such as `#`, `;` and `\`, but not a backtick or a line break. See [special characters in config values](../Cluster/ceph-cluster-crd.md#special-characters-in-config-values).
 * `tokenCacheSize`: specifies the maximum number of entries in each Keystone token cache.
 * `url`: The url of the Keystone API endpoint to use.
 
@@ -571,6 +571,11 @@ spec:
 * `rgwConfigFromSecret` - same as `rgwConfig` but config value is referenced from k8s secret.
 * `rgwCommandFlags` - These configurations are applied as CLI arguments and result in RGW daemons
     restarting when updates are applied. Restarts are desired behavior for some RGW configs.
+
+!!! note
+    Values of `rgwConfig` and `rgwConfigFromSecret` may contain special characters such as `#`, `;` and `\`,
+    which Rook escapes when it stores them. A value with a line break or a backtick is rejected.
+    See [special characters in config values](../Cluster/ceph-cluster-crd.md#special-characters-in-config-values).
 
 !!! note
     Once an `rgwConfig` or `rgwConfigFromSecret` is set, it will not be removed from Ceph's central config store when removed
