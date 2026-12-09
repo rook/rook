@@ -360,10 +360,10 @@ func (c *Cluster) makeMonDaemonContainer(monConfig *monConfig) corev1.Container 
 		// mons don't use --ms-bind-msgr1 to control whether they bind to v1 port or not.
 		// in order to force use of only v2 port, Rook must include the port in the bind addr
 		if c.spec.Network.DualStack {
-			// in a dual stack environment, Rook can't know whether IPv4 or IPv6 will be used.
-			// in order to be safe, don't add the port to the bind addr. this will mean that mons
-			// might listen on both msgr1 and msgr2 ports, but it is more critical to make sure mons
-			// don't crash than to forcefully disable msgr1
+			// in a dual stack environment, Rook can't know whether the pod IP is IPv4 or IPv6.
+			// Ceph accepts square brackets around an IPv4 addr as well as an IPv6 one, so the
+			// bracketed form carries the port for either family.
+			bindaddr = fmt.Sprintf("[%s]:%d", bindaddr, DefaultMsgr2Port)
 		} else if c.spec.Network.IPFamily == cephv1.IPv6 {
 			// IPv6 addrs have to be surrounded in square brackets when a port is given
 			bindaddr = fmt.Sprintf("[%s]:%d", bindaddr, DefaultMsgr2Port)
