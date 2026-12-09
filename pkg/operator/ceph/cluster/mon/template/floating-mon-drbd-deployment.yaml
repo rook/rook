@@ -342,6 +342,7 @@ spec:
               mount {{ .DRBD_DEVICE_NAME }} {{ .CONTAINER_DATA_DIR }}
 
               echo "Starting ceph-mon..."
+              # the bind addr is quoted because its square brackets are a glob pattern to sh
               exec ceph-mon \
                 --fsid={{ .FSID }} \
                 --keyring=/etc/ceph/keyring-store/keyring \
@@ -359,7 +360,7 @@ spec:
                 --foreground \
                 --public-addr={{ .PUBLIC_IP }} \
                 --setuser-match-path={{ .CONTAINER_DATA_DIR }}/store.db \
-                --public-bind-addr=$(ROOK_POD_IP)
+                "--public-bind-addr={{ .PUBLIC_BIND_ADDR }}"
           ports:
             - name: tcp-msgr2
               containerPort: 3300

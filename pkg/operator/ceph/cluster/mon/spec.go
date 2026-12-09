@@ -360,10 +360,10 @@ func (c *Cluster) makeMonDaemonContainer(monConfig *monConfig) corev1.Container 
 		// mons don't use --ms-bind-msgr1 to control whether they bind to v1 port or not.
 		// in order to force use of only v2 port, Rook must include the port in the bind addr
 		if c.spec.Network.DualStack {
-			// in a dual stack environment, Rook can't know whether IPv4 or IPv6 will be used.
-			// in order to be safe, don't add the port to the bind addr. this will mean that mons
-			// might listen on both msgr1 and msgr2 ports, but it is more critical to make sure mons
-			// don't crash than to forcefully disable msgr1
+			// in a dual stack environment, Rook can't know whether the pod IP is IPv4 or IPv6.
+			// Ceph accepts square brackets around an IPv4 addr as well as an IPv6 one, so the
+			// bracketed form carries the port for either family.
+			bindaddr = fmt.Sprintf("[%s]:%d", bindaddr, DefaultMsgr2Port)
 		} else if c.spec.Network.IPFamily == cephv1.IPv6 {
 			// IPv6 addrs have to be surrounded in square brackets when a port is given
 			bindaddr = fmt.Sprintf("[%s]:%d", bindaddr, DefaultMsgr2Port)
@@ -496,8 +496,22 @@ func (c *Cluster) buildFloatingMonTemplateParams(
 	p["HOST_CRASH_DIR"] = dataPathMap.HostCrashDir()
 	p["CONTAINER_DATA_DIR"] = dataPathMap.ContainerDataDir
 	p["ROOK_MSGR2"] = floatingMonMsgr2Value(&c.spec)
+	p["PUBLIC_BIND_ADDR"] = floatingMonPublicBindAddr(monConfig.Port)
 
 	return p, nil
+}
+
+// floatingMonPublicBindAddr returns the floating mon's --public-bind-addr value. As for the other
+// mons, a bind addr without a port has ceph-mon listen on both the msgr1 and msgr2 ports, so a mon
+// on the msgr2 port, which is how requireMsgr2 creates it, needs the port in its bind addr. The
+// template sets no IP family, and Ceph accepts square brackets around an IPv4 addr as well as an
+// IPv6 one.
+func floatingMonPublicBindAddr(port int32) string {
+	podIP := controller.ContainerEnvVarReference("ROOK_POD_IP")
+	if port != DefaultMsgr2Port {
+		return podIP
+	}
+	return fmt.Sprintf("[%s]:%d", podIP, DefaultMsgr2Port)
 }
 
 // floatingMonMsgr2Value returns the ROOK_MSGR2 env var value derived from the cluster network spec,
