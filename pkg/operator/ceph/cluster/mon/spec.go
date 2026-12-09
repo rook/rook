@@ -498,8 +498,22 @@ func (c *Cluster) buildFloatingMonTemplateParams(
 	p["HOST_CRASH_DIR"] = dataPathMap.HostCrashDir()
 	p["CONTAINER_DATA_DIR"] = dataPathMap.ContainerDataDir
 	p["ROOK_MSGR2"] = floatingMonMsgr2Value(&c.spec)
+	p["PUBLIC_BIND_ADDR"] = floatingMonPublicBindAddr(monConfig.Port)
 
 	return p, nil
+}
+
+// floatingMonPublicBindAddr returns the floating mon's --public-bind-addr value. As for the other
+// mons, a bind addr without a port has ceph-mon listen on both the msgr1 and msgr2 ports, so a mon
+// on the msgr2 port, which is how requireMsgr2 creates it, needs the port in its bind addr. The
+// template sets no IP family, and Ceph accepts square brackets around an IPv4 addr as well as an
+// IPv6 one.
+func floatingMonPublicBindAddr(port int32) string {
+	podIP := controller.ContainerEnvVarReference("ROOK_POD_IP")
+	if port != DefaultMsgr2Port {
+		return podIP
+	}
+	return fmt.Sprintf("[%s]:%d", podIP, DefaultMsgr2Port)
 }
 
 // floatingMonMsgr2Value returns the ROOK_MSGR2 env var value derived from the cluster network spec,

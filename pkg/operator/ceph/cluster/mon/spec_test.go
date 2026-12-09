@@ -17,11 +17,8 @@ limitations under the License.
 package mon
 
 import (
-<<<<<<< HEAD
 	"context"
-=======
 	"slices"
->>>>>>> b8cd014 (mon: carry the msgr2 port in the dual-stack bind address)
 	"strings"
 	"testing"
 
