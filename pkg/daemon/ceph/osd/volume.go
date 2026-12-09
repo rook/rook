@@ -56,13 +56,7 @@ const (
 // These are not constants because they are used by the tests
 var (
 	cephConfigDir = "/var/lib/ceph"
-	cephLogDir    = "/var/log/ceph"
 	lvmConfPath   = "/etc/lvm/lvm.conf"
-	cvLogDir      = ""
-
-	// callCephVolume and the lvm-mode and replacement prepare calls log here: a temporary location
-	// that isn't persisted, so a printed failure log carries none of a previous pod's failures
-	cephVolumeTmpLogDir = filepath.Join(os.TempDir(), "ceph-log")
 
 	isEncrypted = os.Getenv(oposd.EncryptedDeviceEnvVarName) == "true"
 	isOnPVC     = os.Getenv(oposd.PVCBackedOSDVarName) == "true"
@@ -305,18 +299,11 @@ func deviceInOSDInfoList(device string, osds []oposd.OSDInfo) bool {
 func (a *OsdAgent) initializeBlockPVC(context *clusterd.Context, devices *DeviceOsdMapping, lvBackedPV bool) (string, string, string, error) {
 	// we need to return the block if raw mode is used and the lv if lvm mode
 	baseCommand := "stdbuf"
-	var baseArgs []string
 	storeFlag := a.storeConfig.GetStoreFlag()
 
-	// Create a specific log directory so that each prepare command will have its own log
-	// Only do this if nothing is present so that we don't override existing logs
-	cvLogDir = path.Join(cephLogDir, a.nodeName)
-	err := os.MkdirAll(cvLogDir, 0o750)
+	baseArgs, err := stdbufCephVolumeArgs("raw", "prepare", storeFlag)
 	if err != nil {
-		logger.Errorf("failed to create ceph-volume log directory %q, continue with default %q. %v", cvLogDir, cephLogDir, err)
-		baseArgs = []string{"-oL", cephVolumeCmd, "raw", "prepare", storeFlag}
-	} else {
-		baseArgs = []string{"-oL", cephVolumeCmd, "--log-path", cvLogDir, "raw", "prepare", storeFlag}
+		return "", "", "", err
 	}
 
 	var metadataArg, walArg []string
@@ -398,10 +385,8 @@ func (a *OsdAgent) initializeBlockPVC(context *clusterd.Context, devices *Device
 			// execute ceph-volume with the device
 			op, err := context.Executor.ExecuteCommandWithCombinedOutput(baseCommand, immediateExecuteArgs...)
 			if err != nil {
-				cvLogFilePath := path.Join(cvLogDir, "ceph-volume.log")
-
 				// Print c-v log before exiting
-				cvLog := readCVLogContent(cvLogFilePath)
+				cvLog := readCVLogContent(sys.CephVolumeLogFile())
 				if cvLog != "" {
 					logger.Errorf("%s", cvLog)
 				}
@@ -632,10 +617,12 @@ func (a *OsdAgent) initializeDevices(context *clusterd.Context, devices *DeviceO
 // the paths of the devices that were newly prepared.
 func (a *OsdAgent) initializeDevicesRawMode(context *clusterd.Context, devices *DeviceOsdMapping) ([]string, error) {
 	baseCommand := "stdbuf"
-	cephVolumeMode := "raw"
 	storeFlag := a.storeConfig.GetStoreFlag()
 
-	baseArgs := []string{"-oL", cephVolumeCmd, cephVolumeMode, "prepare", storeFlag}
+	baseArgs, err := stdbufCephVolumeArgs("raw", "prepare", storeFlag)
+	if err != nil {
+		return nil, err
+	}
 
 	var preparedDevices []string
 	for name, device := range devices.Entries {
@@ -664,10 +651,8 @@ func (a *OsdAgent) initializeDevicesRawMode(context *clusterd.Context, devices *
 			// execute ceph-volume with the device
 			op, err := context.Executor.ExecuteCommandWithCombinedOutput(baseCommand, immediateExecuteArgs...)
 			if err != nil {
-				cvLogFilePath := path.Join(cephLogDir, "ceph-volume.log")
-
 				// Print c-v log before exiting
-				cvLog := readCVLogContent(cvLogFilePath)
+				cvLog := readCVLogContent(sys.CephVolumeLogFile())
 				if cvLog != "" {
 					logger.Errorf("%s", cvLog)
 				}
@@ -687,16 +672,15 @@ func (a *OsdAgent) initializeDevicesRawMode(context *clusterd.Context, devices *
 
 func (a *OsdAgent) initializeDevicesLVMMode(context *clusterd.Context, devices *DeviceOsdMapping) error {
 	storeFlag := a.storeConfig.GetStoreFlag()
-	logPath := cephVolumeTmpLogDir
-	if err := os.MkdirAll(logPath, 0o700); err != nil {
-		return errors.Wrapf(err, "failed to create dir %q", logPath)
-	}
 
 	// Use stdbuf to capture the python output buffer such that we can write to the pod log as the logging happens
 	// instead of using the default buffering that will log everything after ceph-volume exits. That holds for
 	// the reports only: the output of a prepare is captured, so that it is redacted before it is logged.
 	baseCommand := "stdbuf"
-	baseArgs := []string{"-oL", cephVolumeCmd, "--log-path", logPath, "lvm", "batch", "--prepare", storeFlag, "--yes"}
+	baseArgs, err := stdbufCephVolumeArgs("lvm", "batch", "--prepare", storeFlag, "--yes")
+	if err != nil {
+		return err
+	}
 	if a.storeConfig.EncryptedDevice {
 		baseArgs = append(baseArgs, encryptedFlag)
 	}
@@ -846,7 +830,7 @@ func (a *OsdAgent) initializeDevicesLVMMode(context *clusterd.Context, devices *
 
 				// execute ceph-volume immediately with the device-specific setting instead of batching up multiple devices together
 				if err := runLVMPrepare(context, baseCommand, immediateExecuteArgs...); err != nil {
-					cvLog := readCVLogContent(filepath.Join(cephVolumeTmpLogDir, "ceph-volume.log"))
+					cvLog := readCVLogContent(sys.CephVolumeLogFile())
 					if cvLog != "" {
 						logger.Errorf("%s", cvLog)
 					}
@@ -876,7 +860,10 @@ func (a *OsdAgent) initializeDevicesLVMMode(context *clusterd.Context, devices *
 		}
 		if hasPart {
 			// ceph-volume lvm prepare --data {vg/lv} --block.wal {partition} --block.db {/path/to/device}
-			baseArgs := []string{"-oL", cephVolumeCmd, "--log-path", logPath, "lvm", "prepare", storeFlag}
+			baseArgs, err := stdbufCephVolumeArgs("lvm", "prepare", storeFlag)
+			if err != nil {
+				return err
+			}
 			if a.storeConfig.EncryptedDevice {
 				baseArgs = append(baseArgs, encryptedFlag)
 			}
@@ -1046,7 +1033,11 @@ func ZapDevice(context *clusterd.Context, devicePath string) error {
 	// First, attempt ceph-volume lvm zap
 	// zap reports the logical volume's lv_tags, which for an encrypted OSD carry the dm-crypt
 	// lockbox secret, so neither branch may log the output as-is
-	output, err := context.Executor.ExecuteCommandWithCombinedOutput("stdbuf", "-oL", cephVolumeCmd, "lvm", "zap", devicePath)
+	args, err := stdbufCephVolumeArgs("lvm", "zap", devicePath)
+	if err != nil {
+		return err
+	}
+	output, err := context.Executor.ExecuteCommandWithCombinedOutput("stdbuf", args...)
 	if err != nil {
 		// log and continue with direct cleanup
 		logger.Warningf("ceph-volume lvm zap failed for %q (will continue with direct cleanup): %s. %v", devicePath, redactCephVolumeOutput(output), err)
@@ -1644,27 +1635,34 @@ func redactCephVolumeOutput(output string) string {
 	return cephxKeyRegex.ReplaceAllString(output, "*****")
 }
 
-func callCephVolume(context *clusterd.Context, args ...string) (string, error) {
+// stdbufCephVolumeArgs returns the arguments for stdbuf that run ceph-volume line-buffered with its
+// log in sys.CephVolumeLogDir: -oL, ceph-volume, --log-path <dir>, then args. The log is not
+// persisted, so a failure log that is printed carries none of the failures of a previous pod.
+func stdbufCephVolumeArgs(args ...string) ([]string, error) {
+	cvArgs, err := sys.CephVolumeArgs(args...)
+	if err != nil {
+		return nil, err
+	}
+
 	// Use stdbuf to capture the python output buffer such that we can write to the pod log as the
 	// logging happens instead of using the default buffering that will log everything after
 	// ceph-volume exits
-	baseCommand := "stdbuf"
+	return append([]string{"-oL", cephVolumeCmd}, cvArgs...), nil
+}
 
-	// Send the log to a temp location that isn't persisted to disk so that we can print out the
-	// failure log later without also printing out past failures
-	// TODO: does this mess up expectations from the ceph log collector daemon?
-	logPath := cephVolumeTmpLogDir
-	if err := os.MkdirAll(logPath, 0o700); err != nil {
-		return "", errors.Wrapf(err, "failed to create dir %q", logPath)
+func callCephVolume(context *clusterd.Context, args ...string) (string, error) {
+	baseCommand := "stdbuf"
+	cvArgs, err := stdbufCephVolumeArgs(args...)
+	if err != nil {
+		return "", err
 	}
-	baseArgs := []string{"-oL", cephVolumeCmd, "--log-path", logPath}
 
 	// Do not use combined output for "list" calls, otherwise we will get stderr in the output and this will break the json unmarshall
 	f := context.Executor.ExecuteCommandWithOutput
-	co, err := f(baseCommand, append(baseArgs, args...)...)
+	co, err := f(baseCommand, cvArgs...)
 	if err != nil {
 		// Print c-v log before exiting with failure
-		cvLog := readCVLogContent(filepath.Join(cephVolumeTmpLogDir, "ceph-volume.log"))
+		cvLog := readCVLogContent(sys.CephVolumeLogFile())
 		logger.Errorf("%s", redactCephVolumeOutput(co))
 		if cvLog != "" {
 			logger.Errorf("%s", cvLog)
