@@ -261,7 +261,7 @@ Make a record of it; we need it in the CRD.
 
 On the IBM Cloud, the user must create a Service ID, then assign an Access Policy to this service.
 Ultimately, a Service API Key needs to be generated. All the steps are summarized in the [official
-documentation](https://www.ibm.com/docs/en/cloud-private/3.2.0?topic=dg-creating-service-id-by-using-cloud-private-management-console).
+documentation](https://cloud.ibm.com/docs/iam?topic=iam-serviceids).
 
 The Service ID must be granted access to the Key Protect Service. Once the Service API Key is
 generated, store it in a Kubernetes Secret.

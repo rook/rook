@@ -4,7 +4,7 @@ title: Quickstart
 
 Welcome to Rook! We hope you have a great experience installing the Rook **cloud-native storage orchestrator** platform to enable highly available, durable Ceph storage in Kubernetes clusters.
 
-Don't hesitate to ask questions in our [Slack channel](https://rook-io.slack.com). Sign up for the Rook Slack [here](https://slack.rook.io).
+Don't hesitate to ask questions in our Slack channel. Sign up for the Rook Slack [here](https://slack.rook.io).
 
 This guide will walk through the basic setup of a Ceph cluster and enable K8s applications to consume block, object, and file storage.
 
