@@ -110,6 +110,12 @@ func (r *ReconcileNode) createOrUpdateCephCrash(node corev1.Node, tolerations []
 				InitContainers: []corev1.Container{
 					getCrashDirInitContainer(cephCluster),
 					getCrashChownInitContainer(cephCluster),
+					controller.RemoveCephVolumeLogsInitContainer(
+						*config.NewDatalessDaemonDataPathMap(cephCluster.GetNamespace(), cephCluster.Spec.DataDirHostPath),
+						cephCluster.Spec.CephVersion.Image,
+						controller.GetContainerImagePullPolicy(cephCluster.Spec.CephVersion.ImagePullPolicy),
+						cephv1.GetCrashCollectorResources(cephCluster.Spec.Resources),
+					),
 				},
 				Containers: []corev1.Container{
 					getCrashDaemonContainer(cephCluster, *cephVersion),
