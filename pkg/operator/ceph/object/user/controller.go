@@ -240,7 +240,7 @@ func (r *ReconcileObjectStoreUser) Reconcile(context context.Context, request re
 	// workaround because the rook logging mechanism is not compatible with the controller-runtime logging interface
 	reconcileResponse, cephObjectStoreUser, err := r.reconcile(request)
 	if err != nil {
-		r.updateStatus(k8sutil.ObservedGenerationNotAvailable, request.NamespacedName, k8sutil.ReconcileFailedStatus, nil)
+		_ = r.updateStatus(k8sutil.ObservedGenerationNotAvailable, request.NamespacedName, k8sutil.ReconcileFailedStatus, nil)
 		log.NamedError(request.NamespacedName, logger, "failed to reconcile %v", err)
 	}
 
@@ -279,7 +279,7 @@ func (r *ReconcileObjectStoreUser) reconcile(request reconcile.Request) (reconci
 
 	// The CR was just created, initializing status fields
 	if cephObjectStoreUser.Status == nil {
-		r.updateStatus(k8sutil.ObservedGenerationNotAvailable, request.NamespacedName, k8sutil.EmptyStatus, nil)
+		_ = r.updateStatus(k8sutil.ObservedGenerationNotAvailable, request.NamespacedName, k8sutil.EmptyStatus, nil)
 	}
 
 	// Make sure a CephCluster is present otherwise do nothing
@@ -417,7 +417,12 @@ func (r *ReconcileObjectStoreUser) reconcile(request reconcile.Request) (reconci
 
 	// update ObservedGeneration in status at the end of reconcile
 	// Set Ready status, we are done reconciling
-	r.updateStatus(observedGeneration, request.NamespacedName, k8sutil.ReadyStatus, liveUser)
+	// Propagate an error so a status write conflict (common right after the
+	// .status.keys write) requeues the reconcile instead of leaving the CR
+	// permanently without a phase.
+	if err := r.updateStatus(observedGeneration, request.NamespacedName, k8sutil.ReadyStatus, liveUser); err != nil {
+		return reconcile.Result{}, *cephObjectStoreUser, errors.Wrap(err, "failed to update object store user status to ready")
+	}
 
 	// Return and do not requeue
 	log.NamedDebug(request.NamespacedName, logger, "done reconciling")
@@ -948,15 +953,15 @@ func (r *ReconcileObjectStoreUser) resolveAccountRef(u *cephv1.CephObjectStoreUs
 // updateStatus updates an object with a given status. liveUser, when non-nil,
 // is the rgw user as reported by the admin ops API at the end of a successful
 // reconcile; its effective state is echoed into `.status.info`.
-func (r *ReconcileObjectStoreUser) updateStatus(observedGeneration int64, name types.NamespacedName, status string, liveUser *admin.User) {
+func (r *ReconcileObjectStoreUser) updateStatus(observedGeneration int64, name types.NamespacedName, status string, liveUser *admin.User) error {
 	user := &cephv1.CephObjectStoreUser{}
 	if err := r.client.Get(r.opManagerContext, name, user); err != nil {
 		if kerrors.IsNotFound(err) {
 			log.NamedDebug(name, logger, "CephObjectStoreUser resource not found. Ignoring since object must be deleted.")
-			return
+			return nil
 		}
 		log.NamedWarning(name, logger, "failed to retrieve object store user %q to update status to %q. %v", name, status, err)
-		return
+		return err
 	}
 	if user.Status == nil {
 		user.Status = &cephv1.ObjectStoreUserStatus{}
@@ -971,9 +976,10 @@ func (r *ReconcileObjectStoreUser) updateStatus(observedGeneration int64, name t
 	}
 	if err := reporting.UpdateStatus(r.client, user); err != nil {
 		log.NamedError(name, logger, "failed to set object store user %q status to %q. %v", name, status, err)
-		return
+		return err
 	}
 	log.NamedDebug(name, logger, "object store user %q status updated to %q", name, status)
+	return nil
 }
 
 // updates `.status.keys`. This functionality is not included as part of
