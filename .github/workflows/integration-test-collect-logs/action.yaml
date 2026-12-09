@@ -1,7 +1,7 @@
 # The canary tests use ./.github/workflows/collect-logs instead; the go
 # integration tests write their logs elsewhere and publish them differently.
 name: Integration test log collector
-description: Collect go integration test logs, publish them, and offer post-job debugging
+description: Collect go integration test logs and publish them
 inputs:
   artifact-name:
     description: name to publish the collected logs under
@@ -45,8 +45,3 @@ runs:
       with:
         name: ${{ inputs.artifact-name }}
         path: /home/runner/work/rook/rook/tests/integration/_output/tests/
-
-    - name: consider (post-job) debugging
-      uses: ./.github/workflows/upterm_debug
-      with:
-        debug-ci: ${{ contains(github.event.pull_request.labels.*.name, 'debug-ci') }}

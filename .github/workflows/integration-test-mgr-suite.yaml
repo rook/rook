@@ -40,10 +40,9 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: consider  (pre-job) debugging
-        uses: ./.github/workflows/tmate_debug
+      - name: consider (pre-job) debugging
+        uses: ./.github/workflows/upterm_debug
         with:
-          use-tmate: ${{ secrets.USE_TMATE }}
           debug-ci: ${{ contains(github.event.pull_request.labels.*.name, 'debug-ci') }}
 
       - name: setup cluster resources
@@ -72,8 +71,3 @@ jobs:
         with:
           name: ceph-mgr-suite-artifact-${{ matrix.kubernetes-version }}
           path: /home/runner/work/rook/rook/tests/integration/_output/tests/
-
-      - name: consider (post-job) debugging
-        uses: ./.github/workflows/upterm_debug
-        with:
-          debug-ci: ${{ contains(github.event.pull_request.labels.*.name, 'debug-ci') }}
