@@ -16,7 +16,10 @@ limitations under the License.
 package osd
 
 import (
+	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -27,6 +30,7 @@ import (
 	exectest "github.com/rook/rook/pkg/util/exec/test"
 	"github.com/rook/rook/pkg/util/sys"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -333,20 +337,20 @@ NAME="sdb1" SIZE="30" TYPE="part" PKNAME="sdb"`, nil
 				} else if strings.Contains(args[2], "vg1-lv2") {
 					return "vg1:lv2:", nil
 				}
-			} else if command == "ceph-volume" {
-				if args[0] == "inventory" {
-					if strings.Contains(args[3], "/mnt/set1-0-data-qfhfk") {
+			} else if command == "ceph-volume" && args[0] == "--log-path" {
+				if args[2] == "inventory" {
+					if strings.Contains(args[5], "/mnt/set1-0-data-qfhfk") {
 						return cvInventoryOutputNotAvailableBluestoreLabel, nil
-					} else if strings.Contains(args[3], "sdb") {
+					} else if strings.Contains(args[5], "sdb") {
 						// sdb is locked
 						return cvInventoryOutputNotAvailableLocked, nil
-					} else if strings.Contains(args[3], "sdc") {
+					} else if strings.Contains(args[5], "sdc") {
 						// sdc is too small
 						return cvInventoryOutputNotAvailableSmall, nil
 					}
 
 					return cvInventoryOutputAvailable, nil
-				} else if args[0] == "lvm" && args[1] == "list" {
+				} else if args[2] == "lvm" && args[3] == "list" {
 					return `{}`, nil
 				}
 			} else if command == "stdbuf" {
@@ -587,4 +591,67 @@ func TestGetVolumeGroupName(t *testing.T) {
 
 	vgName = getVolumeGroupName(invalidLVPath2)
 	assert.Equal(t, vgName, "")
+}
+
+func TestStartOSDCephVolumeArgs(t *testing.T) {
+	const osdUUID = "6e7c4d3f-3494-4dc1-90dc-58527fdf05d7"
+	logDir := useCephVolumeLogDir(t)
+	origConfigDir, origLVMConfPath := cephConfigDir, lvmConfPath
+	cephConfigDir = t.TempDir()
+	lvmConfPath = filepath.Join(t.TempDir(), "lvm.conf")
+	t.Cleanup(func() { cephConfigDir, lvmConfPath = origConfigDir, origLVMConfPath })
+	require.NoError(t, os.MkdirAll(filepath.Join(cephConfigDir, "osd"), 0o750))
+	require.NoError(t, os.WriteFile(lvmConfPath, []byte("udev_sync = 1\n"), 0o600))
+
+	var calls [][]string
+	executor := &exectest.MockExecutor{
+		MockExecuteCommand: func(command string, args ...string) error {
+			calls = append(calls, append([]string{command}, args...))
+			return nil
+		},
+	}
+
+	err := StartOSD(&clusterd.Context{Executor: executor}, "bluestore", "7", osdUUID, "", true, true, []string{"--foreground"})
+	require.NoError(t, err)
+
+	require.Len(t, calls, 2)
+	assert.Equal(t, []string{"stdbuf", "-oL", "ceph-volume", "--log-path", logDir, "lvm", "activate", "--no-systemd", "--bluestore", "7", osdUUID}, calls[0])
+	assert.Equal(t, []string{"ceph-osd", "--foreground"}, calls[1])
+}
+
+func TestDestroyOSDCephVolumeArgs(t *testing.T) {
+	logDir := useCephVolumeLogDir(t)
+
+	var zapArgs []string
+	executor := &exectest.MockExecutor{
+		MockExecuteCommandWithOutput: func(command string, args ...string) (string, error) {
+			switch {
+			case command == "stdbuf" && slices.Contains(args, "lvm") && slices.Contains(args, "list"):
+				return "{}", nil
+			case command == "stdbuf" && slices.Contains(args, "raw") && slices.Contains(args, "list"):
+				return cephVolumeRAWTestResult, nil
+			case command == "lsblk":
+				return fmt.Sprintf(`SIZE="17179869184" ROTA="1" RO="0" TYPE="disk" PKNAME="" NAME="%s" KNAME="%s"`, args[0], args[0]), nil
+			case command == "sgdisk":
+				return "Disk identifier (GUID): 18484D7E-5287-4CE9-AC73-D02FB69055CE", nil
+			case command == "ceph" && slices.Contains(args, "destroy"):
+				return "", nil
+			}
+			return "", errors.Errorf("unknown command %s %v", command, args)
+		},
+		MockExecuteCommandWithCombinedOutput: func(command string, args ...string) (string, error) {
+			if command == "stdbuf" && slices.Contains(args, "zap") {
+				zapArgs = args
+				return "", nil
+			}
+			return "", errors.Errorf("unknown command %s %v", command, args)
+		},
+	}
+	clusterInfo := &cephclient.ClusterInfo{Namespace: "ns", FSID: "4bfe8b72-5e69-4330-b6c0-4d914db8ab89", Context: t.Context()}
+
+	osdInfo, err := DestroyOSD(&clusterd.Context{Executor: executor}, clusterInfo, 1, false)
+	require.NoError(t, err)
+
+	assert.Equal(t, 1, osdInfo.ID)
+	assert.Equal(t, []string{"-oL", "ceph-volume", "--log-path", logDir, "lvm", "zap", "/dev/vdc", "--destroy"}, zapArgs)
 }

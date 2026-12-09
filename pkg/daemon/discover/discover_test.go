@@ -19,6 +19,7 @@ package discover
 
 import (
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -407,10 +408,18 @@ func TestDeviceListsEqual(t *testing.T) {
 }
 
 func TestGetCephVolumeInventory(t *testing.T) {
+	origLogDir := sys.CephVolumeLogDir
+	sys.CephVolumeLogDir = filepath.Join(t.TempDir(), "ceph-log")
+	t.Cleanup(func() { sys.CephVolumeLogDir = origLogDir })
+
 	run := 0
+	var cephVolumeArgs []string
 	executor := &exectest.MockExecutor{
 		MockExecuteCommandWithOutput: func(command string, arg ...string) (string, error) {
 			run++
+			if command == "ceph-volume" {
+				cephVolumeArgs = arg
+			}
 			logger.Infof("run %d command %s", run, command)
 			switch run {
 			case 1:
@@ -448,6 +457,7 @@ func TestGetCephVolumeInventory(t *testing.T) {
 	cvdata, err := getCephVolumeInventory(context)
 
 	assert.Nil(t, err)
+	assert.Equal(t, []string{"--log-path", sys.CephVolumeLogDir, "inventory", "--format", "json"}, cephVolumeArgs)
 	assert.Equal(t, len(*cvdata), 2)
 	assert.Equal(t, (*cvdata)["/dev/sda"], dev_sda)
 	assert.Equal(t, (*cvdata)["/dev/sdb"], dev_sdb)

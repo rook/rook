@@ -17,6 +17,7 @@ limitations under the License.
 package cleanup
 
 import (
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -26,6 +27,7 @@ import (
 	"github.com/rook/rook/pkg/clusterd"
 	"github.com/rook/rook/pkg/daemon/ceph/client"
 	exectest "github.com/rook/rook/pkg/util/exec/test"
+	"github.com/rook/rook/pkg/util/sys"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -38,6 +40,9 @@ func TestBuildDataSource(t *testing.T) {
 
 func TestBuildShredCommands(t *testing.T) {
 	var i int32 = 1
+	origLogDir := sys.CephVolumeLogDir
+	sys.CephVolumeLogDir = filepath.Join(t.TempDir(), "ceph-log")
+	t.Cleanup(func() { sys.CephVolumeLogDir = origLogDir })
 
 	executor := &exectest.MockExecutor{
 		MockExecuteCommandWithOutput: func(command string, args ...string) (string, error) {
@@ -72,10 +77,10 @@ func TestBuildShredCommands(t *testing.T) {
 		want   []ShredCommand
 	}{
 		{"quick-zero", fields{c, &client.ClusterInfo{}, &cephv1.SanitizeDisksSpec{Method: cephv1.SanitizeMethodQuick, Iteration: i, DataSource: cephv1.SanitizeDataSourceZero}}, "/dev/sda", []ShredCommand{
-			{command: "ceph-volume", args: []string{"lvm", "zap", "/dev/sda"}},
+			{command: "ceph-volume", args: []string{"--log-path", sys.CephVolumeLogDir, "lvm", "zap", "/dev/sda"}},
 		}},
 		{"quick-random", fields{c, &client.ClusterInfo{}, &cephv1.SanitizeDisksSpec{Method: cephv1.SanitizeMethodQuick, Iteration: i, DataSource: cephv1.SanitizeDataSourceRandom}}, "/dev/sda", []ShredCommand{
-			{command: "ceph-volume", args: []string{"lvm", "zap", "/dev/sda"}},
+			{command: "ceph-volume", args: []string{"--log-path", sys.CephVolumeLogDir, "lvm", "zap", "/dev/sda"}},
 		}},
 		{"complete-zero-2tb", fields{c, &client.ClusterInfo{}, &cephv1.SanitizeDisksSpec{Method: cephv1.SanitizeMethodComplete, Iteration: i, DataSource: cephv1.SanitizeDataSourceZero}}, "/dev/sda", []ShredCommand{
 			{command: "shred", args: []string{"--random-source=/dev/zero", "--force", "--verbose", "--iterations=1", "/dev/sda"}},

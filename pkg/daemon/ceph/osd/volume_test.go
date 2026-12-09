@@ -23,7 +23,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -409,8 +408,7 @@ func TestConfigureCVDevices(t *testing.T) {
 		}
 		executor.MockExecuteCommandWithCombinedOutput = func(command string, args ...string) (string, error) {
 			logger.Infof("[MockExecuteCommandWithCombinedOutput] %s %v", command, args)
-			if args[1] == "ceph-volume" && args[2] == "raw" && args[3] == "prepare" && args[4] == "--bluestore" && args[6] == "/mnt/set1-data-0-rpf2k" ||
-				args[1] == "ceph-volume" && args[4] == "raw" && args[5] == "prepare" && args[6] == "--bluestore" && args[8] == "/mnt/set1-data-0-rpf2k" {
+			if args[1] == "ceph-volume" && args[4] == "raw" && args[5] == "prepare" && args[6] == "--bluestore" && args[8] == "/mnt/set1-data-0-rpf2k" {
 				return "", nil
 			}
 			if slices.Contains(args, "lvm") && slices.Contains(args, "list") {
@@ -592,8 +590,8 @@ func TestConfigureCVDevices(t *testing.T) {
 		deviceClassSet := false
 		executor.MockExecuteCommandWithCombinedOutput = func(command string, args ...string) (string, error) {
 			logger.Infof("[MockExecuteCommandWithCombinedOutput] %s %v", command, args)
-			if args[1] == "ceph-volume" && args[2] == "raw" && args[3] == "prepare" && args[4] == "--bluestore" && args[7] == "--crush-device-class" {
-				assert.Equal(t, "myclass", args[8])
+			if args[1] == "ceph-volume" && args[2] == "--log-path" && args[4] == "raw" && args[5] == "prepare" && args[6] == "--bluestore" && args[9] == "--crush-device-class" {
+				assert.Equal(t, "myclass", args[10])
 				deviceClassSet = true
 				return "", nil
 			}
@@ -638,7 +636,7 @@ func TestConfigureCVDevices(t *testing.T) {
 			if args[0] == "auth" && args[1] == "get-or-create-key" {
 				return "{\"key\":\"mysecurekey\"}", nil
 			}
-			if args[1] == "ceph-volume" && args[2] == "--log-path" && args[3] == "/tmp/ceph-log" {
+			if args[1] == "ceph-volume" && args[2] == "--log-path" && args[3] == sys.CephVolumeLogDir {
 				return `{}`, nil
 			}
 			return "", errors.Errorf("unknown command %s %s", command, args)
@@ -646,8 +644,8 @@ func TestConfigureCVDevices(t *testing.T) {
 		deviceClassSet := false
 		executor.MockExecuteCommandWithCombinedOutput = func(command string, args ...string) (string, error) {
 			logger.Infof("[MockExecuteCommandWithCombinedOutput] %s %v", command, args)
-			if args[1] == "ceph-volume" && args[2] == "raw" && args[3] == "prepare" && args[4] == "--bluestore" && args[7] == "--crush-device-class" {
-				assert.Equal(t, "myclass", args[8])
+			if args[1] == "ceph-volume" && args[2] == "--log-path" && args[4] == "raw" && args[5] == "prepare" && args[6] == "--bluestore" && args[9] == "--crush-device-class" {
+				assert.Equal(t, "myclass", args[10])
 				deviceClassSet = true
 				return "", nil
 			}
@@ -701,7 +699,7 @@ func TestConfigureCVDevices(t *testing.T) {
 		}
 		executor.MockExecuteCommandWithCombinedOutput = func(command string, args ...string) (string, error) {
 			logger.Infof("[MockExecuteCommandWithCombinedOutput] %s %v", command, args)
-			if args[1] == "ceph-volume" && args[2] == "raw" && args[3] == "prepare" && args[4] == "--bluestore" {
+			if args[1] == "ceph-volume" && args[2] == "--log-path" && args[4] == "raw" && args[5] == "prepare" && args[6] == "--bluestore" {
 				return "", nil
 			}
 			if command == "cryptsetup" && args[0] == "luksDump" {
@@ -749,7 +747,7 @@ func TestConfigureCVDevices(t *testing.T) {
 		}
 		executor.MockExecuteCommandWithCombinedOutput = func(command string, args ...string) (string, error) {
 			logger.Infof("[MockExecuteCommandWithCombinedOutput] %s %v", command, args)
-			if args[1] == "ceph-volume" && args[2] == "raw" && args[3] == "prepare" && args[4] == "--bluestore" {
+			if args[1] == "ceph-volume" && args[2] == "--log-path" && args[4] == "raw" && args[5] == "prepare" && args[6] == "--bluestore" {
 				return "", nil
 			}
 			if command == "cryptsetup" && args[0] == "luksDump" {
@@ -776,7 +774,7 @@ func TestConfigureCVDevices(t *testing.T) {
 
 func testBaseArgs(args []string) error {
 	// stdbuf -oL ceph-volume --log-path /tmp/ceph-log lvm batch --prepare --bluestore --yes --osds-per-device 1 --crush-device-class hdd /dev/sda --db-devices /dev/sdl1 --report
-	if args[1] == "ceph-volume" && args[2] == "--log-path" && args[3] == "/tmp/ceph-log" && args[4] == "lvm" && args[5] == "batch" && args[6] == "--prepare" && args[7] == "--bluestore" && args[8] == "--yes" {
+	if args[1] == "ceph-volume" && args[2] == "--log-path" && args[3] == sys.CephVolumeLogDir && args[4] == "lvm" && args[5] == "batch" && args[6] == "--prepare" && args[7] == "--bluestore" && args[8] == "--yes" {
 		return nil
 	}
 
@@ -785,7 +783,7 @@ func testBaseArgs(args []string) error {
 
 func testBasePrepareArgs(args []string) error {
 	// stdbuf -oL ceph-volume --log-path /tmp/ceph-log lvm prepare --bluestore --crush-device-class hdd --data /dev/sda --block.db /dev/sdj1
-	if args[1] == "ceph-volume" && args[2] == "--log-path" && args[3] == "/tmp/ceph-log" && args[4] == "lvm" && args[5] == "prepare" && args[6] == "--bluestore" {
+	if args[1] == "ceph-volume" && args[2] == "--log-path" && args[3] == sys.CephVolumeLogDir && args[4] == "lvm" && args[5] == "prepare" && args[6] == "--bluestore" {
 		return nil
 	}
 
@@ -1624,8 +1622,7 @@ func TestInitializeBlockPVC(t *testing.T) {
 	executor := &exectest.MockExecutor{}
 	executor.MockExecuteCommandWithCombinedOutput = func(command string, args ...string) (string, error) {
 		logger.Infof("%s %v", command, args)
-		if args[1] == "ceph-volume" && args[2] == "raw" && args[3] == "prepare" && args[4] == "--bluestore" ||
-			args[1] == "ceph-volume" && args[4] == "raw" && args[5] == "prepare" && args[6] == "--bluestore" {
+		if args[1] == "ceph-volume" && args[4] == "raw" && args[5] == "prepare" && args[6] == "--bluestore" {
 			return initializeBlockPVCTestResult, nil
 		}
 
@@ -1652,8 +1649,7 @@ func TestInitializeBlockPVC(t *testing.T) {
 
 	executor.MockExecuteCommandWithCombinedOutput = func(command string, args ...string) (string, error) {
 		logger.Infof("%s %v", command, args)
-		if args[1] == "ceph-volume" && args[2] == "raw" && args[3] == "prepare" && args[4] == "--bluestore" && args[7] == "--crush-device-class" ||
-			args[1] == "ceph-volume" && args[4] == "raw" && args[5] == "prepare" && args[6] == "--bluestore" && args[9] == "--crush-device-class" {
+		if args[1] == "ceph-volume" && args[4] == "raw" && args[5] == "prepare" && args[6] == "--bluestore" && args[9] == "--crush-device-class" {
 			if len(args) > 9 {
 				assert.Equal(t, "foo", args[10])
 			} else {
@@ -1684,8 +1680,7 @@ func TestInitializeBlockPVC(t *testing.T) {
 	// per-device class overrides node-level
 	executor.MockExecuteCommandWithCombinedOutput = func(command string, args ...string) (string, error) {
 		logger.Infof("%s %v", command, args)
-		if args[1] == "ceph-volume" && args[2] == "raw" && args[3] == "prepare" && args[4] == "--bluestore" && args[7] == "--crush-device-class" ||
-			args[1] == "ceph-volume" && args[4] == "raw" && args[5] == "prepare" && args[6] == "--bluestore" && args[9] == "--crush-device-class" {
+		if args[1] == "ceph-volume" && args[4] == "raw" && args[5] == "prepare" && args[6] == "--bluestore" && args[9] == "--crush-device-class" {
 			if len(args) > 9 {
 				assert.Equal(t, "bar", args[10])
 			} else {
@@ -1729,8 +1724,7 @@ func TestInitializeBlockPVC(t *testing.T) {
 	}
 	executor.MockExecuteCommandWithCombinedOutput = func(command string, args ...string) (string, error) {
 		logger.Infof("%s %v", command, args)
-		if args[1] == "ceph-volume" && args[2] == "raw" && args[3] == "prepare" && args[4] == "--bluestore" && args[7] == "--osd-id" && args[8] == "3" ||
-			args[1] == "ceph-volume" && args[4] == "raw" && args[5] == "prepare" && args[6] == "--bluestore" && args[9] == "--osd-id" && args[10] == "3" {
+		if args[1] == "ceph-volume" && args[4] == "raw" && args[5] == "prepare" && args[6] == "--bluestore" && args[9] == "--osd-id" && args[10] == "3" {
 			return initializeBlockPVCTestResult, nil
 		}
 
@@ -1751,8 +1745,7 @@ func TestInitializeBlockPVC(t *testing.T) {
 	}
 	executor.MockExecuteCommandWithCombinedOutput = func(command string, args ...string) (string, error) {
 		logger.Infof("%s %v", command, args)
-		if args[1] == "ceph-volume" && args[2] == "raw" && args[3] == "prepare" && args[4] == "--bluestore" && args[7] != "--osd-id" && args[8] != "3" ||
-			args[1] == "ceph-volume" && args[4] == "raw" && args[5] == "prepare" && args[6] == "--bluestore" && args[9] != "--osd-id" && args[10] != "3" {
+		if args[1] == "ceph-volume" && args[4] == "raw" && args[5] == "prepare" && args[6] == "--bluestore" && args[9] != "--osd-id" && args[10] != "3" {
 			return initializeBlockPVCTestResult, nil
 		}
 
@@ -1769,8 +1762,7 @@ func TestInitializeBlockPVCWithMetadata(t *testing.T) {
 	executor := &exectest.MockExecutor{}
 	executor.MockExecuteCommandWithCombinedOutput = func(command string, args ...string) (string, error) {
 		logger.Infof("%s %v", command, args)
-		if args[1] == "ceph-volume" && args[2] == "raw" && args[3] == "prepare" && args[4] == "--bluestore" && args[7] == "--block.db" ||
-			args[1] == "ceph-volume" && args[4] == "raw" && args[5] == "prepare" && args[6] == "--bluestore" && args[9] == "--block.db" {
+		if args[1] == "ceph-volume" && args[4] == "raw" && args[5] == "prepare" && args[6] == "--bluestore" && args[9] == "--block.db" {
 			return initializeBlockPVCTestResult, nil
 		}
 		return "", errors.Errorf("unknown command %s %s", command, args)
@@ -1799,8 +1791,7 @@ func TestInitializeBlockPVCWithMetadata(t *testing.T) {
 
 	executor.MockExecuteCommandWithCombinedOutput = func(command string, args ...string) (string, error) {
 		logger.Infof("%s %v", command, args)
-		if args[1] == "ceph-volume" && args[2] == "raw" && args[3] == "prepare" && args[4] == "--bluestore" && args[7] == "--crush-device-class" && args[9] == "--block.db" ||
-			args[1] == "ceph-volume" && args[4] == "raw" && args[5] == "prepare" && args[6] == "--bluestore" && args[9] == "--crush-device-class" && args[11] == "--block.db" {
+		if args[1] == "ceph-volume" && args[4] == "raw" && args[5] == "prepare" && args[6] == "--bluestore" && args[9] == "--crush-device-class" && args[11] == "--block.db" {
 			return initializeBlockPVCTestResult, nil
 		}
 
@@ -2027,13 +2018,6 @@ func TestPrintCVLogContent(t *testing.T) {
 	assert.Nil(t, err)
 
 	defer os.Remove(tmp.Name())
-
-	nodeName := "set1-2-data-jmxdx"
-	cvLogDir = path.Join(tmp.Name(), nodeName)
-	assert.Equal(t, path.Join(tmp.Name(), nodeName), cvLogDir)
-
-	cvLogFilePath := path.Join(cvLogDir, "ceph-volume.log")
-	assert.Equal(t, path.Join(cvLogDir, "ceph-volume.log"), cvLogFilePath)
 
 	// Print c-v log, it is empty so this is simulating a failure (e,g: the file does not exist)
 	cvLog := readCVLogContent(tmp.Name())
@@ -2636,6 +2620,17 @@ func captureLogsAtLevel(t *testing.T, level capnslog.LogLevel) *bytes.Buffer {
 	return logBuf
 }
 
+// useCephVolumeLogDir moves the ceph-volume log directory into a temporary directory for the
+// duration of the test and returns its path. The directory does not exist yet.
+func useCephVolumeLogDir(t *testing.T) string {
+	t.Helper()
+
+	orig := sys.CephVolumeLogDir
+	sys.CephVolumeLogDir = filepath.Join(t.TempDir(), "ceph-log")
+	t.Cleanup(func() { sys.CephVolumeLogDir = orig })
+	return sys.CephVolumeLogDir
+}
+
 func TestRedactCephVolumeOutputKeepsFollowingLines(t *testing.T) {
 	// a negated character class matches a newline, so a secret that ends a line used to redact
 	// everything up to the next comma or quote, which in line-oriented output is the whole
@@ -2747,9 +2742,12 @@ Running command: /usr/bin/dd if=/dev/zero of=/dev/vdb bs=1M count=10 conv=fsync
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			logDir := useCephVolumeLogDir(t)
+			var zapArgs []string
 			executor := &exectest.MockExecutor{}
 			executor.MockExecuteCommandWithCombinedOutput = func(command string, args ...string) (string, error) {
 				if command == "stdbuf" && slices.Contains(args, "zap") {
+					zapArgs = args
 					return zapOutput, tc.zapErr
 				}
 				switch command {
@@ -2766,6 +2764,7 @@ Running command: /usr/bin/dd if=/dev/zero of=/dev/vdb bs=1M count=10 conv=fsync
 			err := ZapDevice(&clusterd.Context{Executor: executor}, devicePath)
 			require.NoError(t, err)
 
+			assert.Equal(t, []string{"-oL", "ceph-volume", "--log-path", logDir, "lvm", "zap", devicePath}, zapArgs)
 			logOutput := logBuf.String()
 			require.Contains(t, logOutput, tc.logMarker)
 			// the output is a string rendered with %s, so the literal form is the only
@@ -2827,6 +2826,8 @@ func TestInitializeDevicesLVMModeRedactsPrepareOutput(t *testing.T) {
 	for _, layout := range layouts {
 		for _, outcome := range outcomes {
 			t.Run(layout.name+" "+outcome.name, func(t *testing.T) {
+				useCephVolumeLogDir(t)
+
 				executor := &exectest.MockExecutor{}
 				executor.MockExecuteCommandWithCombinedOutput = func(command string, args ...string) (string, error) {
 					return prepareOutput, outcome.prepareErr
@@ -2926,6 +2927,88 @@ func TestPrepareOutputIsRedacted(t *testing.T) {
 					assert.Contains(t, logBuf.String(), "can't decode key '*****'")
 				}
 				assert.NotContains(t, logBuf.String(), osdKey)
+			})
+		}
+	}
+}
+
+func TestPrepareLogsCephVolumeToPrivateDir(t *testing.T) {
+	const cvLog = "[2026-12-09 21:12:53,275][ceph_volume.devices.raw.prepare][ERROR ] raw prepare was unable to complete\n"
+	newAgent := func() *OsdAgent {
+		return &OsdAgent{
+			clusterInfo: &cephclient.ClusterInfo{CephVersion: cephver.CephVersion{Major: 20, Minor: 2, Extra: 0}},
+			nodeName:    "set1-data-0-rpf2k",
+			storeConfig: config.StoreConfig{StoreType: "bluestore"},
+		}
+	}
+	prepares := []struct {
+		name string
+		run  func(context *clusterd.Context) error
+	}{
+		{
+			name: "pvc",
+			run: func(context *clusterd.Context) error {
+				devices := &DeviceOsdMapping{Entries: map[string]*DeviceOsdIDEntry{
+					"data": {Data: -1, Config: DesiredDevice{Name: "/mnt/set1-data-0-rpf2k"}},
+				}}
+				_, _, _, err := newAgent().initializeBlockPVC(context, devices, false)
+				return err
+			},
+		},
+		{
+			name: "raw device",
+			run: func(context *clusterd.Context) error {
+				devices := &DeviceOsdMapping{Entries: map[string]*DeviceOsdIDEntry{
+					"sdb": {Data: -1, Config: DesiredDevice{Name: "sdb"}},
+				}}
+				_, err := newAgent().initializeDevicesRawMode(context, devices)
+				return err
+			},
+		},
+	}
+	outcomes := []struct {
+		name       string
+		prepareErr error
+	}{
+		{name: "success"},
+		{name: "failure", prepareErr: errors.New("exit status 1")},
+	}
+
+	for _, prepare := range prepares {
+		for _, outcome := range outcomes {
+			t.Run(prepare.name+" "+outcome.name, func(t *testing.T) {
+				logDir := useCephVolumeLogDir(t)
+
+				var logPaths []string
+				var logDirMode os.FileMode
+				executor := &exectest.MockExecutor{}
+				executor.MockExecuteCommandWithCombinedOutput = func(command string, args ...string) (string, error) {
+					if command == "stdbuf" && slices.Contains(args, "prepare") {
+						i := slices.Index(args, "--log-path")
+						require.NotEqual(t, -1, i, "ceph-volume was not given a log path")
+						logPath := args[i+1]
+						logPaths = append(logPaths, logPath)
+						fi, err := os.Stat(logPath)
+						require.NoError(t, err)
+						logDirMode = fi.Mode().Perm()
+						require.NoError(t, os.WriteFile(filepath.Join(logPath, "ceph-volume.log"), []byte(cvLog), 0o600))
+						return "", outcome.prepareErr
+					}
+					return "", errors.Errorf("unknown command %s %v", command, args)
+				}
+				logBuf := captureLogsAtLevel(t, capnslog.INFO)
+
+				err := prepare.run(&clusterd.Context{Executor: executor})
+
+				assert.Equal(t, []string{logDir}, logPaths)
+				assert.Equal(t, os.FileMode(0o700), logDirMode)
+				if outcome.prepareErr != nil {
+					require.Error(t, err)
+					// a failed prepare prints the log it read from the private directory
+					assert.Contains(t, logBuf.String(), cvLog)
+				} else {
+					require.NoError(t, err)
+				}
 			})
 		}
 	}
