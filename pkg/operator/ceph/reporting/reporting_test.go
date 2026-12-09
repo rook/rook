@@ -125,6 +125,21 @@ func TestReportReconcileResult(t *testing.T) {
 		assert.Equal(t, errorEvent, <-recorder.Events)
 	})
 
+	t.Run("reconcile with error containing percent sign", func(t *testing.T) {
+		logger, logBuf, recorder := setupTest()
+
+		percentErr := errors.New("GET /admin/bucket?bucket=a%2Cb returned 404")
+		percentErrorMsg := `failed to reconcile CephCluster "rook-ceph/my-cluster". GET /admin/bucket?bucket=a%2Cb returned 404`
+
+		result, err := ReportReconcileResult(logger, recorder, reconcileRequest,
+			cephCluster, reconcile.Result{}, percentErr)
+		assert.Error(t, err)
+		assert.True(t, result.IsZero())
+		assert.Equal(t, percentErrorMsg, strings.TrimSpace(logBuf.String()))
+		assert.Len(t, recorder.Events, 1)
+		assert.Equal(t, `Warning ReconcileFailed `+percentErrorMsg, <-recorder.Events)
+	})
+
 	t.Run("reconcile with requeue", func(t *testing.T) {
 		logger, logBuf, recorder := setupTest()
 
