@@ -17,6 +17,7 @@ limitations under the License.
 package mon
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -146,7 +147,7 @@ func testPodSpec(t *testing.T, monID string, pvc bool) {
 		}
 		monConfig.Port = DefaultMsgr2Port
 		container := c.makeMonDaemonContainer(monConfig)
-		checkMsgr2Required(t, container, true, false, false)
+		checkMsgr2Required(t, container, true, true, true)
 	})
 
 	t.Run("require msgr2 -- IPv4", func(t *testing.T) {
@@ -196,6 +197,104 @@ func checkMsgr2Required(t *testing.T, container v1.Container, expectedRequireMsg
 	assert.Equal(t, expectedRequireMsgr2, foundDisabledMsgr1)
 	assert.Equal(t, expectedPort, foundMsgr2Port)
 	assert.Equal(t, expectedBrackets, foundBrackets)
+}
+
+func TestMonDaemonPublicBindAddr(t *testing.T) {
+	tests := []struct {
+		name        string
+		network     cephv1.NetworkSpec
+		port        int32
+		hostNetwork bool
+		// every --public-bind-addr value; nil when the flag must be absent
+		wantBindAddrs []string
+		wantMsgr1Off  bool
+	}{
+		{
+			name:          "msgr1 port",
+			port:          DefaultMsgr1Port,
+			wantBindAddrs: []string{"$(ROOK_POD_IP)"},
+		},
+		{
+			name:          "msgr1 port, dual stack",
+			network:       cephv1.NetworkSpec{DualStack: true},
+			port:          DefaultMsgr1Port,
+			wantBindAddrs: []string{"$(ROOK_POD_IP)"},
+		},
+		{
+			name:          "msgr2 port, IP family unset",
+			port:          DefaultMsgr2Port,
+			wantBindAddrs: []string{"$(ROOK_POD_IP):3300"},
+			wantMsgr1Off:  true,
+		},
+		{
+			name:          "msgr2 port, IPv4",
+			network:       cephv1.NetworkSpec{IPFamily: cephv1.IPv4},
+			port:          DefaultMsgr2Port,
+			wantBindAddrs: []string{"$(ROOK_POD_IP):3300"},
+			wantMsgr1Off:  true,
+		},
+		{
+			name:          "msgr2 port, IPv6",
+			network:       cephv1.NetworkSpec{IPFamily: cephv1.IPv6},
+			port:          DefaultMsgr2Port,
+			wantBindAddrs: []string{"[$(ROOK_POD_IP)]:3300"},
+			wantMsgr1Off:  true,
+		},
+		{
+			name:          "msgr2 port, dual stack",
+			network:       cephv1.NetworkSpec{DualStack: true},
+			port:          DefaultMsgr2Port,
+			wantBindAddrs: []string{"[$(ROOK_POD_IP)]:3300"},
+			wantMsgr1Off:  true,
+		},
+		{
+			name:          "msgr2 port, dual stack, IPv4",
+			network:       cephv1.NetworkSpec{DualStack: true, IPFamily: cephv1.IPv4},
+			port:          DefaultMsgr2Port,
+			wantBindAddrs: []string{"[$(ROOK_POD_IP)]:3300"},
+			wantMsgr1Off:  true,
+		},
+		{
+			name:          "msgr2 port, dual stack, IPv6",
+			network:       cephv1.NetworkSpec{DualStack: true, IPFamily: cephv1.IPv6},
+			port:          DefaultMsgr2Port,
+			wantBindAddrs: []string{"[$(ROOK_POD_IP)]:3300"},
+			wantMsgr1Off:  true,
+		},
+		{
+			name:         "msgr2 port, dual stack, host network",
+			network:      cephv1.NetworkSpec{DualStack: true},
+			port:         DefaultMsgr2Port,
+			hostNetwork:  true,
+			wantMsgr1Off: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := New(
+				t.Context(),
+				&clusterd.Context{Clientset: testop.New(t, 1), ConfigDir: "/var/lib/rook"},
+				"ns",
+				cephv1.ClusterSpec{Network: tt.network},
+				cephclient.NewMinimumOwnerInfoWithOwnerRef(),
+			)
+			setCommonMonProperties(c, 0, cephv1.MonSpec{Count: 3, AllowMultiplePerNode: true}, "rook/rook:myversion")
+			monConfig := testGenMonConfig("a")
+			monConfig.Port = tt.port
+			monConfig.UseHostNetwork = tt.hostNetwork
+
+			container := c.makeMonDaemonContainer(monConfig)
+
+			var bindAddrs []string
+			for _, arg := range container.Args {
+				if v, ok := strings.CutPrefix(arg, "--public-bind-addr="); ok {
+					bindAddrs = append(bindAddrs, v)
+				}
+			}
+			assert.Equal(t, tt.wantBindAddrs, bindAddrs)
+			assert.Equal(t, tt.wantMsgr1Off, slices.Contains(container.Args, "--ms-bind-msgr1=false"))
+		})
+	}
 }
 
 func TestDeploymentPVCSpec(t *testing.T) {
