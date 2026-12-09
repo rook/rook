@@ -118,6 +118,14 @@ func getSecret(cmd *cobra.Command, args []string) {
 		rook.TerminateFatal(errors.Errorf("secret key %q is empty", secretName))
 	}
 
+	// Delete the existing secret file if present to make the write idempotent.
+	// This ensures that if the container restarts within the same pod, it can overwrite
+	// the previously written file without hitting permission denied errors.
+	err = os.Remove(secretPath)
+	if err != nil && !os.IsNotExist(err) {
+		rook.TerminateFatal(errors.Wrapf(err, "failed to remove existing secret file %q", secretPath))
+	}
+
 	// Write down the secret to a file
 	err = os.WriteFile(secretPath, []byte(s), 0o400)
 	if err != nil {
