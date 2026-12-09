@@ -147,7 +147,7 @@ func ReportReconcileResult(
 		logger.Errorf("%s", errorMsg)
 
 		// 2. event
-		recorder.Eventf(objCopy, nil, corev1.EventTypeWarning, string(cephv1.ReconcileFailed), string(cephv1.ReconcileFailed), errorMsg)
+		recorder.Eventf(objCopy, nil, corev1.EventTypeWarning, string(cephv1.ReconcileFailed), string(cephv1.ReconcileFailed), "%s", errorMsg)
 
 		if !reconcileResponse.IsZero() {
 			// The framework will requeue immediately if there is an error. If we get an error with
@@ -159,7 +159,7 @@ func ReportReconcileResult(
 	} else if reconcileResponse.Requeue {
 		msg := fmt.Sprintf("requeuing %s %q", kind, nsName)
 		logger.Debug(msg)
-		recorder.Eventf(objCopy, nil, corev1.EventTypeNormal, string(cephv1.ReconcileRequeuing), string(cephv1.ReconcileRequeuing), msg)
+		recorder.Eventf(objCopy, nil, corev1.EventTypeNormal, string(cephv1.ReconcileRequeuing), string(cephv1.ReconcileRequeuing), "%s", msg)
 	} else {
 		successMsg := fmt.Sprintf("successfully configured %s %q", kind, nsName)
 
@@ -167,7 +167,7 @@ func ReportReconcileResult(
 		logger.Debug(successMsg)
 
 		// 2. event
-		recorder.Eventf(objCopy, nil, corev1.EventTypeNormal, string(cephv1.ReconcileSucceeded), string(cephv1.ReconcileSucceeded), successMsg)
+		recorder.Eventf(objCopy, nil, corev1.EventTypeNormal, string(cephv1.ReconcileSucceeded), string(cephv1.ReconcileSucceeded), "%s", successMsg)
 	}
 
 	return reconcileResponse, err
@@ -247,7 +247,7 @@ func ReportDeletionNotBlockedDueToDependents(
 	logger.Infof("%s. %s", unblockedCond.Message, deletingMsg)
 
 	// 2. event
-	recorder.Eventf(obj, nil, corev1.EventTypeNormal, string(cephv1.DeletingReason), string(cephv1.DeletingReason), deletingMsg)
+	recorder.Eventf(obj, nil, corev1.EventTypeNormal, string(cephv1.DeletingReason), string(cephv1.DeletingReason), "%s", deletingMsg)
 
 	// 3. condition
 	if err := UpdateStatusConditionsWithRetry(ctx, client, obj, nsName, kind, unblockedCond); err != nil {
