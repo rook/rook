@@ -41,9 +41,9 @@ data:
   # Custom prefix value for the OBC provisioner instead of ceph cluster namespace, do not set on existing cluster
   # ROOK_OBC_PROVISIONER_NAME_PREFIX: "custom-prefix"
 
-  # Many OBC additional config fields may be risky for administrators to allow users control over.
-  # The safe and default-allowed fields are 'maxObjects' and 'maxSize'.
-  # Other fields should be considered risky. To allow all additional configs, use this value:
+  # Many OBC additional config fields can break an OBC or the object store if set by mistake.
+  # The default-allowed fields are 'maxObjects' and 'maxSize'.
+  # Enable other fields with caution. To allow all additional configs, use this value:
   #   "maxObjects,maxSize,bucketMaxObjects,bucketMaxSize,bucketPolicy,bucketLifecycle,bucketOwner"
   # ROOK_OBC_ALLOW_ADDITIONAL_CONFIG_FIELDS: "maxObjects,maxSize" # default allowed configs
 

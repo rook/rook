@@ -22,6 +22,7 @@ Read the relevant section of the
 | write tests | [Assertions](Documentation/Contributing/rook-test-framework.md#assertions) |
 | handle a leak guard finding that fails an integration test | [Handling a finding](Documentation/Contributing/rook-test-framework.md#handling-a-finding) |
 | change or debug the leak guard itself | [the leakguard package documentation](tests/framework/leakguard/doc.go) |
+| tell which inputs Rook's access model treats as administrative | [Access Control for Rook Resources](design/ceph/access-control.md) |
 
 Two of these are easy to miss. Building or testing with a bare `go` command does not necessarily
 match what CI runs, so use `make`. Changing a godoc comment under `pkg/apis` counts as changing the
