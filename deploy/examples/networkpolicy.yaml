@@ -1,11 +1,16 @@
 #################################################################################################################
 # NetworkPolicy definitions for the Rook-Ceph operator and operand pods.
-# These policies control egress (and where applicable, ingress) traffic for each Ceph daemon type.
+# These policies control both ingress and egress traffic for each Ceph daemon type.
 #
-# Egress-only rationale: CSI node plugins use hostNetwork, so their traffic arrives from node IPs
-# which cannot be matched by namespaceSelector/podSelector ingress rules. Restricting ingress would
-# require ipBlock CIDRs that are cluster-specific and fragile, so we only enforce egress on most
-# Ceph daemon pods.
+# Every policy declares policyTypes: [Ingress, Egress] so that each pod type is fully covered.
+# In a namespace with no default-deny policy this is equivalent to Egress-only: Kubernetes allows
+# all ingress when no Ingress rules apply. In a namespace where another operator installs a
+# default-deny NetworkPolicy (podSelector: {}, no rules), omitting Ingress from policyTypes would
+# leave Rook pods unable to receive connections. Declaring both directions and allowing all ingress
+# with "ingress: [{}]" keeps the same effective behaviour while remaining safe under default-deny.
+#
+# Egress rules are either unrestricted (egress: [{}]) or scoped to what the daemon needs; see the
+# per-policy comments.
 #################################################################################################################
 # Mons route commands to the MGR and may need host-networked endpoints
 # (K8s API, external monitors) that are impossible to target with selectors.
@@ -20,7 +25,10 @@ spec:
     matchLabels:
       app: rook-ceph-mon
   policyTypes:
+    - Ingress
     - Egress
+  ingress:
+    - {}
   egress:
     - {}
 ---
@@ -37,7 +45,10 @@ spec:
     matchLabels:
       app: rook-ceph-osd
   policyTypes:
+    - Ingress
     - Egress
+  ingress:
+    - {}
   egress:
     - {}
 ---
@@ -55,7 +66,10 @@ spec:
     matchLabels:
       app: rook-ceph-mgr
   policyTypes:
+    - Ingress
     - Egress
+  ingress:
+    - {}
   egress:
     - {}
 ---
@@ -69,7 +83,10 @@ spec:
     matchLabels:
       app: rook-ceph-mds
   policyTypes:
+    - Ingress
     - Egress
+  ingress:
+    - {}
   egress:
     - to:
         - namespaceSelector:
@@ -129,7 +146,10 @@ spec:
     matchLabels:
       app: rook-ceph-exporter
   policyTypes:
+    - Ingress
     - Egress
+  ingress:
+    - {}
   egress:
     - to:
         - namespaceSelector:
@@ -164,7 +184,10 @@ spec:
     matchLabels:
       app: rook-ceph-osd-prepare
   policyTypes:
+    - Ingress
     - Egress
+  ingress:
+    - {}
   egress:
     - {}
 ---
@@ -178,7 +201,10 @@ spec:
     matchLabels:
       app: rook-ceph-crashcollector
   policyTypes:
+    - Ingress
     - Egress
+  ingress:
+    - {}
   egress:
     - to:
         - namespaceSelector:
@@ -213,6 +239,9 @@ spec:
     matchLabels:
       app: rook-ceph-tools
   policyTypes:
+    - Ingress
     - Egress
+  ingress:
+    - {}
   egress:
     - {}
