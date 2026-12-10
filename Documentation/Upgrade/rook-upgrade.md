@@ -35,17 +35,11 @@ those releases.
     official releases. Builds from the master branch can have functionality changed or removed at any
     time without compatibility support and without prior notice.
 
-## Breaking changes in v1.21
+## Breaking changes in v1.22
 
-
-* Helm OCI chart tags no longer include the `v` prefix (e.g., `1.21.0` instead of `v1.21.0`). Update any scripts or tooling that reference the chart by tag.
-* Ceph msgrv2 is required by default.
-    * Msgrv2 requires the 5.11 kernel. If you have an older kernel, disable the msgrv2 protocol
-        with the CephCluster CR setting `network.connections.requireMsgr2: false`. If using the helm chart, this same value is applied
-        under the `cephClusterSpec` of the values.
-    * To preserve compatibility, existing volume mounts will continue to use the msgrv1 protocol until they are drained and remounted.
-    * Ceph mons will not exclusively require msgrv2 until new mons are deployed during mon failover.
-* The minimum supported Kubernetes version is v1.32.
+* When msgr2 is required, Rook fails over mons that still advertise msgr1, one at a time, on clusters with
+    at least 3 mons. Volumes still mounted with msgrv1 must be drained and
+    remounted afterwards.
 
 ## Considerations
 

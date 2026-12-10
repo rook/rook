@@ -11,6 +11,11 @@ Notes for the v1.22.0 release, including breaking changes and new features.
 
 ## Breaking Changes
 
+- When msgr2 is required (`network.connections.requireMsgr2`, or `encryption` or `compression` enabled), Rook fails
+  over, one at a time, mons that still advertise a msgr1 address, such as mons created before v1.21. The new mons listen
+  only on the msgr2 port, and once all mons do, OSDs, MGRs and MDS stop binding msgr1. Volumes that were mounted with
+  msgr1 must be drained and remounted, and clients that only support msgr1, such as kernels older than 5.11, can no
+  longer connect. Clusters with fewer than 3 mons are not failed over.
 
 ## Features
 
