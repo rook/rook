@@ -1346,3 +1346,36 @@ func TestExternalMonAdvertisingMsgr1KeepsDaemonMsgr1(t *testing.T) {
 	assert.Equal(t, "10.0.0.9:3300", c.ClusterInfo.ExternalMons["ext"].Endpoint)
 	assert.Empty(t, opcontroller.Msgr1BindingFlags(c.ClusterInfo, &c.spec))
 }
+
+func TestMonToMoveOffMsgr1(t *testing.T) {
+	entry := func(name string, rank int, types ...string) cephclient.MonMapEntry {
+		m := cephclient.MonMapEntry{Name: name, Rank: rank}
+		for _, typ := range types {
+			m.PublicAddrs.Addrvec = append(m.PublicAddrs.Addrvec, cephclient.AddrvecEntry{Type: typ})
+		}
+		return m
+	}
+	status := func(mons ...cephclient.MonMapEntry) cephclient.MonStatusResponse {
+		s := cephclient.MonStatusResponse{}
+		for _, m := range mons {
+			s.MonMap.Mons = append(s.MonMap.Mons, m)
+			s.Quorum = append(s.Quorum, m.Rank)
+		}
+		return s
+	}
+	c := &Cluster{ClusterInfo: &cephclient.ClusterInfo{InternalMonitors: map[string]*cephclient.MonInfo{
+		"a": {Name: "a"}, "b": {Name: "b"}, "c": {Name: "c"},
+	}}}
+
+	assert.Equal(t, "", c.monToMoveOffMsgr1(status(entry("a", 0, "v2"), entry("b", 1, "v2"), entry("c", 2, "v2"))))
+	assert.Equal(t, "b", c.monToMoveOffMsgr1(status(entry("a", 0, "v2"), entry("b", 1, "v2", "v1"), entry("c", 2, "v2", "v1"))))
+	// mons that Rook does not deploy are never failed over
+	assert.Equal(t, "", c.monToMoveOffMsgr1(status(entry("a", 0, "v2"), entry("b", 1, "v2"), entry("ext", 2, "v2", "v1"))))
+	// failing over a mon of a 1- or 2-mon cluster would lose quorum
+	assert.Equal(t, "", c.monToMoveOffMsgr1(status(entry("a", 0, "v2", "v1"))))
+	assert.Equal(t, "", c.monToMoveOffMsgr1(status(entry("a", 0, "v2", "v1"), entry("b", 1, "v2"))))
+	// nor of a 3-mon cluster that is already down one mon
+	s := status(entry("a", 0, "v2", "v1"), entry("b", 1, "v2"), entry("c", 2, "v2"))
+	s.Quorum = []int{0, 1}
+	assert.Equal(t, "", c.monToMoveOffMsgr1(s))
+}
