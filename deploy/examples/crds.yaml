@@ -9759,6 +9759,12 @@ spec:
                         type: object
                       type: array
                   type: object
+                name:
+                  description: |-
+                    The desired name of the filesystem in Ceph if different from the CephFilesystem CR name.
+                    The MDS daemons and generated pool names are still named after the CephFilesystem CR.
+                  minLength: 1
+                  type: string
                 preserveFilesystemOnDelete:
                   description: Preserve the fs in the cluster on CephFilesystem CR deletion. Setting this to true automatically implies PreservePoolsOnDelete is true.
                   type: boolean
@@ -9790,6 +9796,9 @@ spec:
                 - metadataPool
                 - metadataServer
               type: object
+              x-kubernetes-validations:
+                - message: name is immutable
+                  rule: has(self.name) == has(oldSelf.name) && (!has(self.name) || self.name == oldSelf.name)
             status:
               description: CephFilesystemStatus represents the status of a Ceph Filesystem
               properties:

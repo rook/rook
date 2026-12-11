@@ -48,7 +48,7 @@ provisioner: {{ $root.Values.csiDriverNamePrefix }}.cephfs.csi.ceph.com
 provisioner: {{ $root.Values.operatorNamespace }}.cephfs.csi.ceph.com
 {{- end }}
 parameters:
-  fsName: {{ $filesystem.name }}
+  fsName: {{ $filesystem.spec.name | default $filesystem.name }}
   pool: {{ $filesystem.name }}-{{ $filesystem.storageClass.pool | default "data0" }}
   clusterID: {{ $root.Release.Namespace }}
   {{- with $filesystem.storageClass.parameters }}
