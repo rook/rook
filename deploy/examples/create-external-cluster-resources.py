@@ -272,6 +272,12 @@ class S3Auth(AuthBase):
 
 class RadosJSON:
     EXTERNAL_USER_NAME = "client.healthchecker"
+    CSI_USER_NAMES = (
+        "client.csi-rbd-node",
+        "client.csi-rbd-provisioner",
+        "client.csi-cephfs-node",
+        "client.csi-cephfs-provisioner",
+    )
     EXTERNAL_RGW_ADMIN_OPS_USER_NAME = "rgw-admin-ops-user"
     EMPTY_OUTPUT_LIST = "Empty output list"
     DEFAULT_RGW_POOL_PREFIX = "default"
@@ -500,14 +506,16 @@ class RadosJSON:
             "--upgrade",
             action="store_true",
             default=False,
-            help="Upgrades the cephCSIKeyrings(For example: client.csi-cephfs-provisioner) and client.healthchecker ceph users with new permissions needed for the new cluster version and older permission will still be applied."
+            help="Upgrades the cephCSIKeyrings(For example: client.csi-cephfs-provisioner) and client.healthchecker ceph users with new permissions needed for the new cluster version. "
+            + "Older permissions are kept, except that a restricted user's osd cap is reset to its pool or filesystem rather than appended to, as are the mds and mon caps of a restricted CephFS user created with a filesystem name. "
             + "Sample run: `python3 /etc/ceph/create-external-cluster-resources.py --upgrade`, this will upgrade all the default csi users(non-restricted)"
             + "For restricted users(For example: client.csi-cephfs-provisioner-openshift-storage-myfs), users created using --restricted-auth-permission flag need to pass mandatory flags"
             + "mandatory flags: '--rbd-data-pool-name, --k8s-cluster-name and --run-as-user' flags while upgrading"
-            + "in case of cephfs users if you have passed --cephfs-filesystem-name flag while creating user then while upgrading it will be mandatory too"
+            + "in case of cephfs users whose name ends in a filesystem name, --cephfs-filesystem-name is mandatory too, even if the user was created without it. "
             + "Sample run: `python3 /etc/ceph/create-external-cluster-resources.py --upgrade --rbd-data-pool-name replicapool --k8s-cluster-name rookstorage  --run-as-user client.csi-rbd-node-rookstorage-replicapool`"
-            + "PS: An existing non-restricted user cannot be converted to a restricted user by upgrading."
-            + "Upgrade flag should only be used to append new permissions to users, it shouldn't be used for changing user already applied permission, for example you shouldn't change in which pool user has access"
+            + "PS: An existing non-restricted user cannot be converted to a restricted user by upgrading. "
+            + "Restricted users are recognized by name, and the flags must match the ones the user was created with; otherwise the upgrade fails and names the user the flags rebuild. "
+            + "The upgrade also fails, leaving the user's caps unchanged, if resetting a cap would drop a grant that the flags do not rebuild and an earlier upgrade could not have appended, such as one added by hand for an erasure-coded metadata pool; update such a user with `ceph auth caps`. "
             + "If --cephx-key-rotate was set, it adds `.{x}` suffix to the user name, for example: `client.csi-rbd-node-rookstorage-replicapool.1`",
         )
 
@@ -1081,6 +1089,137 @@ class RadosJSON:
             f"no user found with user_name: {user_name}, "
             "get_caps_and_entity command failed.\n"
         )
+
+    @staticmethod
+    def split_user_generation(user_name):
+        """
+        Splits 'client.csi-rbd-node.2' into ('client.csi-rbd-node', 2), the '.2' being
+        the suffix --cephx-key-rotate adds.
+        """
+        match = re.fullmatch(r"(.+)\.(\d+)", user_name)
+        if match:
+            return match.group(1), int(match.group(2))
+        return user_name, 0
+
+    @classmethod
+    def is_restricted_csi_user(cls, user_name):
+        """
+        Reports whether user_name is a CSI user created with --restricted-auth-permission,
+        which names it after a default CSI user plus its cluster and pool or filesystem.
+        """
+        base_name, _ = cls.split_user_generation(user_name)
+        for csi_user in cls.CSI_USER_NAMES:
+            prefix = f"{csi_user}-"
+            if base_name.startswith(prefix) and len(base_name) > len(prefix):
+                return True
+        return False
+
+    @staticmethod
+    def split_cap(cap):
+        return [grant.strip() for grant in cap.split(",") if grant.strip()]
+
+    def get_csi_caps_and_entity(self, user_name, generation, restricted):
+        # the other users --upgrade visits read the same flag, so set it only for this call
+        restricted_auth_permission = self._arg_parser.restricted_auth_permission
+        self._arg_parser.restricted_auth_permission = restricted
+        try:
+            return self.get_caps_and_entity(user_name, generation)
+        finally:
+            self._arg_parser.restricted_auth_permission = restricted_auth_permission
+
+    def restricted_csi_user_flags_hint(self, user_name, entity):
+        if "client.csi-cephfs-" not in user_name:
+            return (
+                f"Pass the flags '{user_name}' was created with: --k8s-cluster-name, "
+                "--rbd-data-pool-name, and --alias-rbd-data-pool-name and "
+                "--rados-namespace if they were used"
+            )
+        user_base_name, _ = self.split_user_generation(user_name)
+        entity_base_name, _ = self.split_user_generation(entity)
+        filesystem_name = self._arg_parser.cephfs_filesystem_name
+        if not filesystem_name and user_base_name.startswith(f"{entity_base_name}-"):
+            return (
+                "Pass --cephfs-filesystem-name with the filesystem the user is named "
+                "after: a user created without it on a cluster with a single filesystem "
+                "was named after that filesystem"
+            )
+        if filesystem_name and entity_base_name.startswith(f"{user_base_name}-"):
+            return f"'{user_name}' was created without --cephfs-filesystem-name, so drop it"
+        return (
+            f"Pass the flags '{user_name}' was created with: --k8s-cluster-name, "
+            "and --cephfs-filesystem-name if it was used"
+        )
+
+    def rebuild_restricted_csi_user(self, user_name):
+        """
+        Rebuilds user_name with restricted semantics, first as named and then with a
+        trailing '.<N>' taken as its --cephx-key-rotate generation, since a rados
+        namespace or filesystem name can itself end in '.<N>'. The user's own
+        generation can differ from the newest one --upgrade found across all CSI users.
+        """
+        caps, entity = self.get_csi_caps_and_entity(user_name, 0, True)
+        if entity == user_name:
+            return caps, entity
+        _, generation = self.split_user_generation(user_name)
+        if generation == 0:
+            return caps, entity
+        return self.get_csi_caps_and_entity(user_name, generation, True)
+
+    def get_restricted_csi_user_caps(self, user_name, existing_caps):
+        """
+        Returns the caps the given flags give the restricted CSI user user_name, and
+        the names of the caps that replace the existing ones rather than extend them:
+        osd, plus mds and mon for a CephFS user scoped to a filesystem. Raises if the
+        flags rebuild another user, or if a replaced cap would lose an existing grant
+        that is neither rebuilt nor an unrestricted one.
+        """
+        caps, entity = self.rebuild_restricted_csi_user(user_name)
+        if entity != user_name:
+            raise ExecutionFailureException(
+                f"the given flags rebuild the restricted user '{entity}', not "
+                f"'{user_name}'. {self.restricted_csi_user_flags_hint(user_name, entity)}"
+            )
+        filesystem_name = self._arg_parser.cephfs_filesystem_name
+        replaced_caps = ["osd"]
+        replaceable_legacy_grants = {}
+        if user_name.startswith("client.csi-cephfs-") and filesystem_name:
+            replaced_caps += ["mds", "mon"]
+            if user_name.startswith("client.csi-cephfs-node-"):
+                # Rook v1.8 and v1.9.0-v1.9.3 gave these users "data=<fs>", which
+                # "*=<fs>" covers: Ceph matches a "*" key against every key of the
+                # pool's cephfs application metadata (OSDCapPoolTag::is_match in
+                # src/osd/OSDCap.cc)
+                replaceable_legacy_grants["osd"] = [
+                    f"allow rw tag cephfs data={filesystem_name}"
+                ]
+        # the name does not encode every input to these caps, so keep only grants the
+        # flags rebuild or the unrestricted ones an earlier upgrade could have appended
+        unrestricted_caps, _ = self.get_csi_caps_and_entity(user_name, 0, False)
+        dropped = []
+        for cap in replaced_caps:
+            replaceable = (
+                self.split_cap(caps.get(cap, ""))
+                + self.split_cap(unrestricted_caps.get(cap, ""))
+                + replaceable_legacy_grants.get(cap, [])
+            )
+            dropped_grants = [
+                f"'{grant}'"
+                for grant in self.split_cap(existing_caps.get(cap, ""))
+                if grant not in replaceable
+            ]
+            if dropped_grants:
+                dropped.append(
+                    f"{', '.join(dropped_grants)} from its {cap} cap, which the flags "
+                    f"rebuild as '{caps.get(cap, '')}'"
+                )
+        if dropped:
+            raise ExecutionFailureException(
+                f"upgrading '{user_name}' would drop {'; and '.join(dropped)}, so its "
+                f"caps are left unchanged. Pass the flags '{user_name}' was created "
+                "with, or, if its caps were extended by hand (for example for an "
+                "erasure-coded metadata pool), update them with 'ceph auth caps'"
+            )
+        return caps, replaced_caps
 
     def create_cephCSIKeyring_user(self, user, generation):
         """
@@ -2182,11 +2321,21 @@ class RadosJSON:
             return
         existing_caps = json_out[0]["caps"]
         self.get_rgw_pool_name_during_upgrade(user, str(existing_caps))
-        new_cap, _ = self.get_caps_and_entity(user, generation)
+        replaced_caps = []
+        if self.is_restricted_csi_user(user):
+            new_cap, replaced_caps = self.get_restricted_csi_user_caps(
+                user, existing_caps
+            )
+        else:
+            new_cap, _ = self.get_caps_and_entity(user, generation)
         cap_keys = ["mon", "mgr", "osd", "mds"]
         caps = []
         for eachCap in cap_keys:
             cur_cap_values = existing_caps.get(eachCap, "")
+            # replacing rather than appending also repairs a user an earlier
+            # upgrade widened beyond its pool or filesystem
+            if eachCap in replaced_caps:
+                cur_cap_values = ""
             new_cap_values = new_cap.get(eachCap, "")
             cur_cap_perm_list = [
                 x.strip() for x in cur_cap_values.split(",") if x.strip()
