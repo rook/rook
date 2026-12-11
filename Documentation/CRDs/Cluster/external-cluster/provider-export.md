@@ -15,6 +15,9 @@ python3 create-external-cluster-resources.py --rbd-data-pool-name <pool_name> --
 * `--rbd-data-pool-name`: The name of the RBD data pool
 * `--alias-rbd-data-pool-name`: Provides an alias for the  RBD data pool name, necessary if a special character is present in the pool name such as a period or underscore
 * `--rgw-endpoint`: (optional) The RADOS Gateway endpoint in the format `<IP>:<PORT>` or `<FQDN>:<PORT>`.
+    Every consumer cluster exported with this flag receives the same RGW admin ops user,
+    `rgw-admin-ops-user`, which can manage every user and bucket in its RGW realm; see
+    [Multi-tenancy](#multi-tenancy).
 * `--rgw-pool-prefix`: (optional) The prefix of the RGW pools. If not specified, the default prefix is `default`
 * `--rgw-tls-cert-path`: (optional) RADOS Gateway endpoint TLS certificate (or intermediate signing certificate) file path
 * `--rgw-skip-tls`: (optional) Ignore TLS certification validation when a self-signed certificate is provided (NOT RECOMMENDED)
@@ -97,6 +100,14 @@ python3 create-external-cluster-resources.py --config-file /config.ini
 To enable multi-tenancy, run the script with the `--restricted-auth-permission` flag and pass the mandatory flags with it,
 It will generate the secrets which you can use for creating new `Consumer cluster` deployment using the same `Provider cluster`(ceph cluster).
 So you would be running different isolated consumer clusters on top of single `Provider cluster`.
+
+!!! warning
+    `--restricted-auth-permission` restricts the Ceph CSI users only. The object store is shared:
+    with `--rgw-endpoint`, every consumer cluster receives the same RGW admin ops user,
+    `rgw-admin-ops-user`, which can manage every user and bucket in its RGW realm. The
+    administrators of each such consumer cluster, and anyone who can read Secrets in its Rook
+    namespace, therefore hold admin authority over the whole object store, and in a multisite
+    configuration over every object store in its realm.
 
 !!! note
     Restricting the csi-users per pool, and per cluster will require creating new csi-users and new secrets for that csi-users.
