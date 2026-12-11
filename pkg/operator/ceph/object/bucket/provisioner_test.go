@@ -19,6 +19,7 @@ package bucket
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -28,6 +29,8 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/ceph/go-ceph/rgw/admin"
+	bktv1alpha1 "github.com/kube-object-storage/lib-bucket-provisioner/pkg/apis/objectbucket.io/v1alpha1"
+	apibkt "github.com/kube-object-storage/lib-bucket-provisioner/pkg/provisioner/api"
 	cephv1 "github.com/rook/rook/pkg/apis/ceph.rook.io/v1"
 	rookclient "github.com/rook/rook/pkg/client/clientset/versioned/fake"
 	"github.com/rook/rook/pkg/clusterd"
@@ -36,6 +39,7 @@ import (
 	"github.com/rook/rook/pkg/operator/ceph/object"
 	"github.com/rook/rook/pkg/operator/test"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	v1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -590,10 +594,58 @@ func TestProvisioner_additionalConfigSpecFromMap(t *testing.T) {
 		assert.Equal(t, additionalConfigSpec{bucketOwner: &(&struct{ s string }{"foo"}).s}, *spec)
 	})
 
+	t.Run("bucketTags field should be set", func(t *testing.T) {
+		allowObcConfigFields(t, "bucketTags")
+
+		spec, err := additionalConfigSpecFromMap(map[string]string{"bucketTags": `{"team":"storage","empty":""}`})
+		require.NoError(t, err)
+		assert.Equal(t, additionalConfigSpec{bucketTags: map[string]string{"team": "storage", "empty": ""}}, *spec)
+	})
+
+	t.Run("bucketTags must be a valid tag set", func(t *testing.T) {
+		allowObcConfigFields(t, "bucketTags")
+
+		tooMany := map[string]string{}
+		for i := range maxBucketTags + 1 {
+			tooMany[fmt.Sprintf("k%d", i)] = "v"
+		}
+		tooManyJSON, err := json.Marshal(tooMany)
+		require.NoError(t, err)
+
+		for name, raw := range map[string]string{
+			"not JSON":         `team=storage`,
+			"null":             `null`,
+			"not an object":    `["team"]`,
+			"non-string value": `{"count":1}`,
+			"too many tags":    string(tooManyJSON),
+			"empty key":        `{"":"v"}`,
+			"key too long":     fmt.Sprintf(`{%q:"v"}`, strings.Repeat("k", maxBucketTagKeySize+1)),
+			"value too long":   fmt.Sprintf(`{"k":%q}`, strings.Repeat("v", maxBucketTagValSize+1)),
+		} {
+			_, err := additionalConfigSpecFromMap(map[string]string{"bucketTags": raw})
+			assert.Error(t, err, name)
+		}
+	})
+
+	t.Run("bucketTags at the limits is accepted", func(t *testing.T) {
+		allowObcConfigFields(t, "bucketTags")
+
+		tags := map[string]string{strings.Repeat("k", maxBucketTagKeySize): strings.Repeat("v", maxBucketTagValSize)}
+		for i := range maxBucketTags - 1 {
+			tags[fmt.Sprintf("k%d", i)] = "v"
+		}
+		raw, err := json.Marshal(tags)
+		require.NoError(t, err)
+
+		spec, err := additionalConfigSpecFromMap(map[string]string{"bucketTags": string(raw)})
+		require.NoError(t, err)
+		assert.Equal(t, additionalConfigSpec{bucketTags: tags}, *spec)
+	})
+
 	t.Run("fields disallowed by default", func(t *testing.T) {
 		opcontroller.SetObcAllowAdditionalConfigFields()
 
-		for _, configKey := range []string{"bucketMaxObjects", "bucketMaxSize", "bucketPolicy", "bucketLifecycle", "bucketOwner"} {
+		for _, configKey := range []string{"bucketMaxObjects", "bucketMaxSize", "bucketPolicy", "bucketLifecycle", "bucketOwner", "bucketTags"} {
 			_, err := additionalConfigSpecFromMap(map[string]string{configKey: "foo"})
 			assert.Error(t, err)
 		}
@@ -606,6 +658,203 @@ func TestProvisioner_additionalConfigSpecFromMap(t *testing.T) {
 		assert.NoError(t, err)
 		assert.Equal(t, additionalConfigSpec{}, *spec)
 	})
+}
+
+// allowObcConfigFields sets the OBC additionalConfig allowlist for the duration of a test.
+func allowObcConfigFields(t *testing.T, fields string) {
+	t.Helper()
+	// registered before t.Setenv so that it runs after the environment is restored
+	t.Cleanup(opcontroller.SetObcAllowAdditionalConfigFields)
+	t.Setenv("ROOK_OBC_ALLOW_ADDITIONAL_CONFIG_FIELDS", fields)
+	opcontroller.SetObcAllowAdditionalConfigFields()
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+// fakeTaggingS3 serves the S3 bucket tagging API for one bucket and records each request.
+type fakeTaggingS3 struct {
+	// liveTagSet is the TagSet XML returned by GET; nil means the bucket has no tags
+	liveTagSet *string
+	// getStatus overrides the GET response with an error of this status
+	getStatus int
+	requests  []string
+	putBody   string
+}
+
+func (f *fakeTaggingS3) roundTrip(req *http.Request) (*http.Response, error) {
+	f.requests = append(f.requests, req.Method+" "+req.URL.Path)
+	if _, ok := req.URL.Query()["tagging"]; !ok {
+		return nil, fmt.Errorf("unexpected request %s %s", req.Method, req.URL)
+	}
+
+	status, body := http.StatusOK, ""
+	switch req.Method {
+	case http.MethodGet:
+		switch {
+		case f.getStatus != 0:
+			status, body = f.getStatus, `<Error><Code>AccessDenied</Code></Error>`
+		case f.liveTagSet == nil:
+			status, body = http.StatusNotFound, `<Error><Code>NoSuchTagSet</Code></Error>`
+		default:
+			body = `<Tagging><TagSet>` + *f.liveTagSet + `</TagSet></Tagging>`
+		}
+	case http.MethodPut:
+		b, err := io.ReadAll(req.Body)
+		if err != nil {
+			return nil, err
+		}
+		f.putBody = string(b)
+	case http.MethodDelete:
+		status = http.StatusNoContent
+	default:
+		return nil, fmt.Errorf("unexpected request %s %s", req.Method, req.URL)
+	}
+
+	return &http.Response{
+		StatusCode: status,
+		Header:     http.Header{"Content-Type": []string{"application/xml"}},
+		Body:       io.NopCloser(strings.NewReader(body)),
+		Request:    req,
+	}, nil
+}
+
+func TestProvisioner_setBucketTags(t *testing.T) {
+	newProvisioner := func(t *testing.T, fake *fakeTaggingS3) *Provisioner {
+		t.Helper()
+		s3Agent, err := object.NewS3Agent("accesskey", "secretkey", "http://rgw.test", false, nil, false,
+			&http.Client{Transport: roundTripFunc(fake.roundTrip)})
+		require.NoError(t, err)
+
+		clusterInfo := &client.ClusterInfo{Context: context.Background()}
+		return &Provisioner{
+			clusterInfo:   clusterInfo,
+			bucketName:    "bob",
+			s3Agent:       s3Agent,
+			objectContext: object.NewContext(&clusterd.Context{}, clusterInfo, "store"),
+		}
+	}
+	t.Run("tags are not managed unless bucketTags is allowed", func(t *testing.T) {
+		opcontroller.SetObcAllowAdditionalConfigFields()
+		fake := &fakeTaggingS3{liveTagSet: new(`<Tag><Key>team</Key><Value>storage</Value></Tag>`)}
+
+		err := newProvisioner(t, fake).setBucketTags(&bucket{additionalConfig: &additionalConfigSpec{}})
+		assert.NoError(t, err)
+		assert.Empty(t, fake.requests)
+	})
+
+	t.Run("untagged bucket stays untagged", func(t *testing.T) {
+		allowObcConfigFields(t, "bucketTags")
+		fake := &fakeTaggingS3{}
+
+		err := newProvisioner(t, fake).setBucketTags(&bucket{additionalConfig: &additionalConfigSpec{}})
+		assert.NoError(t, err)
+		assert.Equal(t, []string{"GET /bob"}, fake.requests)
+	})
+
+	t.Run("untagged bucket is tagged in key order", func(t *testing.T) {
+		allowObcConfigFields(t, "bucketTags")
+		fake := &fakeTaggingS3{}
+
+		err := newProvisioner(t, fake).setBucketTags(&bucket{additionalConfig: &additionalConfigSpec{
+			bucketTags: map[string]string{"team": "storage", "app": "photos"},
+		}})
+		assert.NoError(t, err)
+		assert.Equal(t, []string{"GET /bob", "PUT /bob"}, fake.requests)
+		assert.Contains(t, fake.putBody,
+			`<TagSet><Tag><Key>app</Key><Value>photos</Value></Tag><Tag><Key>team</Key><Value>storage</Value></Tag></TagSet>`)
+	})
+
+	t.Run("matching tags are not rewritten", func(t *testing.T) {
+		allowObcConfigFields(t, "bucketTags")
+		fake := &fakeTaggingS3{liveTagSet: new(
+			`<Tag><Key>team</Key><Value>storage</Value></Tag><Tag><Key>app</Key><Value>photos</Value></Tag>`)}
+
+		err := newProvisioner(t, fake).setBucketTags(&bucket{additionalConfig: &additionalConfigSpec{
+			bucketTags: map[string]string{"app": "photos", "team": "storage"},
+		}})
+		assert.NoError(t, err)
+		assert.Equal(t, []string{"GET /bob"}, fake.requests)
+	})
+
+	t.Run("changed tags replace the live tag set", func(t *testing.T) {
+		allowObcConfigFields(t, "bucketTags")
+		fake := &fakeTaggingS3{liveTagSet: new(
+			`<Tag><Key>team</Key><Value>storage</Value></Tag><Tag><Key>stale</Key><Value>x</Value></Tag>`)}
+
+		err := newProvisioner(t, fake).setBucketTags(&bucket{additionalConfig: &additionalConfigSpec{
+			bucketTags: map[string]string{"team": "object"},
+		}})
+		assert.NoError(t, err)
+		assert.Equal(t, []string{"GET /bob", "PUT /bob"}, fake.requests)
+		assert.Contains(t, fake.putBody, `<TagSet><Tag><Key>team</Key><Value>object</Value></Tag></TagSet>`)
+	})
+
+	t.Run("absent bucketTags removes live tags", func(t *testing.T) {
+		allowObcConfigFields(t, "bucketTags")
+		fake := &fakeTaggingS3{liveTagSet: new(`<Tag><Key>team</Key><Value>storage</Value></Tag>`)}
+
+		err := newProvisioner(t, fake).setBucketTags(&bucket{additionalConfig: &additionalConfigSpec{}})
+		assert.NoError(t, err)
+		assert.Equal(t, []string{"GET /bob", "DELETE /bob"}, fake.requests)
+	})
+
+	t.Run("empty bucketTags removes live tags", func(t *testing.T) {
+		allowObcConfigFields(t, "bucketTags")
+		fake := &fakeTaggingS3{liveTagSet: new(`<Tag><Key>team</Key><Value>storage</Value></Tag>`)}
+
+		err := newProvisioner(t, fake).setBucketTags(&bucket{additionalConfig: &additionalConfigSpec{
+			bucketTags: map[string]string{},
+		}})
+		assert.NoError(t, err)
+		assert.Equal(t, []string{"GET /bob", "DELETE /bob"}, fake.requests)
+	})
+
+	t.Run("failure to read live tags is an error", func(t *testing.T) {
+		allowObcConfigFields(t, "bucketTags")
+		fake := &fakeTaggingS3{getStatus: http.StatusForbidden}
+
+		err := newProvisioner(t, fake).setBucketTags(&bucket{additionalConfig: &additionalConfigSpec{
+			bucketTags: map[string]string{"team": "storage"},
+		}})
+		assert.Error(t, err)
+		assert.Equal(t, []string{"GET /bob"}, fake.requests)
+	})
+
+	t.Run("granted bucket tags are never written", func(t *testing.T) {
+		allowObcConfigFields(t, "bucketTags")
+		fake := &fakeTaggingS3{liveTagSet: new(`<Tag><Key>team</Key><Value>storage</Value></Tag>`)}
+
+		for _, tags := range []map[string]string{nil, {"team": "object"}} {
+			err := newProvisioner(t, fake).setBucketTags(&bucket{granted: true, additionalConfig: &additionalConfigSpec{bucketTags: tags}})
+			assert.NoError(t, err)
+		}
+		assert.Empty(t, fake.requests)
+	})
+}
+
+func TestProvisioner_GrantRefusesBucketTags(t *testing.T) {
+	allowObcConfigFields(t, "bucketTags")
+	clusterInfo := &client.ClusterInfo{Context: context.Background()}
+	p := Provisioner{
+		clusterInfo:   clusterInfo,
+		objectContext: object.NewContext(&clusterd.Context{}, clusterInfo, "store"),
+	}
+
+	// nothing else is set up, so getting past the refusal panics
+	var ob *bktv1alpha1.ObjectBucket
+	var err error
+	require.NotPanics(t, func() {
+		ob, err = p.Grant(&apibkt.BucketOptions{
+			BucketName: "shared",
+			ObjectBucketClaim: &bktv1alpha1.ObjectBucketClaim{
+				Spec: bktv1alpha1.ObjectBucketClaimSpec{AdditionalConfig: map[string]string{"bucketTags": `{"team":"storage"}`}},
+			},
+		})
+	})
+	assert.ErrorContains(t, err, "bucketTags cannot be set")
+	assert.Nil(t, ob)
 }
 
 func numberOfCallsWithValue(substr string, strs []string) int {

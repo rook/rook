@@ -20,9 +20,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	smithy "github.com/aws/smithy-go"
@@ -72,6 +75,7 @@ type additionalConfigSpec struct {
 	bucketPolicy     *string
 	bucketLifecycle  *string
 	bucketOwner      *string
+	bucketTags       map[string]string
 }
 
 var _ apibkt.Provisioner = &Provisioner{}
@@ -179,8 +183,12 @@ func (p Provisioner) Grant(options *apibkt.BucketOptions) (*bktv1alpha1.ObjectBu
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to process additionalConfig")
 	}
+	// refused before the OBC's user is created, which a failed Grant would leave behind
+	if additionalConfig.bucketTags != nil {
+		return nil, errors.Errorf("bucketTags cannot be set on an OBC for existing bucket %q named by its StorageClass", options.BucketName)
+	}
 
-	bucket := &bucket{provisioner: &p, options: options, additionalConfig: additionalConfig}
+	bucket := &bucket{provisioner: &p, options: options, additionalConfig: additionalConfig, granted: true}
 
 	// initialize and set the AWS services and commonly used variables
 	err = p.initializeCreateOrGrant(bucket)
@@ -646,6 +654,11 @@ func (p *Provisioner) setAdditionalSettings(bucket *bucket) error {
 		return errors.Wrap(err, "failed to set bucket lifecycle")
 	}
 
+	err = p.setBucketTags(bucket)
+	if err != nil {
+		return errors.Wrap(err, "failed to set bucket tags")
+	}
+
 	return nil
 }
 
@@ -887,6 +900,66 @@ func (p *Provisioner) setBucketLifecycle(bucket *bucket) error {
 		if err != nil {
 			return errors.Wrapf(err, "failed to set lifecycle configuration for bucket %q", p.bucketName)
 		}
+	}
+
+	return nil
+}
+
+// setBucketTags makes the bucket's tag set match the OBC's bucketTags, removing every tag when
+// the key is absent. Tags are left untouched unless bucketTags is an allowed additionalConfig
+// field: bucket owners can tag their buckets over S3, and a cluster that has not opted in must
+// not have those tags removed. An OBC granted the bucket its StorageClass names, which every OBC
+// of that StorageClass shares, never writes its tags.
+func (p *Provisioner) setBucketTags(bucket *bucket) error {
+	if bucket.granted || !opcontroller.ObcAdditionalConfigKeyIsAllowed("bucketTags") {
+		return nil
+	}
+
+	nsName := p.objectContext.NsName()
+	ctx := p.clusterInfo.Context
+	svc := p.s3Agent.Client
+
+	liveTags := map[string]string{}
+	liveResp, err := svc.GetBucketTagging(ctx, &s3.GetBucketTaggingInput{
+		Bucket: &p.bucketName,
+	})
+	if err != nil {
+		var apiErr smithy.APIError
+		if !errors.As(err, &apiErr) || apiErr.ErrorCode() != "NoSuchTagSet" {
+			return errors.Wrapf(err, "failed to fetch tags for bucket %q", p.bucketName)
+		}
+	} else {
+		for _, tag := range liveResp.TagSet {
+			liveTags[aws.ToString(tag.Key)] = aws.ToString(tag.Value)
+		}
+	}
+
+	wantTags := bucket.additionalConfig.bucketTags
+	if maps.Equal(liveTags, wantTags) {
+		return nil
+	}
+
+	log.NamedDebug(nsName, logger, "Tags for bucket %q have changed. diff:%s", p.bucketName, cmp.Diff(liveTags, wantTags))
+	if len(wantTags) == 0 {
+		_, err = svc.DeleteBucketTagging(ctx, &s3.DeleteBucketTaggingInput{
+			Bucket: &p.bucketName,
+		})
+		if err != nil {
+			return errors.Wrapf(err, "failed to delete tags for bucket %q", p.bucketName)
+		}
+		return nil
+	}
+
+	tagSet := make([]s3types.Tag, 0, len(wantTags))
+	for _, key := range slices.Sorted(maps.Keys(wantTags)) {
+		tagSet = append(tagSet, s3types.Tag{Key: new(key), Value: new(wantTags[key])})
+	}
+	_, err = svc.PutBucketTagging(ctx, &s3.PutBucketTaggingInput{
+		Bucket:  &p.bucketName,
+		Tagging: &s3types.Tagging{TagSet: tagSet},
+	})
+	if err != nil {
+		return errors.Wrapf(err, "failed to set tags for bucket %q", p.bucketName)
 	}
 
 	return nil
