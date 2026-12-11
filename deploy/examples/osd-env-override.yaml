@@ -2,6 +2,11 @@
 # The `rook-ceph-osd-env-override` ConfigMap is a development feature
 # that allows to inject arbitrary environment variables to OSD-related
 # containers created by the operator.
+#
+# Only give permissions to this ConfigMap to highly-trusted administrators.
+# OSD pod containers carry high privileges, and any principal that
+# can write to this ConfigMap could use it to grant themselves root privileges
+# on storage nodes.
 # ###############################################################################################################
 
 apiVersion: v1
