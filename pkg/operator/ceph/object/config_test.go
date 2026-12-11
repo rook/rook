@@ -455,7 +455,7 @@ func TestSetFlagsMonConfigStoreRejectsLineBreakInSecretValue(t *testing.T) {
 		clusterInfo: clusterInfo,
 	}
 
-	err = c.setFlagsMonConfigStore(&rgwConfig{
+	_, err = c.setFlagsMonConfigStore(&rgwConfig{
 		ResourceName: "rook-ceph-rgw-default-a",
 		Zone:         "default",
 		ZoneGroup:    "default",
@@ -464,6 +464,31 @@ func TestSetFlagsMonConfigStoreRejectsLineBreakInSecretValue(t *testing.T) {
 	assert.ErrorContains(t, err, `"rgw_keystone_admin_password"`)
 	assert.NotContains(t, err.Error(), "s3cr3t", "the error must not include the secret value")
 	assert.False(t, ranAssimilate, "no setting may be applied when one is rejected")
+}
+
+func TestMapKeystoneSecretToConfig(t *testing.T) {
+	t.Run("the password is left to setKeystonePasswordOptions", func(t *testing.T) {
+		got, err := mapKeystoneSecretToConfig(map[string]string{}, &v1.Secret{Data: keystoneSecretData("s3cr3t")})
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{
+			"rgw_keystone_api_version":   "3",
+			"rgw_keystone_admin_domain":  "Default",
+			"rgw_keystone_admin_project": "admin",
+			"rgw_keystone_admin_user":    "admin",
+		}, got)
+	})
+
+	t.Run("an empty password is rejected", func(t *testing.T) {
+		_, err := mapKeystoneSecretToConfig(map[string]string{}, &v1.Secret{Data: keystoneSecretData("")})
+		assert.EqualError(t, err, "Missing or empty OS_PASSWORD")
+	})
+
+	t.Run("a missing password is rejected", func(t *testing.T) {
+		data := keystoneSecretData("s3cr3t")
+		delete(data, "OS_PASSWORD")
+		_, err := mapKeystoneSecretToConfig(map[string]string{}, &v1.Secret{Data: data})
+		assert.EqualError(t, err, "Missing or empty OS_PASSWORD")
+	})
 }
 
 func TestValidateMonConfigOptions(t *testing.T) {

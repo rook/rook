@@ -17,11 +17,16 @@ limitations under the License.
 package object
 
 import (
+	"bytes"
 	"context"
+	"fmt"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/coreos/pkg/capnslog"
 	"github.com/pkg/errors"
 	cephv1 "github.com/rook/rook/pkg/apis/ceph.rook.io/v1"
 	"github.com/rook/rook/pkg/client/clientset/versioned/scheme"
@@ -36,10 +41,13 @@ import (
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	v1 "k8s.io/api/core/v1"
+	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	fclient "k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
 func TestStartRGW(t *testing.T) {
@@ -86,7 +94,7 @@ func TestStartRGW(t *testing.T) {
 
 	t.Run("Deployment is created", func(t *testing.T) {
 		store.Spec.Gateway.Instances = 1
-		err := c.startRGWPods(store.Name, store.Name, store.Name, nil)
+		_, err := c.startRGWPods(store.Name, store.Name, store.Name, nil)
 		assert.Nil(t, err)
 
 		validateStart(ctx, t, c, clientset)
@@ -144,7 +152,7 @@ func TestCreateObjectStore(t *testing.T) {
 	r := &ReconcileCephObjectStore{client: cl, scheme: s}
 	ownerInfo := client.NewMinimumOwnerInfoWithOwnerRef()
 	c := &clusterConfig{context, info, store, "1.2.3.4", &cephv1.ClusterSpec{}, ownerInfo, data, r.client, false}
-	err := c.createOrUpdateStore(store.Name, store.Name, store.Name, nil)
+	_, err := c.createOrUpdateStore(store.Name, store.Name, store.Name, nil)
 	assert.Nil(t, err)
 }
 
@@ -177,6 +185,13 @@ func TestCreateObjectStoreWithKeystoneAndS3(t *testing.T) {
 	executor := &exectest.MockExecutor{
 		MockExecuteCommandWithCombinedOutput: commandWithOutputFunc,
 		MockExecuteCommandWithOutput:         commandWithOutputFunc,
+		MockExecuteCommandWithTimeout: func(_ time.Duration, command string, args ...string) (string, error) {
+			// Ceph prints the configuration as a JSON array, if only as [].
+			if args[0] == "config" && args[1] == "dump" {
+				return "[]", nil
+			}
+			return "", nil
+		},
 	}
 
 	store := simpleStoreWithKeystoneAndS3()
@@ -192,8 +207,387 @@ func TestCreateObjectStoreWithKeystoneAndS3(t *testing.T) {
 	r := &ReconcileCephObjectStore{client: cl, scheme: s}
 	ownerInfo := client.NewMinimumOwnerInfoWithOwnerRef()
 	c := &clusterConfig{context, info, store, "1.2.3.4", &cephv1.ClusterSpec{}, ownerInfo, data, r.client, false}
-	err := c.createOrUpdateStore(store.Name, store.Name, store.Name, nil)
+	keystoneSecret := &v1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: store.Spec.Auth.Keystone.ServiceUserSecretName, Namespace: store.Namespace},
+		Data:       keystoneSecretData("s3cr3t"),
+	}
+	_, err := c.createOrUpdateStore(store.Name, store.Name, store.Name, keystoneSecret)
 	assert.Nil(t, err)
+}
+
+func TestStartRGWKeystonePassword(t *testing.T) {
+	const password = "s3cr3t-keystone-password"
+	const filePath = "/etc/ceph/keystone/password"
+	// #nosec G101 -- this is a Kubernetes Secret name (test fixture), not a credential value
+	const ownedSecretName = "rook-ceph-rgw-default-keystone-password"
+	rolledOut := appsv1.DeploymentStatus{Replicas: 2, UpdatedReplicas: 2, ReadyReplicas: 2}
+	rollingOut := appsv1.DeploymentStatus{Replicas: 2, UpdatedReplicas: 1, ReadyReplicas: 2}
+	// existingDeployment is the store's deployment before the reconcile; rgwArgs are the arguments
+	// of its rgw container.
+	type existingDeployment struct {
+		mountsPasswordFile bool
+		rgwArgs            []string
+		status             appsv1.DeploymentStatus
+	}
+	droppedEmptyPathFlag := []string{"--rgw-keystone-admin-password-path="}
+
+	tests := []struct {
+		name         string
+		keystone     *cephv1.KeystoneSpec
+		gateway      cephv1.GatewaySpec
+		userPassword string
+		// monPassword and monPath are what the gateway's own section of the mon config store holds
+		// for rgw_keystone_admin_password and rgw_keystone_admin_password_path, if anything.
+		monPassword string
+		monPath     string
+		// existing is nil when the store has no deployment yet.
+		existing        *existingDeployment
+		rotateCephxKeys bool
+		// assimilateErr fails the writing of the gateway's options to the mon config store.
+		assimilateErr error
+		// updateErr fails the update of the existing deployment, and statusAfterUpdate is the
+		// deployment's status once the update returns, if it changes.
+		updateErr         error
+		statusAfterUpdate *appsv1.DeploymentStatus
+		// wantPassword is whether Rook stores OS_PASSWORD, and wantPath the path it stores, if any.
+		wantPassword bool
+		wantPath     *string
+		wantRemoval  bool
+		wantResult   reconcile.Result
+		wantErr      string
+	}{
+		{name: "fresh install", keystone: testKeystoneSpec(), userPassword: password, wantPath: new(filePath)},
+		{
+			name: "upgrade before the gateways mount the file", keystone: testKeystoneSpec(), userPassword: password,
+			monPassword: password, existing: &existingDeployment{status: rolledOut},
+			wantPassword: true, wantResult: waitForRequeueIfObjectStoreNotReady,
+		},
+		{
+			name: "upgrade while the rollout of the mount is in progress", keystone: testKeystoneSpec(), userPassword: password,
+			monPassword: password, existing: &existingDeployment{mountsPasswordFile: true, status: rollingOut},
+			wantPassword: true, wantResult: waitForRequeueIfObjectStoreNotReady,
+		},
+		{
+			name: "upgrade once the rollout of the mount is complete", keystone: testKeystoneSpec(), userPassword: password,
+			monPassword: password, monPath: filePath, existing: &existingDeployment{mountsPasswordFile: true, status: rolledOut},
+			wantPath: new(filePath), wantRemoval: true,
+		},
+		{
+			name: "a later rollout", keystone: testKeystoneSpec(), userPassword: password,
+			monPath: filePath, existing: &existingDeployment{mountsPasswordFile: true, status: rollingOut},
+			wantPath: new(filePath),
+		},
+		{
+			// The gateways read the password Rook stored until the path is stored.
+			name: "the options cannot be stored", keystone: testKeystoneSpec(), userPassword: password,
+			monPassword: password, existing: &existingDeployment{mountsPasswordFile: true, status: rolledOut},
+			assimilateErr: errors.New("mon unavailable"), wantPath: new(filePath), wantResult: waitForRequeueIfObjectStoreNotReady,
+		},
+		{
+			// MonStore.SetAll can fail on one option while it stores the others.
+			name: "the path is stored though storing the options fails", keystone: testKeystoneSpec(), userPassword: password,
+			monPassword: password, monPath: filePath, existing: &existingDeployment{mountsPasswordFile: true, status: rolledOut},
+			assimilateErr: errors.New("rgw_keystone_api_version refused"), wantPath: new(filePath), wantRemoval: true,
+		},
+		{
+			// An empty path never sends RGW to the file, so it needs no mount, and the password is the user's.
+			name: "a password the store sets itself", keystone: testKeystoneSpec(), userPassword: password,
+			gateway:     cephv1.GatewaySpec{RgwConfig: map[string]string{"rgw_keystone_admin_password": "user-set"}},
+			monPassword: "user-set", existing: &existingDeployment{status: rollingOut},
+			wantPath: new(""),
+		},
+		// RGW reads the password instead of an empty path, so Rook stores OS_PASSWORD as before.
+		{
+			name: "fresh store with an empty path", keystone: testKeystoneSpec(), userPassword: password,
+			gateway:      cephv1.GatewaySpec{RgwConfig: map[string]string{"rgw_keystone_admin_password_path": ""}},
+			wantPassword: true, wantPath: new(""),
+		},
+		{
+			name: "empty path set through rgwConfig", keystone: testKeystoneSpec(), userPassword: password,
+			gateway:     cephv1.GatewaySpec{RgwConfig: map[string]string{"rgw_keystone_admin_password_path": ""}},
+			monPassword: password, monPath: filePath, existing: &existingDeployment{mountsPasswordFile: true, status: rolledOut},
+			wantPassword: true, wantPath: new(""),
+		},
+		{
+			name: "empty path set through rgwConfigFromSecret", keystone: testKeystoneSpec(), userPassword: password,
+			gateway: cephv1.GatewaySpec{RgwConfigFromSecret: map[string]v1.SecretKeySelector{
+				"rgw_keystone_admin_password_path": {LocalObjectReference: v1.LocalObjectReference{Name: "path-secret"}, Key: "empty"},
+			}},
+			monPassword: password, monPath: filePath, existing: &existingDeployment{mountsPasswordFile: true, status: rolledOut},
+			wantPassword: true, wantPath: new(""),
+		},
+		{
+			// No switch to the password file is pending, so nothing waits for the rollout.
+			name: "a later rollout of a store with an empty path", keystone: testKeystoneSpec(), userPassword: password,
+			gateway:     cephv1.GatewaySpec{RgwConfig: map[string]string{"rgw_keystone_admin_password_path": ""}},
+			monPassword: password, existing: &existingDeployment{mountsPasswordFile: true, status: rollingOut},
+			wantPassword: true, wantPath: new(""),
+		},
+		{
+			name: "a later rollout of a store with an empty path flag", keystone: testKeystoneSpec(), userPassword: password,
+			gateway:     cephv1.GatewaySpec{RgwCommandFlags: map[string]string{"rgw_keystone_admin_password_path": ""}},
+			monPassword: password, existing: &existingDeployment{mountsPasswordFile: true, status: rollingOut},
+			wantPassword: true,
+		},
+		{
+			// The user's path replaces Rook's, so the gateways need no mount before it is stored.
+			name: "a store with its own path before the gateways mount the file", keystone: testKeystoneSpec(), userPassword: password,
+			gateway:     cephv1.GatewaySpec{RgwConfig: map[string]string{"rgw_keystone_admin_password_path": "/etc/pw"}},
+			monPassword: password, monPath: "/etc/pw", existing: &existingDeployment{status: rolledOut},
+			wantPath: new("/etc/pw"), wantRemoval: true,
+		},
+		{
+			name: "a store with its own path under another spelling", keystone: testKeystoneSpec(), userPassword: password,
+			gateway:     cephv1.GatewaySpec{RgwConfig: map[string]string{"rgw keystone admin password path": "/etc/pw"}},
+			monPassword: password, monPath: "/etc/pw", existing: &existingDeployment{status: rolledOut},
+			wantPath: new("/etc/pw"), wantRemoval: true,
+		},
+		// Pods started with an empty path flag that the spec has dropped read the password Rook
+		// stored, so it is removed only once the update that drops the flag is rolled out.
+		{
+			name: "an empty path flag the spec has dropped", keystone: testKeystoneSpec(), userPassword: password,
+			monPassword: password, monPath: filePath, existing: &existingDeployment{mountsPasswordFile: true, rgwArgs: droppedEmptyPathFlag, status: rolledOut},
+			statusAfterUpdate: &rolledOut,
+			wantPath:          new(filePath), wantRemoval: true,
+		},
+		{
+			name: "an empty path flag the spec has dropped while pods with it remain", keystone: testKeystoneSpec(), userPassword: password,
+			monPassword: password, monPath: filePath, existing: &existingDeployment{mountsPasswordFile: true, rgwArgs: droppedEmptyPathFlag, status: rolledOut},
+			statusAfterUpdate: &rollingOut,
+			wantPath:          new(filePath), wantResult: waitForRequeueIfObjectStoreNotReady,
+		},
+		{
+			name: "the update that drops an empty path flag fails", keystone: testKeystoneSpec(), userPassword: password,
+			monPassword: password, existing: &existingDeployment{mountsPasswordFile: true, rgwArgs: droppedEmptyPathFlag, status: rolledOut},
+			updateErr: errors.New("rollout stalled"),
+			wantErr:   `failed to update object store "default" deployment "rook-ceph-rgw-default-a": rollout stalled`,
+		},
+		{
+			name: "empty path set through rgwCommandFlags", keystone: testKeystoneSpec(), userPassword: password,
+			gateway:     cephv1.GatewaySpec{RgwCommandFlags: map[string]string{"rgw_keystone_admin_password_path": ""}},
+			monPassword: password, monPath: filePath, existing: &existingDeployment{mountsPasswordFile: true, status: rolledOut},
+			wantPassword: true,
+		},
+		{name: "store without keystone", userPassword: password, monPassword: password, existing: &existingDeployment{status: rolledOut}},
+		{
+			name: "unusable password", keystone: testKeystoneSpec(), userPassword: " ", monPassword: password,
+			existing: &existingDeployment{mountsPasswordFile: true, status: rolledOut}, rotateCephxKeys: true,
+			wantErr: `failed to reconcile the keystone admin password: OS_PASSWORD in keystone secret "keystone-admin" is only whitespace`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := simpleStore()
+			store.Spec.Gateway.Instances = 2
+			store.Spec.Gateway.RgwConfig = tt.gateway.RgwConfig
+			store.Spec.Gateway.RgwConfigFromSecret = tt.gateway.RgwConfigFromSecret
+			store.Spec.Gateway.RgwCommandFlags = tt.gateway.RgwCommandFlags
+			store.Spec.Auth.Keystone = tt.keystone
+			clientset := test.New(t, 3)
+			clusterInfo := clienttest.CreateTestClusterInfo(1)
+			pathSecret := &v1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: "path-secret", Namespace: clusterInfo.Namespace},
+				Data:       map[string][]byte{"empty": []byte("")},
+			}
+			_, err := clientset.CoreV1().Secrets(clusterInfo.Namespace).Create(t.Context(), pathSecret, metav1.CreateOptions{})
+			require.NoError(t, err)
+			if tt.existing != nil {
+				existing := &appsv1.Deployment{
+					ObjectMeta: metav1.ObjectMeta{Name: "rook-ceph-rgw-default-a", Namespace: store.Namespace},
+					Spec:       appsv1.DeploymentSpec{Replicas: new(int32(2))},
+					Status:     tt.existing.status,
+				}
+				existing.Spec.Template.Spec.Containers = []v1.Container{{Name: rgwContainerName, Args: tt.existing.rgwArgs}}
+				if tt.existing.mountsPasswordFile {
+					existing.Spec.Template.Spec.Volumes = []v1.Volume{{Name: keystonePasswordVolumeName}}
+				}
+				_, err := clientset.AppsV1().Deployments(store.Namespace).Create(t.Context(), existing, metav1.CreateOptions{})
+				require.NoError(t, err)
+			}
+			if tt.wantErr != "" {
+				lastGood := &v1.Secret{
+					ObjectMeta: metav1.ObjectMeta{Name: ownedSecretName, Namespace: store.Namespace},
+					Data:       map[string][]byte{"password": []byte(password)},
+				}
+				_, err := clientset.CoreV1().Secrets(store.Namespace).Create(t.Context(), lastGood, metav1.CreateOptions{})
+				require.NoError(t, err)
+			}
+			clientset.ClearActions()
+			logs := captureLogsAtLevel(t, capnslog.TRACE)
+
+			var allArgs, assimilated []string
+			removals, updatesBeforeRemoval, removalsDuringUpdate := 0, -1, 0
+			var deploymentsUpdated []*appsv1.Deployment
+			origUpdate := updateDeploymentAndWait
+			t.Cleanup(func() { updateDeploymentAndWait = origUpdate })
+			updateDeploymentAndWait = func(_ *clusterd.Context, _ *client.ClusterInfo, d *appsv1.Deployment, _, _ string, _, _ bool) error {
+				deploymentsUpdated = append(deploymentsUpdated, d)
+				removalsDuringUpdate = removals
+				if tt.updateErr != nil {
+					return tt.updateErr
+				}
+				if tt.statusAfterUpdate != nil {
+					current, err := clientset.AppsV1().Deployments(d.Namespace).Get(t.Context(), d.Name, metav1.GetOptions{})
+					require.NoError(t, err)
+					current.Status = *tt.statusAfterUpdate
+					_, err = clientset.AppsV1().Deployments(d.Namespace).Update(t.Context(), current, metav1.UpdateOptions{})
+					require.NoError(t, err)
+				}
+				return nil
+			}
+			pathStoredBeforeRemoval := false
+			executor := &exectest.MockExecutor{
+				MockExecuteCommandWithOutput: func(command string, args ...string) (string, error) {
+					allArgs = append(allArgs, args...)
+					if args[0] == "auth" && args[1] == "get-or-create-key" {
+						return `{"key":"mysecurekey"}`, nil
+					}
+					return `{"id":"test-id"}`, nil
+				},
+				MockExecuteCommandWithTimeout: func(_ time.Duration, command string, args ...string) (string, error) {
+					allArgs = append(allArgs, args...)
+					switch {
+					case args[0] == "config" && args[1] == "assimilate-conf":
+						conf, err := os.ReadFile(args[slices.Index(args, "-i")+1])
+						require.NoError(t, err)
+						assimilated = append(assimilated, string(conf))
+						return "", tt.assimilateErr
+					case args[0] == "config" && args[1] == "dump":
+						var entries []string
+						if tt.monPassword != "" {
+							entries = append(entries, fmt.Sprintf(`{"section":"client.rgw.default.a","name":"rgw_keystone_admin_password","value":%q,"mask":""}`, tt.monPassword))
+						}
+						if tt.monPath != "" {
+							entries = append(entries, fmt.Sprintf(`{"section":"client.rgw.default.a","name":"rgw_keystone_admin_password_path","value":%q,"mask":""}`, tt.monPath))
+						}
+						return "[" + strings.Join(entries, ",") + "]", nil
+					case args[0] == "config" && args[1] == "rm" && args[3] == "rgw_keystone_admin_password":
+						assert.Equal(t, "client.rgw.default.a", args[2])
+						removals++
+						updatesBeforeRemoval = len(deploymentsUpdated)
+						pathStoredBeforeRemoval = slices.ContainsFunc(assimilated, func(conf string) bool {
+							value, ok := assimilatedOption(conf, "rgw_keystone_admin_password_path")
+							return ok && value != ""
+						})
+					}
+					return "", nil
+				},
+			}
+			c := &clusterConfig{
+				context:               &clusterd.Context{Clientset: clientset, Executor: executor, ConfigDir: t.TempDir()},
+				clusterInfo:           clusterInfo,
+				store:                 store,
+				clusterSpec:           &cephv1.ClusterSpec{},
+				ownerInfo:             client.NewMinimumOwnerInfoWithOwnerRef(),
+				DataPathMap:           config.NewStatelessDaemonDataPathMap(config.RgwType, "default", "rook-ceph", "/var/lib/rook/"),
+				shouldRotateCephxKeys: tt.rotateCephxKeys,
+			}
+			keystoneSecret := &v1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: "keystone-admin", Namespace: store.Namespace},
+				Data:       keystoneSecretData(tt.userPassword),
+			}
+
+			result, err := c.startRGWPods(store.Name, store.Name, store.Name, keystoneSecret)
+			for _, arg := range allArgs {
+				assert.False(t, strings.Contains(arg, password), "the password must not appear on a command line")
+			}
+			if err != nil {
+				require.False(t, strings.Contains(err.Error(), password), "the password must not appear in an error")
+			}
+			// Until every gateway mounts the file, Rook stores the password as it did before.
+			if !tt.wantPassword {
+				for _, conf := range assimilated {
+					assert.False(t, strings.Contains(conf, password), "the password must not be applied to the mon config store")
+				}
+				assert.False(t, strings.Contains(logs.String(), password), "the password must not be logged")
+			}
+			if tt.wantErr != "" {
+				assert.EqualError(t, err, tt.wantErr)
+				assert.Zero(t, result)
+				assert.Zero(t, removals)
+				if tt.updateErr != nil {
+					return
+				}
+				assert.Empty(t, deploymentsUpdated, "no gateway may be rolled out with a rejected password")
+				assert.NotContains(t, allArgs, "auth", "the cephx key must be neither fetched nor rotated with a rejected password")
+				for _, action := range clientset.Actions() {
+					assert.False(t, action.Matches("create", "deployments"), "no gateway may be created with a rejected password")
+					assert.False(t, action.Matches("create", "secrets") || action.Matches("update", "secrets"),
+						"no Secret, neither the keyring nor the password, may be written with a rejected password")
+				}
+				owned, err := clientset.CoreV1().Secrets(store.Namespace).Get(t.Context(), ownedSecretName, metav1.GetOptions{})
+				require.NoError(t, err)
+				assert.True(t, bytes.Equal([]byte(password), owned.Data["password"]), "running gateways must keep the last good password")
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantResult, result)
+
+			storesPassword, storedPath, pathSet := false, "", false
+			for _, conf := range assimilated {
+				if value, ok := assimilatedOption(conf, "rgw_keystone_admin_password"); ok && value == password {
+					storesPassword = true
+				}
+				if value, ok := assimilatedOption(conf, "rgw_keystone_admin_password_path"); ok {
+					storedPath, pathSet = value, true
+				}
+			}
+			assert.Equal(t, tt.wantPassword, storesPassword, "whether Rook stores OS_PASSWORD")
+			if tt.wantPath == nil {
+				assert.False(t, pathSet, "no password path may be stored")
+			} else {
+				assert.True(t, pathSet, "the password path must be stored")
+				assert.Equal(t, *tt.wantPath, storedPath)
+			}
+			if tt.wantRemoval {
+				assert.Equal(t, 1, removals)
+				assert.True(t, pathStoredBeforeRemoval, "the password must be removed only after the path is stored")
+				assert.Zero(t, removalsDuringUpdate, "the password must be kept while the deployment is updated")
+				assert.Equal(t, 1, updatesBeforeRemoval, "the password must be removed only after the deployment is updated")
+			} else {
+				assert.Zero(t, removals)
+			}
+
+			owned, err := clientset.CoreV1().Secrets(store.Namespace).Get(t.Context(), ownedSecretName, metav1.GetOptions{})
+			if tt.keystone == nil {
+				assert.True(t, kerrors.IsNotFound(err), "got %v", err)
+				return
+			}
+			require.NoError(t, err)
+			assert.True(t, bytes.Equal([]byte(password), owned.Data["password"]), "the owned secret must hold OS_PASSWORD")
+
+			// The gateways must find the Secret when they first start.
+			secretCreated, deploymentCreated := -1, -1
+			for i, action := range clientset.Actions() {
+				create, ok := action.(k8stesting.CreateAction)
+				if !ok {
+					continue
+				}
+				switch obj := create.GetObject().(type) {
+				case *v1.Secret:
+					if obj.Name == ownedSecretName {
+						secretCreated = i
+					}
+				case *appsv1.Deployment:
+					deploymentCreated = i
+				}
+			}
+			require.NotEqual(t, -1, secretCreated)
+			require.NotEqual(t, -1, deploymentCreated)
+			assert.Less(t, secretCreated, deploymentCreated)
+		})
+	}
+}
+
+// assimilatedOption returns the value that a file given to assimilate-conf sets for the option,
+// under any spelling of its name that Ceph reads.
+func assimilatedOption(conf, option string) (string, bool) {
+	for line := range strings.Lines(conf) {
+		if key, value, ok := strings.Cut(line, "="); ok && assimilatedKey(key) == option {
+			return strings.TrimSpace(value), true
+		}
+	}
+	return "", false
 }
 
 func simpleStoreWithKeystoneAndS3() *cephv1.CephObjectStore {

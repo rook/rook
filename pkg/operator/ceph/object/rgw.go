@@ -44,6 +44,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
 type clusterConfig struct {
@@ -67,25 +68,29 @@ type rgwConfig struct {
 
 	Auth           cephv1.AuthSpec
 	KeystoneSecret *v1.Secret
-	Protocols      cephv1.ProtocolSpec
+	// KeystonePasswordFileMounted is whether no pod of the deployment can lack the mount of the
+	// keystone password file, decided once per reconcile by startRGWPods.
+	KeystonePasswordFileMounted bool
+	Protocols                   cephv1.ProtocolSpec
 }
 
 var updateDeploymentAndWait = mon.UpdateCephDeploymentAndWait
 
 var insecureSkipVerify = "insecureSkipVerify"
 
-func (c *clusterConfig) createOrUpdateStore(realmName, zoneGroupName, zoneName string, keystoneSecret *v1.Secret) error {
+func (c *clusterConfig) createOrUpdateStore(realmName, zoneGroupName, zoneName string, keystoneSecret *v1.Secret) (reconcile.Result, error) {
 	nsName := controller.NsName(c.store.Namespace, c.store.Name)
 	log.NamedInfo(nsName, logger, "creating object store")
 
-	if err := c.startRGWPods(realmName, zoneGroupName, zoneName, keystoneSecret); err != nil {
-		return errors.Wrap(err, "failed to start rgw pods")
+	result, err := c.startRGWPods(realmName, zoneGroupName, zoneName, keystoneSecret)
+	if err != nil {
+		return reconcile.Result{}, errors.Wrap(err, "failed to start rgw pods")
 	}
 
 	objContext, err := NewMultisiteContext(c.context, c.clusterInfo, c.store)
 	if err != nil {
 		log.NamedWarning(nsName, logger, "failed to get object context for rgw. %v", err)
-		return nil
+		return result, nil
 	}
 
 	if c.clusterSpec.Dashboard.Enabled {
@@ -97,10 +102,12 @@ func (c *clusterConfig) createOrUpdateStore(realmName, zoneGroupName, zoneName s
 	}
 
 	log.NamedInfo(nsName, logger, "created object store")
-	return nil
+	return result, nil
 }
 
-func (c *clusterConfig) startRGWPods(realmName, zoneGroupName, zoneName string, keystoneSecret *v1.Secret) error {
+// startRGWPods returns a result that requeues the reconcile when work remains for after the RGW
+// pods have all been replaced.
+func (c *clusterConfig) startRGWPods(realmName, zoneGroupName, zoneName string, keystoneSecret *v1.Secret) (reconcile.Result, error) {
 	nsName := controller.NsName(c.store.Namespace, c.store.Name)
 
 	// backward compatibility, triggered during updates
@@ -112,17 +119,18 @@ func (c *clusterConfig) startRGWPods(realmName, zoneGroupName, zoneName string, 
 
 	rgwsToSkipReconcile, err := controller.GetDaemonsToSkipReconcile(c.clusterInfo.Context, c.context, c.clusterInfo.Namespace, config.RgwType, AppName)
 	if err != nil {
-		return errors.Wrap(err, "failed to check for RGWs to skip reconcile")
+		return reconcile.Result{}, errors.Wrap(err, "failed to check for RGWs to skip reconcile")
 	}
 
 	if rgwsToSkipReconcile.Has(c.store.Name) {
 		log.NamedWarning(nsName, logger, "skipping reconcile of rgw deployment with label %q", cephv1.SkipReconcileLabelKey)
-		return nil
+		return reconcile.Result{}, nil
 	}
 
 	// start a new deployment and scale up
 	// We force a single deployment and later set the deployment replica to the "instances" value
 	desiredRgwInstances := 1
+	result := reconcile.Result{}
 	for i := range desiredRgwInstances {
 		var err error
 
@@ -144,11 +152,24 @@ func (c *clusterConfig) startRGWPods(realmName, zoneGroupName, zoneName string, 
 			KeystoneSecret: keystoneSecret,
 		}
 
+		// Before anything else changes, so that a rejected password leaves the store as it was:
+		// generateKeyring may rotate the gateway's cephx key, which a failed reconcile would leave
+		// unused, to be rotated again on every retry. The deployment's pods mount this Secret.
+		if err := c.reconcileKeystonePasswordSecret(rgwConfig); err != nil {
+			return reconcile.Result{}, errors.Wrap(err, "failed to reconcile the keystone admin password")
+		}
+		if c.targetsKeystonePasswordFile(rgwConfig) {
+			rgwConfig.KeystonePasswordFileMounted, err = c.keystonePasswordFileMounted(rgwConfig)
+			if err != nil {
+				return reconcile.Result{}, errors.Wrap(err, "failed to reconcile the keystone admin password")
+			}
+		}
+
 		// We set the owner reference of the Secret to the Object controller instead of the replicaset
 		// because we watch for that resource and reconcile if anything happens to it
 		secretResourceVersion, err := c.generateKeyring(rgwConfig)
 		if err != nil {
-			return errors.Wrap(err, "failed to create rgw keyring")
+			return reconcile.Result{}, errors.Wrap(err, "failed to create rgw keyring")
 		}
 
 		// Set the rgw config flags
@@ -157,33 +178,38 @@ func (c *clusterConfig) startRGWPods(realmName, zoneGroupName, zoneName string, 
 		// Unfortunately, on upgrade we would not set the flags which is not ideal for old clusters where we were not setting those flags
 		// The KV supports setting those flags even if the RGW is running
 		log.NamedInfo(nsName, logger, "setting rgw config flags")
-		err = c.setFlagsMonConfigStore(rgwConfig)
+		monConfigOptions, err := c.setFlagsMonConfigStore(rgwConfig)
 		if err != nil {
 			// Getting EPERM typically happens when the flag may not be modified at runtime
 			// This is fine to ignore
 			code, ok := exec.ExitStatus(err)
 			if ok && code != int(syscall.EPERM) {
-				return errors.Wrap(err, "failed to set default rgw config options")
+				return reconcile.Result{}, errors.Wrap(err, "failed to set default rgw config options")
 			}
+		}
+
+		if c.awaitsKeystonePasswordMount(rgwConfig) {
+			log.NamedInfo(nsName, logger, "keeping the keystone admin password in the mon configuration database until every pod of rgw deployment %q mounts the password file", resourceName)
+			result = waitForRequeueIfObjectStoreNotReady
 		}
 
 		// Create deployment
 		deployment, err := c.createDeployment(rgwConfig)
 		if err != nil {
-			return errors.Wrap(err, "failed to create rgw deployment")
+			return reconcile.Result{}, errors.Wrap(err, "failed to create rgw deployment")
 		}
 		log.NamedInfo(nsName, logger, "object store %q deployment %q created", c.store.Name, deployment.Name)
 
 		// Set owner ref to cephObjectStore object
 		err = c.ownerInfo.SetControllerReference(deployment)
 		if err != nil {
-			return errors.Wrapf(err, "failed to set owner reference for rgw deployment %q", deployment.Name)
+			return reconcile.Result{}, errors.Wrapf(err, "failed to set owner reference for rgw deployment %q", deployment.Name)
 		}
 
 		// Set the deployment hash as an annotation
 		err = patch.DefaultAnnotator.SetLastAppliedAnnotation(deployment)
 		if err != nil {
-			return errors.Wrapf(err, "failed to set annotation for deployment %q", deployment.Name)
+			return reconcile.Result{}, errors.Wrapf(err, "failed to set annotation for deployment %q", deployment.Name)
 		}
 
 		// apply cephx secret resource version to pod to ensure it restarts when keyring updates
@@ -192,17 +218,30 @@ func (c *clusterConfig) startRGWPods(realmName, zoneGroupName, zoneName string, 
 		_, createErr := c.context.Clientset.AppsV1().Deployments(c.store.Namespace).Create(c.clusterInfo.Context, deployment, metav1.CreateOptions{})
 		if createErr != nil {
 			if !kerrors.IsAlreadyExists(createErr) {
-				return errors.Wrap(createErr, "failed to create rgw deployment")
+				return reconcile.Result{}, errors.Wrap(createErr, "failed to create rgw deployment")
 			}
 			log.NamedInfo(nsName, logger, "object store %q deployment %q already exists. updating if needed", c.store.Name, deployment.Name)
 			if err := updateDeploymentAndWait(c.context, c.clusterInfo, deployment, config.RgwType, daemonLetterID, c.clusterSpec.SkipUpgradeChecks, c.clusterSpec.ContinueUpgradeAfterChecksEvenIfNotHealthy); err != nil {
-				return errors.Wrapf(err, "failed to update object store %q deployment %q", c.store.Name, deployment.Name)
+				return reconcile.Result{}, errors.Wrapf(err, "failed to update object store %q deployment %q", c.store.Name, deployment.Name)
+			}
+		}
+
+		// Rook removes the password once it no longer stores it, and only after the deployment step,
+		// since pods started with earlier command line flags may read it. Whether it stores the
+		// password is known only from options it generated.
+		if _, storesPassword := monConfigOptions[keystonePasswordOption]; monConfigOptions != nil && !storesPassword {
+			deferred, err := c.removeKeystonePasswordFromMonStore(rgwConfig, monConfigOptions)
+			if err != nil {
+				return reconcile.Result{}, err
+			}
+			if deferred {
+				result = waitForRequeueIfObjectStoreNotReady
 			}
 		}
 
 		// Generate the mime.types file after the rep. controller as well for the same reason as keyring
 		if err := c.generateMimeTypes(); err != nil {
-			return errors.Wrap(err, "failed to generate the rgw mime.types config")
+			return reconcile.Result{}, errors.Wrap(err, "failed to generate the rgw mime.types config")
 		}
 	}
 
@@ -249,7 +288,7 @@ func (c *clusterConfig) startRGWPods(realmName, zoneGroupName, zoneName string, 
 		}
 	}
 
-	return nil
+	return result, nil
 }
 
 // Delete the object store.
