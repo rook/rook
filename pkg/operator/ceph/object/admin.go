@@ -79,9 +79,14 @@ type debugHTTPClient struct {
 	logger *capnslog.PackageLogger
 }
 
-// NewDebugHTTPClient helps us mutate the HTTP client to debug the request/response
-func NewDebugHTTPClient(client admin.HTTPClient, logger *capnslog.PackageLogger) *debugHTTPClient {
-	return &debugHTTPClient{client, logger}
+// AdminOpsHTTPClient returns the HTTP client for admin ops API requests. At the TRACE level only,
+// it is wrapped to log every full request and response, which carry the admin ops user's request
+// signature and, from user calls, S3 secret keys.
+func AdminOpsHTTPClient(client admin.HTTPClient, logger *capnslog.PackageLogger) admin.HTTPClient {
+	if logger.LevelAt(capnslog.TRACE) {
+		return &debugHTTPClient{client, logger}
+	}
+	return client
 }
 
 func (c *debugHTTPClient) Do(req *http.Request) (*http.Response, error) {
@@ -182,18 +187,9 @@ func NewMultisiteAdminOpsContext(
 		return nil, err
 	}
 
-	// If DEBUG level is set we will mutate the HTTP client for printing request and response
-	var client *admin.API
-	if logger.LevelAt(capnslog.DEBUG) {
-		client, err = admin.New(objContext.Endpoint, accessKey, secretKey, NewDebugHTTPClient(httpClient, logger))
-		if err != nil {
-			return nil, errors.Wrap(err, "failed to build admin ops API connection")
-		}
-	} else {
-		client, err = admin.New(objContext.Endpoint, accessKey, secretKey, httpClient)
-		if err != nil {
-			return nil, errors.Wrap(err, "failed to build admin ops API connection")
-		}
+	client, err := admin.New(objContext.Endpoint, accessKey, secretKey, AdminOpsHTTPClient(httpClient, logger))
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to build admin ops API connection")
 	}
 
 	return &AdminOpsContext{

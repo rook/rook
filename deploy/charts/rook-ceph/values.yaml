@@ -54,7 +54,8 @@ operatorPodLabels: {}
 annotations: {}
 
 # -- Global log level for the operator.
-# Options: `ERROR`, `WARNING`, `INFO`, `DEBUG`
+# Options: `ERROR`, `WARNING`, `INFO`, `DEBUG`, `TRACE_INSECURE`.
+# `TRACE_INSECURE` logs credentials and other secrets; set it only while debugging.
 logLevel: INFO
 
 # -- If true, create & use RBAC resources
