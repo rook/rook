@@ -19,7 +19,6 @@ package osd
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"path"
 	"sort"
 	"strconv"
@@ -366,11 +365,6 @@ func (a *OsdAgent) provisionReplacedOSD(context *clusterd.Context, osdID int, en
 	useRaw := allowRaw && isSafeToUseRawMode(entry) && dbLV == ""
 
 	baseCommand := "stdbuf"
-	// Match callCephVolume's log path so the failure log read below is the one this command wrote.
-	logPath := cephVolumeTmpLogDir
-	if err := os.MkdirAll(logPath, 0o700); err != nil {
-		return errors.Wrapf(err, "failed to create dir %q", logPath)
-	}
 
 	if !useRaw {
 		if err := lvmPreReq(context); err != nil {
@@ -378,11 +372,14 @@ func (a *OsdAgent) provisionReplacedOSD(context *clusterd.Context, osdID int, en
 		}
 	}
 
-	args := a.buildReplacementPrepareArgs(osdID, dataDevice, dbLV, entry, useRaw, logPath)
+	args, err := stdbufCephVolumeArgs(a.buildReplacementPrepareArgs(osdID, dataDevice, dbLV, entry, useRaw)...)
+	if err != nil {
+		return err
+	}
 
 	logger.Infof("provisioning replacement osd.%d: %s %v", osdID, baseCommand, args)
 	op, err := context.Executor.ExecuteCommandWithCombinedOutput(baseCommand, args...)
-	cvLog := readCVLogContent(path.Join(logPath, "ceph-volume.log"))
+	cvLog := readCVLogContent(sys.CephVolumeLogFile())
 	if err != nil {
 		if cvLog != "" {
 			logger.Errorf("%s", cvLog)
@@ -397,9 +394,9 @@ func (a *OsdAgent) provisionReplacedOSD(context *clusterd.Context, osdID int, en
 	return nil
 }
 
-// buildReplacementPrepareArgs assembles the ceph-volume prepare invocation (the args after the
-// "stdbuf" base command) for re-provisioning a destroyed slot into the given data device. The layout
-// is selected by useRaw and the presence of a recovered DB LV:
+// buildReplacementPrepareArgs assembles the ceph-volume prepare subcommand and its arguments for
+// re-provisioning a destroyed slot into the given data device. The layout is selected by useRaw and
+// the presence of a recovered DB LV:
 //   - raw single-disk:               raw prepare --osd-id <id> --data <disk> [--crush-device-class]
 //   - lvm single-disk:               lvm prepare --osd-id <id> --data <disk> [--crush-device-class]
 //   - lvm shared-metadata (plain):   lvm prepare --osd-id <id> --data <disk> --block.db <vg/lv> [--crush-device-class]
@@ -407,14 +404,14 @@ func (a *OsdAgent) provisionReplacedOSD(context *clusterd.Context, osdID int, en
 //
 // `lvm prepare` (not `lvm batch`) is required: batch reallocates the DB and refuses a surviving
 // sibling LV, whereas prepare reuses the recovered DB LV in place.
-func (a *OsdAgent) buildReplacementPrepareArgs(osdID int, dataDevice, dbLV string, entry *DeviceOsdIDEntry, useRaw bool, logPath string) []string {
+func (a *OsdAgent) buildReplacementPrepareArgs(osdID int, dataDevice, dbLV string, entry *DeviceOsdIDEntry, useRaw bool) []string {
 	storeFlag := a.storeConfig.GetStoreFlag()
 	cvMode := "lvm"
 	if useRaw {
 		cvMode = "raw"
 	}
 
-	args := []string{"-oL", cephVolumeCmd, "--log-path", logPath, cvMode, "prepare", storeFlag, "--osd-id", strconv.Itoa(osdID), dataFlag, dataDevice}
+	args := []string{cvMode, "prepare", storeFlag, "--osd-id", strconv.Itoa(osdID), dataFlag, dataDevice}
 
 	if !useRaw {
 		// Raw mode never has a separate DB device or encryption (those force lvm mode).
