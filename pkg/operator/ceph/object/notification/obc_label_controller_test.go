@@ -69,7 +69,9 @@ func createOBResources(name, provisioner string) (*bktv1alpha1.ObjectBucketClaim
 				},
 			},
 			ClaimRef: &corev1.ObjectReference{
-				Name: name,
+				Kind:      bktv1alpha1.ObjectBucketClaimKind,
+				Namespace: testNamespace,
+				Name:      name,
 			},
 		},
 		Status: bktv1alpha1.ObjectBucketStatus{
@@ -376,4 +378,42 @@ func TestCephBucketNotificationOBCLabelController(t *testing.T) {
 		assert.Equal(t, 0, len(deletedNotifications))
 		verifyEvents(t, []string{startEvent, finishedEvent})
 	})
+	// The claim names an ObjectBucket whose claimRef does not point back at it, such as
+	// the ObjectBucket of a claim in another namespace. Nothing may be done to that bucket.
+	for _, tc := range []struct {
+		name     string
+		claimRef *corev1.ObjectReference
+	}{
+		{"claimRef names another claim", &corev1.ObjectReference{Kind: bktv1alpha1.ObjectBucketClaimKind, Namespace: testNamespace, Name: "other"}},
+		{"claimRef names a claim in another namespace", &corev1.ObjectReference{Kind: bktv1alpha1.ObjectBucketClaimKind, Namespace: "other-ns", Name: deleteBucketName}},
+		{"claimRef names another kind", &corev1.ObjectReference{Kind: "ConfigMap", Namespace: testNamespace, Name: deleteBucketName}},
+		{"claimRef is unset", nil},
+	} {
+		t.Run("OB is not bound to the OBC: "+tc.name, func(t *testing.T) {
+			resetValues()
+			drainEvents()
+			// deleteBucketName makes the mocked RGW report a notification on the bucket,
+			// so the test would record any delete of it.
+			unboundOBC, otherOB := createOBResources(deleteBucketName, bucketProvisionerLabelVal)
+			unboundOBC.Labels = setNotificationLabels([]string{testNotificationName})
+			unboundOBC.Spec.ObjectBucketName = deleteBucketName
+			unboundOBC.Status.Phase = bktv1alpha1.ObjectBucketClaimStatusPhaseBound
+			otherOB.Spec.ClaimRef = tc.claimRef
+			objects := []runtime.Object{
+				cephCluster,
+				unboundOBC,
+				otherOB,
+				bucketNotification,
+				bucketTopic,
+			}
+
+			res, err := testOBCLabelReconciler(objects, deleteBucketName)
+			assert.NoError(t, err)
+			assert.False(t, res.Requeue)
+			assert.False(t, getWasInvoked)
+			assert.Empty(t, createdNotifications)
+			assert.Empty(t, deletedNotifications)
+			verifyEvents(t, []string{})
+		})
+	}
 }
