@@ -203,6 +203,11 @@ func (r *ReconcileNotifications) reconcile(request reconcile.Request) (reconcile
 		if err := r.client.Get(r.opManagerContext, bucketName, &ob); err != nil {
 			return reconcile.Result{}, *notification, errors.Wrapf(err, "failed to retrieve ObjectBucket %v", bucketName)
 		}
+		obcName := types.NamespacedName{Name: obc.Name, Namespace: obc.Namespace}
+		if !bucketIsOwnedByClaim(&obc, &ob) {
+			log.NamedWarning(request.NamespacedName, logger, "ObjectBucket %q is not bound to ObjectBucketClaim %q. ignoring the claim", ob.Name, obcName)
+			continue
+		}
 		objectStoreName, err := getCephObjectStoreName(ob)
 		if err != nil {
 			return reconcile.Result{}, *notification, errors.Wrapf(err, "failed to get object store from ObjectBucket %q", bucketName)
@@ -231,6 +236,22 @@ func (r *ReconcileNotifications) reconcile(request reconcile.Request) (reconcile
 	}
 
 	return reconcile.Result{}, *notification, nil
+}
+
+// bucketIsOwnedByClaim reports whether ob was provisioned for obc. A claim's
+// spec.objectBucketName can be changed by anyone who can edit the claim, while claimRef is on
+// the cluster-scoped ObjectBucket and only the provisioner writes it, so only claimRef says
+// which claim a bucket belongs to.
+// This is the comparison lib-bucket-provisioner defines in bucketIsOwnedByClaim. The UID is
+// not compared because it changes when objects are restored from a backup.
+func bucketIsOwnedByClaim(obc *bktv1alpha1.ObjectBucketClaim, ob *bktv1alpha1.ObjectBucket) bool {
+	ref := ob.Spec.ClaimRef
+	if ref == nil {
+		return false
+	}
+	return ref.Kind == bktv1alpha1.ObjectBucketClaimKind &&
+		ref.Namespace == obc.Namespace &&
+		ref.Name == obc.Name
 }
 
 func getCephObjectStoreName(ob bktv1alpha1.ObjectBucket) (types.NamespacedName, error) {
