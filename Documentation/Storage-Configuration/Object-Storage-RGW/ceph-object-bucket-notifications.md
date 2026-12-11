@@ -80,7 +80,7 @@ apiVersion: v1
 kind: Secret
 metadata:
   name: foo-kafka
-  namespace: rook-ceph
+  namespace: my-app-space
 stringData:
   user: bar
   pass: baz
@@ -126,8 +126,8 @@ stringData:
     + `SCRAM-SHA-256`
     + `GSSAPI`
     + `OAUTHBEARER`
-20. `userSecretRef` (optional) A [SecretKeySelector](https://pkg.go.dev/k8s.io/api/core/v1#SecretKeySelector) to set the Kafka endpoint username
-21. `passwordSecretRef` (optional) A [SecretKeySelector](https://pkg.go.dev/k8s.io/api/core/v1#SecretKeySelector) to set the Kafka endpoint password
+20. `userSecretRef` (optional) A [SecretKeySelector](https://pkg.go.dev/k8s.io/api/core/v1#SecretKeySelector) to set the Kafka endpoint username. The Secret is read from the namespace of the CephBucketTopic
+21. `passwordSecretRef` (optional) A [SecretKeySelector](https://pkg.go.dev/k8s.io/api/core/v1#SecretKeySelector) to set the Kafka endpoint password. The Secret is read from the namespace of the CephBucketTopic
 
 ### CephBucketNotification Custom Resource
 
