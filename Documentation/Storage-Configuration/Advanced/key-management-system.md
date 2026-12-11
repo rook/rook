@@ -38,6 +38,82 @@ Supported KMS providers:
 - [Azure Key Vault](#azure-key-vault)
     - [Client Authentication](#client-authentication)
 
+## Supported connection details
+
+The CRDs accept only the `connectionDetails` keys listed here, and reject any other key. Tools that generate
+`connectionDetails` must keep to these keys. The same keys apply to `security.kms` in a `CephCluster`, and to
+`security.kms` and `security.s3` in a `CephObjectStore`:
+
+* All providers:
+    * `KMS_PROVIDER`
+* Vault:
+    * `VAULT_ADDR`
+    * `VAULT_BACKEND_PATH`
+    * `VAULT_BACKEND`
+    * `VAULT_SECRET_ENGINE`
+    * `VAULT_TRANSIT_BACKEND_PATH`
+    * `VAULT_NAMESPACE`
+    * `VAULT_TLS_SERVER_NAME`
+    * `VAULT_AUTH_METHOD`
+    * `VAULT_AUTH_KUBERNETES_ROLE`
+    * `VAULT_AUTH_MOUNT_PATH`
+    * `VAULT_AUTH_KUBERNETES_TOKEN_PATH`
+    * `VAULT_CACERT`
+    * `VAULT_CLIENT_CERT`
+    * `VAULT_CLIENT_KEY`
+    * `VAULT_CACERT_BYTES`
+    * `VAULT_SKIP_VERIFY`
+    * `VAULT_CLIENT_TIMEOUT`
+    * `VAULT_MAX_RETRIES`
+    * `VAULT_RATE_LIMIT`
+    * `VAULT_SRV_LOOKUP`
+    * `VAULT_WRAP_TTL`
+    * `VAULT_DISABLE_REDIRECTS`
+    * `VAULT_AGENT_ADDR`
+    * `VAULT_HTTP_PROXY`
+    * `VAULT_PROXY_ADDR`
+* IBM Key Protect:
+    * `IBM_KP_SERVICE_INSTANCE_ID`
+    * `IBM_KP_BASE_URL`
+    * `IBM_KP_TOKEN_URL`
+* KMIP:
+    * `KMIP_ENDPOINT`
+    * `TLS_SERVER_NAME`
+    * `READ_TIMEOUT`
+    * `WRITE_TIMEOUT`
+* Azure Key Vault:
+    * `AZURE_VAULT_URL`
+    * `AZURE_CLIENT_ID`
+    * `AZURE_TENANT_ID`
+    * `AZURE_CERT_SECRET_NAME`
+    * `AZURE_ENVIRONMENT`
+* Accepted but not read by Rook, so that tools which copy one KMS configuration into several resources keep working:
+    * `KMS_SERVICE_NAME`
+    * `IBM_KP_SECRET_NAME`
+    * `KMIP_SECRET_NAME`
+    * `VAULT_RGW_AUTH_METHOD`
+    * `VAULT_RGW_ROLE`
+    * `VAULT_RGW_AUTH_MOUNT_PATH`
+    * `VAULT_RGW_AGENT_ADDR`
+
+The addresses in these keys must not contain user information:
+
+* `VAULT_ADDR`
+* `VAULT_AGENT_ADDR`
+* `VAULT_HTTP_PROXY`
+* `VAULT_PROXY_ADDR`
+* `VAULT_RGW_AGENT_ADDR`
+* `AZURE_VAULT_URL`
+* `IBM_KP_BASE_URL`
+* `IBM_KP_TOKEN_URL`
+* `KMIP_ENDPOINT`
+
+A URL must not have `@` before the first `/`, `?` or `#` that follows the host, and a value without `://`, such as a
+KMIP `host:port`, must not contain `@` at all.
+
+The Vault token, the IBM Key Protect service API key, and the KMIP certificates and key belong in the Kubernetes Secret
+named by `tokenSecretName`, as each provider's section below describes.
+
 ## Vault
 
 Rook supports storing OSD encryption keys in [HashiCorp Vault KMS](https://www.vaultproject.io/).
@@ -59,7 +135,8 @@ Rook support two authentication methods:
 When using the token-based authentication, a Kubernetes Secret must be created to hold the token.
 This is governed by the `tokenSecretName` parameter.
 
-Note: Rook supports **all** the Vault [environment variables](https://www.vaultproject.io/docs/commands#environment-variables).
+Note: Rook supports the Vault [environment variables](https://www.vaultproject.io/docs/commands#environment-variables)
+listed in [Supported connection details](#supported-connection-details).
 
 The Kubernetes Secret `rook-vault-token` should contain:
 

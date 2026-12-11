@@ -40,6 +40,7 @@ must not collide with std-lib package names (no `io`, no `http`).
 | `bucket/rw` | `object/bucket` | OBC S3 read/write/delete + OBC-stays-Bound |
 | `cosi` | `object/cosi` | CephCOSIDriver + COSI bucket provisioning |
 | `dependents` | `object` | CephObjectStore deletion blocked by dependents |
+| `kms` | `object` | CephObjectStore `security.kms` and `security.s3` connectionDetails validation, with server-side dry-run creates |
 | `notification` | `object/notification` | CephBucketNotification HTTP endpoint delivery |
 | `realm` | `object/realm` | CephObjectRealm deletion blocked by its zone groups |
 | `topic/kafka` | `object/topic` | CephBucketTopic kafka endpoints |

@@ -26,6 +26,83 @@ import (
 
 var VaultTLSConnectionDetails = []string{api.EnvVaultCACert, api.EnvVaultClientCert, api.EnvVaultClientKey}
 
+// KMSConnectionDetailsKeys lists the KeyManagementServiceSpec.ConnectionDetails keys that the CRDs
+// accept: the keys that Rook and its KMS clients read, and a few that they do not. The XValidation
+// rules on ConnectionDetails repeat this list because a kubebuilder marker cannot refer to a Go
+// value; unit tests check that the generated CRDs and the documentation match it.
+var KMSConnectionDetailsKeys = []string{
+	"KMS_PROVIDER",
+
+	// Vault
+	"VAULT_ADDR",
+	"VAULT_BACKEND_PATH",
+	"VAULT_BACKEND",
+	"VAULT_SECRET_ENGINE",
+	"VAULT_TRANSIT_BACKEND_PATH",
+	"VAULT_NAMESPACE",
+	"VAULT_TLS_SERVER_NAME",
+	"VAULT_AUTH_METHOD",
+	"VAULT_AUTH_KUBERNETES_ROLE",
+	"VAULT_AUTH_MOUNT_PATH",
+	"VAULT_AUTH_KUBERNETES_TOKEN_PATH",
+	"VAULT_CACERT",
+	"VAULT_CLIENT_CERT",
+	"VAULT_CLIENT_KEY",
+	"VAULT_CACERT_BYTES",
+	"VAULT_SKIP_VERIFY",
+	"VAULT_CLIENT_TIMEOUT",
+	"VAULT_MAX_RETRIES",
+	"VAULT_RATE_LIMIT",
+	"VAULT_SRV_LOOKUP",
+	"VAULT_WRAP_TTL",
+	"VAULT_DISABLE_REDIRECTS",
+	"VAULT_AGENT_ADDR",
+	"VAULT_HTTP_PROXY",
+	"VAULT_PROXY_ADDR",
+
+	// Azure Key Vault
+	"AZURE_VAULT_URL",
+	"AZURE_CLIENT_ID",
+	"AZURE_TENANT_ID",
+	"AZURE_CERT_SECRET_NAME",
+	"AZURE_ENVIRONMENT",
+
+	// IBM Key Protect
+	"IBM_KP_SERVICE_INSTANCE_ID",
+	"IBM_KP_BASE_URL",
+	"IBM_KP_TOKEN_URL",
+
+	// KMIP
+	"KMIP_ENDPOINT",
+	"TLS_SERVER_NAME",
+	"READ_TIMEOUT",
+	"WRITE_TIMEOUT",
+
+	// Accepted but not read by Rook, so that tools which copy one KMS configuration into several
+	// resources keep working. None of them holds a credential: the *_SECRET_NAME keys name Secrets.
+	"KMS_SERVICE_NAME",
+	"IBM_KP_SECRET_NAME",
+	"KMIP_SECRET_NAME",
+	"VAULT_RGW_AUTH_METHOD",
+	"VAULT_RGW_ROLE",
+	"VAULT_RGW_AUTH_MOUNT_PATH",
+	"VAULT_RGW_AGENT_ADDR",
+}
+
+// KMSConnectionDetailsURLKeys lists the KMSConnectionDetailsKeys whose values are URLs or
+// host:port addresses. The CRDs reject user information in them, one XValidation rule per key.
+var KMSConnectionDetailsURLKeys = []string{
+	"VAULT_ADDR",
+	"VAULT_AGENT_ADDR",
+	"VAULT_HTTP_PROXY",
+	"VAULT_PROXY_ADDR",
+	"VAULT_RGW_AGENT_ADDR",
+	"AZURE_VAULT_URL",
+	"IBM_KP_BASE_URL",
+	"IBM_KP_TOKEN_URL",
+	"KMIP_ENDPOINT",
+}
+
 // IsEnabled returns whether a KMS is configured
 func (kms *KeyManagementServiceSpec) IsEnabled() bool {
 	return len(kms.ConnectionDetails) != 0
