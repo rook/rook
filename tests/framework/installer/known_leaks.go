@@ -32,14 +32,4 @@ var knownLeaks = []leakguard.KnownLeak{
 		File:    rgwLogs,
 		Markers: [][]string{{" beast: ", `"PUT /admin/user?`}},
 	},
-	{
-		Name:   "rgw-keystone-password-config-log",
-		Reason: "RGW logs config values at debug level 10, rgw_keystone_admin_password included, which Rook sets in the mon config store from the keystone service user's Secret; Ceph's recent-events dump writes those lines to the log.",
-		What:   []string{"k8s-secret/*/*:OS_PASSWORD", "k8s-secret/*/keystone-user-passwords:*", "generic-password"},
-		File:   rgwLogs,
-		Markers: [][]string{
-			{"set_mon_vals rgw_keystone_admin_password = "},
-			{"rgw_keystone_admin_password cleared (was "},
-		},
-	},
 }

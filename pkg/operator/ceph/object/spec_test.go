@@ -18,9 +18,11 @@ package object
 
 import (
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -1182,6 +1184,185 @@ func TestAWSServerSideEncryption(t *testing.T) {
 		c.store.Spec.Security.ServerSideEncryptionS3.TokenSecretName = "vault-token"
 		_, err := c.makeDaemonContainer(rgwConfig)
 		assert.Error(t, err)
+	})
+}
+
+func TestRGWKeystonePasswordFile(t *testing.T) {
+	const rooksFlag = "--rgw-keystone-admin-password-path=/etc/ceph/keystone/password"
+	newConfig := func(keystone *cephv1.KeystoneSpec, gateway cephv1.GatewaySpec, clusterSpec cephv1.ClusterSpec) (*clusterConfig, *rgwConfig) {
+		store := simpleStore()
+		store.Spec.Auth.Keystone = keystone
+		store.Spec.Gateway.RgwConfig = gateway.RgwConfig
+		store.Spec.Gateway.RgwConfigFromSecret = gateway.RgwConfigFromSecret
+		store.Spec.Gateway.RgwCommandFlags = gateway.RgwCommandFlags
+		info := clienttest.CreateTestClusterInfo(1)
+		info.CephVersion = cephver.Squid
+		clusterSpec.CephVersion = cephv1.CephVersionSpec{Image: "quay.io/ceph/ceph:v19"}
+		clusterSpec.DataDirHostPath = "/var/lib/rook"
+		c := &clusterConfig{
+			context: &clusterd.Context{Clientset: test.New(t, 1), Executor: &exectest.MockExecutor{
+				MockExecuteCommandWithTimeout: func(timeout time.Duration, command string, args ...string) (string, error) {
+					return "", nil
+				},
+			}},
+			clusterInfo: info,
+			store:       store,
+			clusterSpec: &clusterSpec,
+			DataPathMap: cephconfig.NewStatelessDaemonDataPathMap(cephconfig.RgwType, "default", "rook-ceph", "/var/lib/rook/"),
+		}
+		return c, &rgwConfig{ResourceName: "rook-ceph-rgw-default-a", DaemonID: "default-a", Auth: store.Spec.Auth}
+	}
+	rgwContainer := func(t *testing.T, pod v1.PodTemplateSpec) v1.Container {
+		for _, container := range pod.Spec.Containers {
+			if container.Name == rgwContainerName {
+				return container
+			}
+		}
+		require.FailNow(t, "the pod has no rgw container")
+		return v1.Container{}
+	}
+	hasPasswordVolume := func(pod v1.PodTemplateSpec) bool {
+		return slices.ContainsFunc(pod.Spec.Volumes, func(v v1.Volume) bool { return v.Name == keystonePasswordVolumeName })
+	}
+	mountsPassword := func(container v1.Container) bool {
+		return slices.ContainsFunc(container.VolumeMounts, func(m v1.VolumeMount) bool { return m.Name == keystonePasswordVolumeName })
+	}
+	// passwordPathFlags returns the rgw_keystone_admin_password_path flags among args, in order.
+	passwordPathFlags := func(args []string) []string {
+		var flags []string
+		for _, arg := range args {
+			if strings.HasPrefix(arg, "--rgw-keystone-admin-password-path=") {
+				flags = append(flags, arg)
+			}
+		}
+		return flags
+	}
+	secretRef := v1.SecretKeySelector{LocalObjectReference: v1.LocalObjectReference{Name: "my-secret"}, Key: "key"}
+
+	t.Run("a store without keystone gets neither the flag nor the mount", func(t *testing.T) {
+		c, rgwConfig := newConfig(nil, cephv1.GatewaySpec{}, cephv1.ClusterSpec{})
+		pod, err := c.makeRGWPodSpec(rgwConfig)
+		require.NoError(t, err)
+		rgw := rgwContainer(t, pod)
+		assert.False(t, hasPasswordVolume(pod))
+		assert.False(t, mountsPassword(rgw))
+		assert.Empty(t, passwordPathFlags(rgw.Args))
+	})
+
+	t.Run("a store with keystone gets the flag and the mount of the Rook-owned secret", func(t *testing.T) {
+		c, rgwConfig := newConfig(testKeystoneSpec(), cephv1.GatewaySpec{}, cephv1.ClusterSpec{})
+		pod, err := c.makeRGWPodSpec(rgwConfig)
+		require.NoError(t, err)
+		test.NewPodSpecTester(t, &pod.Spec).AssertVolumesAndMountsMatch()
+
+		assert.Contains(t, pod.Spec.Volumes, v1.Volume{
+			Name: "rgw-keystone-password",
+			VolumeSource: v1.VolumeSource{
+				// #nosec G101 -- this is a Kubernetes Secret reference (test fixture), not a credential value
+				Secret: &v1.SecretVolumeSource{
+					SecretName: "rook-ceph-rgw-default-keystone-password",
+					Items:      []v1.KeyToPath{{Key: "password", Path: "password", Mode: new(int32(0o444))}},
+				},
+			},
+		})
+		rgw := rgwContainer(t, pod)
+		// Exact match, so no subPath: a subPath mount does not receive the kubelet's Secret updates.
+		assert.Contains(t, rgw.VolumeMounts, v1.VolumeMount{Name: "rgw-keystone-password", MountPath: "/etc/ceph/keystone", ReadOnly: true})
+		for _, container := range append(pod.Spec.InitContainers, pod.Spec.Containers...) {
+			if container.Name != rgwContainerName {
+				assert.False(t, mountsPassword(container), "only the rgw container may mount the password")
+			}
+		}
+		assert.Equal(t, []string{rooksFlag}, passwordPathFlags(rgw.Args))
+
+		// RGW must never read the user's Secret, whose content Rook has not validated.
+		podJSON, err := json.Marshal(pod)
+		require.NoError(t, err)
+		assert.NotContains(t, string(podJSON), `"keystone-admin"`)
+	})
+
+	// A command line path would outrank these, or replace their password with the file.
+	t.Run("the store's own password or path keeps Rook's flag out", func(t *testing.T) {
+		tests := []struct {
+			name    string
+			gateway cephv1.GatewaySpec
+		}{
+			{"password set through rgwConfig", cephv1.GatewaySpec{RgwConfig: map[string]string{"rgw_keystone_admin_password": "user-set"}}},
+			{"password set through rgwConfig with spaces", cephv1.GatewaySpec{RgwConfig: map[string]string{"rgw keystone admin password": "user-set"}}},
+			{"password set through rgwConfigFromSecret", cephv1.GatewaySpec{RgwConfigFromSecret: map[string]v1.SecretKeySelector{"rgw_keystone_admin_password": secretRef}}},
+			{"password set through rgwCommandFlags", cephv1.GatewaySpec{RgwCommandFlags: map[string]string{"rgw_keystone_admin_password": "user-set"}}},
+			{"password set through rgwCommandFlags with dashes", cephv1.GatewaySpec{RgwCommandFlags: map[string]string{"rgw-keystone-admin-password": "user-set"}}},
+			{"password set through rgwCommandFlags with spaces", cephv1.GatewaySpec{RgwCommandFlags: map[string]string{"rgw keystone admin password": "user-set"}}},
+			{"path set through rgwConfig", cephv1.GatewaySpec{RgwConfig: map[string]string{"rgw_keystone_admin_password_path": "/etc/pw"}}},
+			{"empty path set through rgwConfig", cephv1.GatewaySpec{RgwConfig: map[string]string{"rgw_keystone_admin_password_path": ""}}},
+			{"path set through rgwConfig with spaces", cephv1.GatewaySpec{RgwConfig: map[string]string{" rgw keystone  admin password path ": "/etc/pw"}}},
+			{"path set through rgwConfigFromSecret", cephv1.GatewaySpec{RgwConfigFromSecret: map[string]v1.SecretKeySelector{"rgw_keystone_admin_password_path": secretRef}}},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				c, rgwConfig := newConfig(testKeystoneSpec(), tt.gateway, cephv1.ClusterSpec{})
+				pod, err := c.makeRGWPodSpec(rgwConfig)
+				require.NoError(t, err)
+				rgw := rgwContainer(t, pod)
+				assert.NotContains(t, rgw.Args, rooksFlag)
+				// The mount does not depend on the store's settings, so a later change to them
+				// changes only the flag.
+				assert.True(t, hasPasswordVolume(pod))
+				assert.True(t, mountsPassword(rgw))
+			})
+		}
+	})
+
+	t.Run("a path flag of the store's own comes after Rook's, so RGW keeps it", func(t *testing.T) {
+		tests := []struct {
+			name      string
+			flags     map[string]string
+			wantFlags []string
+		}{
+			{"path", map[string]string{"rgw_keystone_admin_password_path": "/etc/pw"}, []string{rooksFlag, "--rgw-keystone-admin-password-path=/etc/pw"}},
+			{"empty path", map[string]string{"rgw_keystone_admin_password_path": ""}, []string{rooksFlag, "--rgw-keystone-admin-password-path="}},
+			{
+				name:      "two spellings",
+				flags:     map[string]string{"rgw-keystone-admin-password-path": "/etc/pw", "rgw_keystone_admin_password_path": ""},
+				wantFlags: []string{rooksFlag, "--rgw-keystone-admin-password-path=/etc/pw", "--rgw-keystone-admin-password-path="},
+			},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				c, rgwConfig := newConfig(testKeystoneSpec(), cephv1.GatewaySpec{RgwCommandFlags: tt.flags}, cephv1.ClusterSpec{})
+				pod, err := c.makeRGWPodSpec(rgwConfig)
+				require.NoError(t, err)
+				rgw := rgwContainer(t, pod)
+				assert.Equal(t, tt.wantFlags, passwordPathFlags(rgw.Args))
+				assert.Equal(t, tt.wantFlags[len(tt.wantFlags)-1], rgw.Args[len(rgw.Args)-1], "the store's flags come last")
+				assert.True(t, mountsPassword(rgw))
+			})
+		}
+	})
+
+	// Rook's flag outranks a path set anywhere but in the store's gateway settings, and RGW reads
+	// its path in preference to any password.
+	t.Run("settings outside the store do not keep Rook's flag out", func(t *testing.T) {
+		tests := []struct {
+			name        string
+			clusterSpec cephv1.ClusterSpec
+		}{
+			{"password set through cephConfig for the gateway", cephv1.ClusterSpec{CephConfig: map[string]map[string]string{"client.rgw.default.a": {"rgw_keystone_admin_password": "user-set"}}}},
+			{"empty path set through cephConfig for the gateway", cephv1.ClusterSpec{CephConfig: map[string]map[string]string{"client.rgw.default.a": {"rgw_keystone_admin_password_path": ""}}}},
+			{"path set through cephConfig global", cephv1.ClusterSpec{CephConfig: map[string]map[string]string{"global": {"rgw_keystone_admin_password_path": "/etc/pw"}}}},
+			{
+				"password set through cephConfigFromSecret for the gateway",
+				cephv1.ClusterSpec{CephConfigFromSecret: map[string]map[string]v1.SecretKeySelector{"client.rgw.default.a": {"rgw_keystone_admin_password": secretRef}}},
+			},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				c, rgwConfig := newConfig(testKeystoneSpec(), cephv1.GatewaySpec{}, tt.clusterSpec)
+				pod, err := c.makeRGWPodSpec(rgwConfig)
+				require.NoError(t, err)
+				assert.Equal(t, []string{rooksFlag}, passwordPathFlags(rgwContainer(t, pod).Args))
+			})
+		}
 	})
 }
 
