@@ -162,9 +162,9 @@ func TestRedactZoneJSONKeepsFieldsRookReads(t *testing.T) {
 }
 
 func TestRedactZoneJSONKeepsEveryZonePoolField(t *testing.T) {
-	// The pool fields come from ZoneJsonPoolKeys, the same map that decides which pools rook
-	// namespaces, so a pool field added to zonePoolNSSuffix widens the filter with it and this
-	// test covers it without being touched.
+	// The pool fields come from ZoneJsonPoolKeys, the same set that tells rook which pool fields
+	// it knows, so a pool field added there widens the filter with it and this test covers it
+	// without being touched.
 	zone := map[string]any{"name": "test"}
 	poolFields := ZoneJsonPoolKeys()
 	require.NotEmpty(t, poolFields)
