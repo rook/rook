@@ -19,6 +19,7 @@ package kms
 import (
 	"context"
 	"encoding/base64"
+	"maps"
 	"os"
 	"strings"
 
@@ -30,6 +31,7 @@ import (
 	cephv1 "github.com/rook/rook/pkg/apis/ceph.rook.io/v1"
 	"github.com/rook/rook/pkg/clusterd"
 	cephclient "github.com/rook/rook/pkg/daemon/ceph/client"
+	v1 "k8s.io/api/core/v1"
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -50,6 +52,10 @@ type Config struct {
 	context     *clusterd.Context
 	clusterSpec *cephv1.ClusterSpec
 	ClusterInfo *cephclient.ClusterInfo
+	// Credentials are merged into a copy of the connection details to build an IBM Key Protect or
+	// KMIP client, so the connection details are left without them. When nil and the KMS uses
+	// token auth, they are read from the token Secret each time a client is built.
+	Credentials map[string]string
 }
 
 // NewConfig returns the selected KMS
@@ -102,7 +108,7 @@ func (c *Config) PutSecret(secretName, secretValue string) error {
 		}
 	}
 	if c.IsIBMKeyProtect() {
-		kpClient, err := InitKeyProtect(c.clusterSpec.Security.KeyManagementService.ConnectionDetails)
+		kpClient, err := c.initKeyProtect()
 		if err != nil {
 			return errors.Wrap(err, "failed to init ibm key protect")
 		}
@@ -129,7 +135,7 @@ func (c *Config) PutSecret(secretName, secretValue string) error {
 			return errors.Wrapf(err, "failed to check secret exists for %q", secretName)
 		}
 
-		kmip, err := InitKMIP(c.clusterSpec.Security.KeyManagementService.ConnectionDetails)
+		kmip, err := c.initKMIP()
 		if err != nil {
 			return errors.Wrap(err, "failed to init kmip")
 		}
@@ -186,7 +192,7 @@ func (c *Config) GetSecret(secretName string) (string, error) {
 		return value, nil
 
 	case c.IsIBMKeyProtect():
-		kpClient, err := InitKeyProtect(c.clusterSpec.Security.KeyManagementService.ConnectionDetails)
+		kpClient, err := c.initKeyProtect()
 		if err != nil {
 			return "", errors.Wrap(err, "failed to init ibm key protect")
 		}
@@ -208,7 +214,7 @@ func (c *Config) GetSecret(secretName string) (string, error) {
 			return "", errors.Wrap(err, "failed to get unique id")
 		}
 
-		kmip, err := InitKMIP(c.clusterSpec.Security.KeyManagementService.ConnectionDetails)
+		kmip, err := c.initKMIP()
 		if err != nil {
 			return "", errors.Wrap(err, "failed to init kmip")
 		}
@@ -289,7 +295,7 @@ func (c *Config) DeleteSecret(secretName string) error {
 		}
 	}
 	if c.IsIBMKeyProtect() {
-		kpClient, err := InitKeyProtect(c.clusterSpec.Security.KeyManagementService.ConnectionDetails)
+		kpClient, err := c.initKeyProtect()
 		if err != nil {
 			return errors.Wrap(err, "failed to init ibm key protect")
 		}
@@ -324,7 +330,7 @@ func (c *Config) DeleteSecret(secretName string) error {
 		if err != nil {
 			return errors.Wrap(err, "failed to get unique id")
 		}
-		kmip, err := InitKMIP(c.clusterSpec.Security.KeyManagementService.ConnectionDetails)
+		kmip, err := c.initKMIP()
 		if err != nil {
 			return errors.Wrap(err, "failed to init kmip")
 		}
@@ -358,7 +364,8 @@ func GetParam(kmsConfig map[string]string, param string) string {
 	return ""
 }
 
-// ValidateConnectionDetails validates mandatory KMS connection details
+// ValidateConnectionDetails validates mandatory KMS connection details. Credentials read from the
+// token Secret are validated but not added to kms.ConnectionDetails.
 func ValidateConnectionDetails(ctx context.Context, clusterdContext *clusterd.Context, kms *cephv1.KeyManagementServiceSpec, ns string) error {
 	// Lookup mandatory connection details
 	for _, config := range kmsMandatoryConnectionDetails {
@@ -378,6 +385,9 @@ func ValidateConnectionDetails(ctx context.Context, clusterdContext *clusterd.Co
 
 	// KMS provider must be specified
 	provider := GetParam(kms.ConnectionDetails, Provider)
+
+	// Credentials from the token Secret are validated with the connection details in a merged copy
+	details := kms.ConnectionDetails
 
 	// Validate potential token Secret presence
 	if kms.IsTokenAuthEnabled() {
@@ -400,25 +410,12 @@ func ValidateConnectionDetails(ctx context.Context, clusterdContext *clusterd.Co
 				return errors.Wrap(err, "failed to set vault kms token to an env var")
 			}
 
-		case TypeIBM:
-			for _, config := range kmsIBMKeyProtectMandatoryTokenDetails {
-				v, ok := kmsToken.Data[config]
-				if !ok || len(v) == 0 {
-					return errors.Errorf("failed to read k8s kms secret %q key %q (not found or empty)", config, kms.TokenSecretName)
-				}
-				// Append the token secret details to the connection details
-				kms.ConnectionDetails[config] = strings.TrimSuffix(strings.TrimSpace(string(v)), "\n")
+		case TypeIBM, TypeKMIP:
+			credentials, err := credentialsFromTokenSecret(provider, kmsToken)
+			if err != nil {
+				return err
 			}
-
-		case TypeKMIP:
-			for _, config := range kmsKMIPMandatoryTokenDetails {
-				v, ok := kmsToken.Data[config]
-				if !ok || len(v) == 0 {
-					return errors.Errorf("failed to read k8s kms secret %q key %q (not found or empty)", config, kms.TokenSecretName)
-				}
-				// Append the token secret details to the connection details
-				kms.ConnectionDetails[config] = strings.TrimSuffix(strings.TrimSpace(string(v)), "\n")
-			}
+			details = mergeConnectionDetails(kms.ConnectionDetails, credentials)
 		}
 	}
 
@@ -445,14 +442,14 @@ func ValidateConnectionDetails(ctx context.Context, clusterdContext *clusterd.Co
 
 	case TypeIBM:
 		for _, config := range kmsIBMKeyProtectMandatoryConnectionDetails {
-			if GetParam(kms.ConnectionDetails, config) == "" {
+			if GetParam(details, config) == "" {
 				return errors.Errorf("failed to validate kms config %q. cannot be empty", config)
 			}
 		}
 
 	case TypeKMIP:
 		for _, config := range kmsKMIPMandatoryConnectionDetails {
-			if GetParam(kms.ConnectionDetails, config) == "" {
+			if GetParam(details, config) == "" {
 				return errors.Errorf("failed to validate kms config %q. cannot be empty", config)
 			}
 		}
@@ -469,6 +466,57 @@ func ValidateConnectionDetails(ctx context.Context, clusterdContext *clusterd.Co
 	}
 
 	return nil
+}
+
+// credentialsFromTokenSecret returns the client credentials that the provider reads from the KMS
+// token Secret, failing if any of them is missing or empty.
+func credentialsFromTokenSecret(provider string, tokenSecret *v1.Secret) (map[string]string, error) {
+	var keys []string
+	switch provider {
+	case TypeIBM:
+		keys = kmsIBMKeyProtectMandatoryTokenDetails
+	case TypeKMIP:
+		keys = kmsKMIPMandatoryTokenDetails
+	}
+
+	credentials := make(map[string]string, len(keys))
+	for _, key := range keys {
+		v, ok := tokenSecret.Data[key]
+		if !ok || len(v) == 0 {
+			return nil, errors.Errorf("failed to read k8s kms secret %q key %q (not found or empty)", key, tokenSecret.Name)
+		}
+		credentials[key] = strings.TrimSuffix(strings.TrimSpace(string(v)), "\n")
+	}
+
+	return credentials, nil
+}
+
+// mergeConnectionDetails returns a new map of the connection details overlaid with the
+// credentials, leaving both arguments unmodified.
+func mergeConnectionDetails(connectionDetails, credentials map[string]string) map[string]string {
+	merged := make(map[string]string, len(connectionDetails)+len(credentials))
+	maps.Copy(merged, connectionDetails)
+	maps.Copy(merged, credentials)
+	return merged
+}
+
+// clientConnectionDetails returns the connection details merged with the credentials, for
+// building an IBM Key Protect or KMIP client.
+func (c *Config) clientConnectionDetails() (map[string]string, error) {
+	kmsSpec := &c.clusterSpec.Security.KeyManagementService
+	credentials := c.Credentials
+	if credentials == nil && kmsSpec.IsTokenAuthEnabled() {
+		tokenSecret, err := c.context.Clientset.CoreV1().Secrets(c.ClusterInfo.Namespace).Get(c.ClusterInfo.Context, kmsSpec.TokenSecretName, metav1.GetOptions{})
+		if err != nil {
+			return nil, errors.Wrapf(err, "failed to fetch kms token secret %q", kmsSpec.TokenSecretName)
+		}
+		credentials, err = credentialsFromTokenSecret(c.Provider, tokenSecret)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	return mergeConnectionDetails(kmsSpec.ConnectionDetails, credentials), nil
 }
 
 // SetTokenToEnvVar sets a KMS token as an env variable
