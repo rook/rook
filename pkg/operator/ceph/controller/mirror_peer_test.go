@@ -28,7 +28,12 @@ import (
 	cephclient "github.com/rook/rook/pkg/daemon/ceph/client"
 	exectest "github.com/rook/rook/pkg/util/exec/test"
 	"github.com/stretchr/testify/assert"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	k8sfake "k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
 func TestValidatePeerToken(t *testing.T) {
@@ -103,4 +108,57 @@ func TestExpandBootstrapPeerToken(t *testing.T) {
 	newTokenDecoded, err := base64.StdEncoding.DecodeString(string(newToken))
 	assert.NoError(t, err)
 	assert.Contains(t, string(newTokenDecoded), "namespace")
+}
+
+func TestCreateBootstrapPeerSecretClusterKeyStrategy(t *testing.T) {
+	sch := scheme.Scheme
+	sch.AddKnownTypes(cephv1.SchemeGroupVersion, &cephv1.CephCluster{}, &cephv1.CephClusterList{})
+
+	// "testing" is the cluster name used by AdminTestClusterInfo
+	newCluster := func(strategy cephv1.RBDMirrorPeerKeyStrategy) *cephv1.CephCluster {
+		c := &cephv1.CephCluster{}
+		c.Name = "testing"
+		c.Namespace = "myns"
+		c.Spec.Security.CephX.RBDMirrorPeerKeyStrategy = strategy
+		return c
+	}
+
+	run := func(strategy cephv1.RBDMirrorPeerKeyStrategy) (reconcileErr error, commands int, secrets int) {
+		executor := &exectest.MockExecutor{
+			MockExecuteCommandWithOutput: func(command string, args ...string) (string, error) {
+				commands++
+				return "", errors.Errorf("unexpected command %s %v", command, args)
+			},
+		}
+		clientset := k8sfake.NewSimpleClientset()
+		c := &clusterd.Context{
+			Executor:  executor,
+			Clientset: clientset,
+			Client:    fake.NewClientBuilder().WithScheme(sch).WithRuntimeObjects([]runtime.Object{newCluster(strategy)}...).Build(),
+		}
+		_, reconcileErr = CreateBootstrapPeerSecret(c, cephclient.AdminTestClusterInfo("myns"), newCluster(strategy), nil)
+		list, err := clientset.CoreV1().Secrets("myns").List(t.Context(), metav1.ListOptions{})
+		assert.NoError(t, err)
+		return reconcileErr, commands, len(list.Items)
+	}
+
+	t.Run("Remove skips the key and the token secret", func(t *testing.T) {
+		err, commands, secrets := run(cephv1.RBDMirrorPeerKeyStrategyRemove)
+		assert.NoError(t, err)
+		assert.Equal(t, 0, commands)
+		assert.Equal(t, 0, secrets)
+	})
+
+	// the default and Create must still reach Ceph to create the key
+	for name, strategy := range map[string]cephv1.RBDMirrorPeerKeyStrategy{
+		"unset":  "",
+		"Create": cephv1.RBDMirrorPeerKeyStrategyCreate,
+	} {
+		t.Run(name+" still creates the key", func(t *testing.T) {
+			err, commands, secrets := run(strategy)
+			assert.Error(t, err)
+			assert.NotZero(t, commands)
+			assert.Equal(t, 0, secrets)
+		})
+	}
 }

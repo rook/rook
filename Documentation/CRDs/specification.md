@@ -5843,6 +5843,25 @@ Rotation will affect any existing peers connected to this cluster, so take care 
 </tr>
 <tr>
 <td>
+<code>rbdMirrorPeerKeyStrategy</code><br/>
+<em>
+<a href="#ceph.rook.io/v1.RBDMirrorPeerKeyStrategy">
+RBDMirrorPeerKeyStrategy
+</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>RBDMirrorPeerKeyStrategy controls whether Rook creates the cluster-wide <code>rbd-mirror-peer</code> CephX user
+and the <code>cluster-peer-token-&lt;cluster name&gt;</code> Secret holding the bootstrap peer token built from it.
+<code>Create</code> keeps the Rook behavior of creating and maintaining both for every CephCluster.
+<code>Remove</code> stops Rook from creating or updating the user and the Secret, and <code>rbdMirrorPeer</code> is ignored.
+Rook does not delete a user or Secret that already exists. Per-pool peer tokens are not affected.
+The default when unset is <code>Create</code>.</p>
+</td>
+</tr>
+<tr>
+<td>
 <code>csi</code><br/>
 <em>
 <a href="#ceph.rook.io/v1.CephXConfigWithPriorCount">
@@ -14788,6 +14807,30 @@ uint64
 </td>
 </tr>
 </tbody>
+</table>
+<h3 id="ceph.rook.io/v1.RBDMirrorPeerKeyStrategy">RBDMirrorPeerKeyStrategy
+(<code>string</code> alias)</h3>
+<p>
+(<em>Appears on:</em><a href="#ceph.rook.io/v1.ClusterCephxConfig">ClusterCephxConfig</a>)
+</p>
+<div>
+<p>RBDMirrorPeerKeyStrategy selects whether Rook manages the cluster-wide <code>rbd-mirror-peer</code> key.
+Supported values: Create, Remove.</p>
+</div>
+<table>
+<thead>
+<tr>
+<th>Value</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody><tr><td><p>&#34;Create&#34;</p></td>
+<td><p>RBDMirrorPeerKeyStrategyCreate creates and maintains the cluster-wide rbd-mirror-peer key and token Secret.</p>
+</td>
+</tr><tr><td><p>&#34;Remove&#34;</p></td>
+<td><p>RBDMirrorPeerKeyStrategyRemove stops Rook from creating or updating the key and token Secret.</p>
+</td>
+</tr></tbody>
 </table>
 <h3 id="ceph.rook.io/v1.RBDMirrorStatus">RBDMirrorStatus
 </h3>
