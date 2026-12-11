@@ -302,7 +302,7 @@ func (r *ReconcileCephNVMeOFGateway) reconcileCreateCephNVMeOFGateway(cephNVMeOF
 	}
 
 	listOps := metav1.ListOptions{
-		LabelSelector: fmt.Sprintf("%s=%s,app.kubernetes.io/part-of=%s", k8sutil.AppAttr, AppName, cephNVMeOFGateway.Name),
+		LabelSelector: gatewayDeploymentSelector(cephNVMeOFGateway),
 	}
 	deployments, err := r.context.Clientset.AppsV1().Deployments(cephNVMeOFGateway.Namespace).List(r.opManagerContext, listOps)
 	if err != nil && !kerrors.IsNotFound(err) {
@@ -358,7 +358,7 @@ func (r *ReconcileCephNVMeOFGateway) upCephNVMeOFGateway(cephNVMeOFGateway *ceph
 			return errors.Wrapf(err, "failed to set owner reference for deployment %q", deployment.Name)
 		}
 
-		_, err = k8sutil.CreateOrUpdateDeployment(r.opManagerContext, r.context.Clientset, deployment)
+		err = r.createOrUpdateDeployment(cephNVMeOFGateway, deployment)
 		if err != nil {
 			return errors.Wrapf(err, "failed to create/update deployment for %q", daemonID)
 		}
