@@ -412,7 +412,10 @@ func isDeviceAvailable(executor exec.Executor, devicePath string) (bool, string,
 func inventoryDevice(executor exec.Executor, devicePath string) (CephVolumeInventory, error) {
 	var CVInventory CephVolumeInventory
 
-	args := []string{"inventory", "--format", "json", devicePath}
+	args, err := CephVolumeArgs("inventory", "--format", "json", devicePath)
+	if err != nil {
+		return CVInventory, err
+	}
 	inventory, err := executor.ExecuteCommandWithOutput("ceph-volume", args...)
 	if err != nil {
 		return CVInventory, fmt.Errorf("failed to execute ceph-volume inventory on disk %q. %s. %v", devicePath, inventory, err)
@@ -445,7 +448,10 @@ func isLVAvailable(executor exec.Executor, devicePath string) (bool, string, err
 }
 
 func lvmList(executor exec.Executor, lv string) (CephVolumeLVMList, error) {
-	args := []string{"lvm", "list", "--format", "json", lv}
+	args, err := CephVolumeArgs("lvm", "list", "--format", "json", lv)
+	if err != nil {
+		return nil, err
+	}
 	output, err := executor.ExecuteCommandWithOutput("ceph-volume", args...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to execute ceph-volume lvm list on LV %q. %v", lv, err)

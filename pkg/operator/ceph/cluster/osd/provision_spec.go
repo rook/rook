@@ -149,6 +149,12 @@ func (c *Cluster) provisionPodTemplateSpec(osdProps osdProperties, restart v1.Re
 		ServiceAccountName: serviceAccountName,
 		InitContainers: []v1.Container{
 			*copyBinariesContainer,
+			opcontroller.RemoveCephVolumeLogsInitContainer(
+				*provisionConfig.DataPathMap,
+				c.spec.CephVersion.Image,
+				opcontroller.GetContainerImagePullPolicy(c.spec.CephVersion.ImagePullPolicy),
+				cephv1.GetPrepareOSDResources(c.spec.Resources),
+			),
 		},
 		Containers: []v1.Container{
 			provisionContainer,

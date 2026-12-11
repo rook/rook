@@ -28,6 +28,7 @@ import (
 	"github.com/rook/rook/pkg/daemon/ceph/client"
 	"github.com/rook/rook/pkg/daemon/ceph/osd"
 	oposd "github.com/rook/rook/pkg/operator/ceph/cluster/osd"
+	"github.com/rook/rook/pkg/util/sys"
 )
 
 const (
@@ -127,7 +128,12 @@ func (s *DiskSanitizer) wipeLVM(osdID int, wg *sync.WaitGroup) {
 	// On return, notify the WaitGroup that we’re done
 	defer wg.Done()
 
-	output, err := s.context.Executor.ExecuteCommandWithCombinedOutput("stdbuf", "-oL", "ceph-volume", "lvm", "zap", "--osd-id", strconv.Itoa(osdID), "--destroy")
+	zapArgs, err := sys.CephVolumeArgs("lvm", "zap", "--osd-id", strconv.Itoa(osdID), "--destroy")
+	if err != nil {
+		logger.Errorf("failed to sanitize osd %d. %v", osdID, err)
+		return
+	}
+	output, err := s.context.Executor.ExecuteCommandWithCombinedOutput("stdbuf", append([]string{"-oL", "ceph-volume"}, zapArgs...)...)
 	if err != nil {
 		logger.Errorf("failed to sanitize osd %d. %s. %v", osdID, output, err)
 	}
@@ -175,8 +181,14 @@ func (s *DiskSanitizer) buildShredArgs(disk string) []string {
 }
 
 func (s *DiskSanitizer) buildQuickShredCommands(disk string) []ShredCommand {
+	args, err := sys.CephVolumeArgs("lvm", "zap", disk)
+	if err != nil {
+		logger.Errorf("failed to sanitize osd disk %q. %v", disk, err)
+		return nil
+	}
+
 	return []ShredCommand{
-		{command: "ceph-volume", args: []string{"lvm", "zap", disk}},
+		{command: "ceph-volume", args: args},
 	}
 }
 
