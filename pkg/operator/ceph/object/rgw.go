@@ -358,6 +358,11 @@ func (r *ReconcileCephObjectStore) validateStore(s *cephv1.CephObjectStore) erro
 		return err
 	}
 
+	// Scan all pools to populate deviceClass cache before validation
+	if _, err := pool.ClusterUsesDeviceClasses(r.opManagerContext, r.client, r.clusterInfo); err != nil {
+		return errors.Wrap(err, "failed to scan device classes")
+	}
+
 	// Validate the pool settings, but allow for empty pools specs in case they have already been created
 	// such as by the ceph mgr
 	if !EmptyPool(s.Spec.MetadataPool) {

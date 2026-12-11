@@ -18,12 +18,136 @@ limitations under the License.
 package pool
 
 import (
+	"context"
+	"sync"
+
 	"github.com/pkg/errors"
 	cephv1 "github.com/rook/rook/pkg/apis/ceph.rook.io/v1"
 	"github.com/rook/rook/pkg/clusterd"
 	cephclient "github.com/rook/rook/pkg/daemon/ceph/client"
 	"github.com/rook/rook/pkg/util/log"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
+
+// clusterDeviceClassCache tracks if a cluster uses device classes
+// Maps namespace -> bool (true if any pool specifies deviceClass)
+var clusterDeviceClassCache sync.Map
+
+// ScanClusterDeviceClasses scans all pool CRs to check if any use deviceClass.
+// Called to populate the cache when pool lists change.
+func ScanClusterDeviceClasses(namespace string, blockPools []cephv1.CephBlockPool,
+	fileSystems []cephv1.CephFilesystem, objectStores []cephv1.CephObjectStore, objectZones []cephv1.CephObjectZone,
+) bool {
+	// Check CephBlockPool CRs
+	for _, pool := range blockPools {
+		if pool.Spec.DeviceClass != "" {
+			clusterDeviceClassCache.Store(namespace, true)
+			return true
+		}
+		// Check hybrid storage pools
+		if pool.Spec.Replicated.HybridStorage != nil && (pool.Spec.Replicated.HybridStorage.PrimaryDeviceClass != "" || pool.Spec.Replicated.HybridStorage.SecondaryDeviceClass != "") {
+			clusterDeviceClassCache.Store(namespace, true)
+			return true
+		}
+	}
+
+	// Check CephFilesystem metadata and data pools
+	for _, fs := range fileSystems {
+		if fs.Spec.MetadataPool.DeviceClass != "" {
+			clusterDeviceClassCache.Store(namespace, true)
+			return true
+		}
+		// Check hybrid storage in metadata pool
+		if fs.Spec.MetadataPool.Replicated.HybridStorage != nil && (fs.Spec.MetadataPool.Replicated.HybridStorage.PrimaryDeviceClass != "" || fs.Spec.MetadataPool.Replicated.HybridStorage.SecondaryDeviceClass != "") {
+			clusterDeviceClassCache.Store(namespace, true)
+			return true
+		}
+		for _, dataPool := range fs.Spec.DataPools {
+			if dataPool.DeviceClass != "" {
+				clusterDeviceClassCache.Store(namespace, true)
+				return true
+			}
+			// Check hybrid storage in data pool
+			if dataPool.Replicated.HybridStorage != nil && (dataPool.Replicated.HybridStorage.PrimaryDeviceClass != "" || dataPool.Replicated.HybridStorage.SecondaryDeviceClass != "") {
+				clusterDeviceClassCache.Store(namespace, true)
+				return true
+			}
+		}
+	}
+
+	// Check CephObjectStore metadata and data pools
+	for _, store := range objectStores {
+		if store.Spec.MetadataPool.DeviceClass != "" {
+			clusterDeviceClassCache.Store(namespace, true)
+			return true
+		}
+		// Check hybrid storage in metadata pool
+		if store.Spec.MetadataPool.Replicated.HybridStorage != nil && (store.Spec.MetadataPool.Replicated.HybridStorage.PrimaryDeviceClass != "" || store.Spec.MetadataPool.Replicated.HybridStorage.SecondaryDeviceClass != "") {
+			clusterDeviceClassCache.Store(namespace, true)
+			return true
+		}
+		if store.Spec.DataPool.DeviceClass != "" {
+			clusterDeviceClassCache.Store(namespace, true)
+			return true
+		}
+		// Check hybrid storage in data pool
+		if store.Spec.DataPool.Replicated.HybridStorage != nil && (store.Spec.DataPool.Replicated.HybridStorage.PrimaryDeviceClass != "" || store.Spec.DataPool.Replicated.HybridStorage.SecondaryDeviceClass != "") {
+			clusterDeviceClassCache.Store(namespace, true)
+			return true
+		}
+	}
+
+	// Check CephObjectZone metadata and data pools
+	for _, zone := range objectZones {
+		if zone.Spec.MetadataPool.DeviceClass != "" {
+			clusterDeviceClassCache.Store(namespace, true)
+			return true
+		}
+		// Check hybrid storage in metadata pool
+		if zone.Spec.MetadataPool.Replicated.HybridStorage != nil && (zone.Spec.MetadataPool.Replicated.HybridStorage.PrimaryDeviceClass != "" || zone.Spec.MetadataPool.Replicated.HybridStorage.SecondaryDeviceClass != "") {
+			clusterDeviceClassCache.Store(namespace, true)
+			return true
+		}
+		if zone.Spec.DataPool.DeviceClass != "" {
+			clusterDeviceClassCache.Store(namespace, true)
+			return true
+		}
+		// Check hybrid storage in data pool
+		if zone.Spec.DataPool.Replicated.HybridStorage != nil && (zone.Spec.DataPool.Replicated.HybridStorage.PrimaryDeviceClass != "" || zone.Spec.DataPool.Replicated.HybridStorage.SecondaryDeviceClass != "") {
+			clusterDeviceClassCache.Store(namespace, true)
+			return true
+		}
+	}
+
+	clusterDeviceClassCache.Store(namespace, false)
+	return false
+}
+
+// ClusterUsesDeviceClasses scans all pool CRs and returns whether the cluster uses device classes.
+// It lists all pool types and checks if any specify a deviceClass.
+func ClusterUsesDeviceClasses(ctx context.Context, c client.Client, clusterInfo *cephclient.ClusterInfo) (bool, error) {
+	blockPoolList := &cephv1.CephBlockPoolList{}
+	fileSystemList := &cephv1.CephFilesystemList{}
+	objectStoreList := &cephv1.CephObjectStoreList{}
+	objectZoneList := &cephv1.CephObjectZoneList{}
+
+	namespaceOpt := client.InNamespace(clusterInfo.Namespace)
+	if err := c.List(ctx, blockPoolList, namespaceOpt); err != nil {
+		return false, errors.Wrap(err, "failed to list block pools")
+	}
+	if err := c.List(ctx, fileSystemList, namespaceOpt); err != nil {
+		return false, errors.Wrap(err, "failed to list filesystems")
+	}
+	if err := c.List(ctx, objectStoreList, namespaceOpt); err != nil {
+		return false, errors.Wrap(err, "failed to list object stores")
+	}
+	if err := c.List(ctx, objectZoneList, namespaceOpt); err != nil {
+		return false, errors.Wrap(err, "failed to list object zones")
+	}
+
+	result := ScanClusterDeviceClasses(clusterInfo.Namespace, blockPoolList.Items, fileSystemList.Items, objectStoreList.Items, objectZoneList.Items)
+	return result, nil
+}
 
 // validatePool validates the pool arguments
 func validatePool(context *clusterd.Context, clusterInfo *cephclient.ClusterInfo, clusterSpec *cephv1.ClusterSpec, p *cephv1.CephBlockPool) error {
@@ -179,6 +303,16 @@ func ValidatePoolSpec(context *clusterd.Context, clusterInfo *cephclient.Cluster
 
 	if !p.Mirroring.Enabled && p.Mirroring.SnapshotSchedulesEnabled() {
 		log.NamespacedWarning(clusterInfo.Namespace, logger, "mirroring must be enabled to configure snapshot scheduling")
+	}
+
+	// Require deviceClass on all pools if the cluster uses device classes
+	// Hybrid storage pools are exempt since they define device classes in hybridStorage
+	if p.DeviceClass == "" && !p.IsHybridStoragePool() {
+		hasDeviceClassVal, exists := clusterDeviceClassCache.Load(clusterInfo.Namespace)
+		hasDeviceClass := exists && hasDeviceClassVal.(bool)
+		if hasDeviceClass {
+			return errors.New("pool must specify a deviceClass since the cluster is using device classes; omitting deviceClass causes overlapping CRUSH roots")
+		}
 	}
 
 	return nil
