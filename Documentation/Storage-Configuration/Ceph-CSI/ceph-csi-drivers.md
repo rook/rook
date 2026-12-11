@@ -27,6 +27,21 @@ The RBD and CephFS drivers support the creation of static PVs and static PVCs fr
 an existing RBD image or CephFS volume/subvolume. Refer
 to the [static PVC](https://github.com/ceph/ceph-csi/blob/devel/docs/static-pvc.md) documentation for more information.
 
+## CSI Driver names
+
+The CSI driver names (the provisioner in the StorageClass and the driver in the
+VolumeSnapshotClass) must be prefixed with the namespace of the Rook operator:
+
+* RBD: `<operator-namespace>.rbd.csi.ceph.com`
+* CephFS: `<operator-namespace>.cephfs.csi.ceph.com`
+* NFS: `<operator-namespace>.nfs.csi.ceph.com`
+
+For example, with the default operator namespace `rook-ceph`, the RBD provisioner is
+`rook-ceph.rbd.csi.ceph.com`.
+
+The Rook operator expects these names, for example to detect existing PVCs before a
+CephCluster is deleted. Using a different prefix is not tested.
+
 ## Configure CSI Drivers in non-default namespace
 
 If you've deployed the Rook operator in a namespace other than `rook-ceph`,
@@ -38,55 +53,8 @@ name must be set in both the storageclass and snapshotclass.
 To find the provisioner name in the example storageclasses and
 volumesnapshotclass, search for: `# csi-provisioner-name`
 
-### Configure custom Driver name prefix for CSI Drivers
-
-To use a custom prefix for the CSI drivers instead of the namespace prefix, set
-the `CSI_DRIVER_NAME_PREFIX` environment variable in the operator configmap.
-For instance, to use the prefix `my-prefix` for the CSI drivers, set
-the following in the operator configmap:
-
-```console
-kubectl patch cm rook-ceph-operator-config -n rook-ceph -p $'data:\n "CSI_DRIVER_NAME_PREFIX": "my-prefix"'
-```
-
-Once the configmap is updated, the CSI drivers will be deployed with the
-`my-prefix` prefix. The same prefix must be set in both the storageclass and
-snapshotclass. For example, to use the prefix `my-prefix` for the
-CSI drivers, update the provisioner in the storageclass:
-
-```yaml
-apiVersion: storage.k8s.io/v1
-kind: StorageClass
-metadata:
-  name: rook-ceph-block-sc
-provisioner: my-prefix.rbd.csi.ceph.com
-...
-```
-
-The same prefix must be set in the volumesnapshotclass as well:
-
-```yaml
-apiVersion: snapshot.storage.k8s.io/v1
-kind: VolumeSnapshotClass
-metadata:
-  name: rook-ceph-block-vsc
-driver: my-prefix.rbd.csi.ceph.com
-...
-```
-
-When the prefix is set, the driver names will be:
-
-* RBD: `my-prefix.rbd.csi.ceph.com`
-* CephFS: `my-prefix.cephfs.csi.ceph.com`
-* NFS: `my-prefix.nfs.csi.ceph.com`
-
-!!! note
-    Please be careful when setting the `CSI_DRIVER_NAME_PREFIX`
-    environment variable. It should be done only in fresh deployments because
-    changing the prefix in an existing cluster will result in unexpected behavior.
-
-To find the provisioner name in the example storageclasses and
-volumesnapshotclass, search for: `# csi-provisioner-name`
+If the Ceph CSI drivers are installed with the `ceph-csi-drivers` Helm chart, set the driver
+`name` of each driver in the chart values to match the operator namespace.
 
 ## RBD QoS (Quality of Service)
 
