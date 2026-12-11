@@ -19,6 +19,7 @@ package kms
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 
 	"github.com/libopenstorage/secrets"
@@ -93,10 +94,11 @@ func azureKVCert(ctx context.Context, context *clusterd.Context, namespace strin
 		return nil, removeCertFiles, errors.Wrapf(err, "failed to write k8s secret %q content to a file", clientCertSecretName)
 	}
 
-	// Update the env var with the path
-	config[azure.AzureClientCertPath] = file.Name()
+	// Add the path to a copy so that the caller's config does not keep it after the file is removed
+	newConfig = maps.Clone(config)
+	newConfig[azure.AzureClientCertPath] = file.Name()
 
 	filesToRemove = append(filesToRemove, file)
 
-	return config, removeCertFiles, nil
+	return newConfig, removeCertFiles, nil
 }

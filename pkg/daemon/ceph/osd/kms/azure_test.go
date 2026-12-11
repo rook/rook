@@ -79,6 +79,8 @@ func Test_AzureKVCert(t *testing.T) {
 		newConfig, removeCertFile, err := azureKVCert(ctx, context, ns, config)
 		assert.NoError(t, err)
 		assert.FileExists(t, newConfig[azure.AzureClientCertPath])
+		// the cert path is only added to the returned config
+		assert.NotContains(t, config, azure.AzureClientCertPath)
 		removeCertFile()
 		assert.NoFileExists(t, newConfig[azure.AzureClientCertPath])
 	})

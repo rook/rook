@@ -17,6 +17,7 @@ limitations under the License.
 package kms
 
 import (
+	"maps"
 	"os"
 	"testing"
 
@@ -24,8 +25,10 @@ import (
 	"github.com/libopenstorage/secrets/azure"
 	cephv1 "github.com/rook/rook/pkg/apis/ceph.rook.io/v1"
 	"github.com/rook/rook/pkg/clusterd"
+	cephclient "github.com/rook/rook/pkg/daemon/ceph/client"
 	"github.com/rook/rook/pkg/operator/test"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -106,11 +109,11 @@ func TestValidateConnectionDetails(t *testing.T) {
 
 	t.Run("kmip - success", func(t *testing.T) {
 		kmipKMSSpec.ConnectionDetails[kmipEndpoint] = "pykmip.local"
+		connectionDetails := maps.Clone(kmipKMSSpec.ConnectionDetails)
 		err := ValidateConnectionDetails(ctx, clusterdContext, kmipKMSSpec, ns)
 		assert.NoError(t, err)
-		assert.Equal(t, "foo", kmipKMSSpec.ConnectionDetails[KmipCACert])
-		assert.Equal(t, "bar", kmipKMSSpec.ConnectionDetails[KmipClientCert])
-		assert.Equal(t, "bar", kmipKMSSpec.ConnectionDetails[KmipClientKey])
+		// the certificates and key read from the token Secret are not added to the connection details
+		assert.Equal(t, connectionDetails, kmipKMSSpec.ConnectionDetails)
 	})
 
 	t.Run("vault - no token object", func(t *testing.T) {
@@ -190,18 +193,21 @@ func TestValidateConnectionDetails(t *testing.T) {
 		ibmSecret.Data["IBM_KP_SERVICE_API_KEY"] = []byte("foo")
 		_, err := clusterdContext.Clientset.CoreV1().Secrets(ns).Update(ctx, ibmSecret, metav1.UpdateOptions{})
 		assert.NoError(t, err)
+		connectionDetails := maps.Clone(ibmKMSSpec.ConnectionDetails)
 		err = ValidateConnectionDetails(ctx, clusterdContext, ibmKMSSpec, ns)
 		assert.Error(t, err, "")
 		assert.EqualError(t, err, "failed to validate kms config \"IBM_KP_SERVICE_INSTANCE_ID\". cannot be empty")
+		assert.Equal(t, connectionDetails, ibmKMSSpec.ConnectionDetails)
 		ibmKMSSpec.ConnectionDetails["IBM_KP_SERVICE_INSTANCE_ID"] = "foo"
 	})
 
 	t.Run("ibm kp - success", func(t *testing.T) {
+		connectionDetails := maps.Clone(ibmKMSSpec.ConnectionDetails)
 		err := ValidateConnectionDetails(ctx, clusterdContext, ibmKMSSpec, ns)
 		assert.NoError(t, err, "")
-		// IBM_KP_SERVICE_API_KEY must be appended to the details so that the client can be built with
-		// all the details
-		assert.Equal(t, ibmKMSSpec.ConnectionDetails["IBM_KP_SERVICE_API_KEY"], "foo")
+		// the service API key read from the token Secret is not added to the connection details
+		assert.Equal(t, connectionDetails, ibmKMSSpec.ConnectionDetails)
+		assert.NotContains(t, ibmKMSSpec.ConnectionDetails, IbmKeyProtectServiceApiKey)
 	})
 
 	t.Run("azure kms - vault URL is missing ", func(t *testing.T) {
@@ -257,4 +263,103 @@ func TestSetTokenToEnvVar(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, os.Getenv("VAULT_TOKEN"), "toto")
 	os.Unsetenv("VAULT_TOKEN")
+}
+
+func TestClientConnectionDetails(t *testing.T) {
+	ctx := t.Context()
+	ns := "rook-ceph"
+	clusterdContext := &clusterd.Context{Clientset: test.New(t, 3)}
+	clusterInfo := &cephclient.ClusterInfo{Namespace: ns, Context: ctx}
+	tokenSecret := &v1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "kms-token", Namespace: ns},
+		Data: map[string][]byte{
+			IbmKeyProtectServiceApiKey: []byte(" test-api-key\n"),
+			KmipCACert:                 []byte("test-ca-cert\n"),
+			KmipClientCert:             []byte("test-client-cert\n"),
+			KmipClientKey:              []byte("test-client-key\n"),
+		},
+	}
+	_, err := clusterdContext.Clientset.CoreV1().Secrets(ns).Create(ctx, tokenSecret, metav1.CreateOptions{})
+	require.NoError(t, err)
+	emptyTokenSecret := &v1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "empty-kms-token", Namespace: ns}}
+	_, err = clusterdContext.Clientset.CoreV1().Secrets(ns).Create(ctx, emptyTokenSecret, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	newConfig := func(connectionDetails map[string]string, tokenSecretName string) *Config {
+		clusterSpec := &cephv1.ClusterSpec{Security: cephv1.ClusterSecuritySpec{KeyManagementService: cephv1.KeyManagementServiceSpec{
+			ConnectionDetails: connectionDetails,
+			TokenSecretName:   tokenSecretName,
+		}}}
+		return NewConfig(clusterdContext, clusterSpec, clusterInfo)
+	}
+
+	t.Run("ibm kp - service API key read from the token Secret", func(t *testing.T) {
+		connectionDetails := map[string]string{Provider: TypeIBM, IbmKeyProtectInstanceIdKey: "instance-id"}
+		c := newConfig(connectionDetails, "kms-token")
+		got, err := c.clientConnectionDetails()
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{
+			Provider:                   TypeIBM,
+			IbmKeyProtectInstanceIdKey: "instance-id",
+			IbmKeyProtectServiceApiKey: "test-api-key",
+		}, got)
+		assert.Equal(t, map[string]string{Provider: TypeIBM, IbmKeyProtectInstanceIdKey: "instance-id"}, connectionDetails)
+	})
+
+	t.Run("ibm kp - token Secret value takes precedence over the connection details", func(t *testing.T) {
+		// #nosec G101 -- this is a test fixture, not real credentials
+		connectionDetails := map[string]string{
+			Provider:                   TypeIBM,
+			IbmKeyProtectInstanceIdKey: "instance-id",
+			IbmKeyProtectServiceApiKey: "spec-api-key",
+		}
+		c := newConfig(connectionDetails, "kms-token")
+		got, err := c.clientConnectionDetails()
+		require.NoError(t, err)
+		assert.Equal(t, "test-api-key", got[IbmKeyProtectServiceApiKey])
+		assert.Equal(t, "spec-api-key", connectionDetails[IbmKeyProtectServiceApiKey])
+	})
+
+	t.Run("kmip - certificates and key read from the token Secret", func(t *testing.T) {
+		connectionDetails := map[string]string{Provider: TypeKMIP, kmipEndpoint: "pykmip.local:5696"}
+		c := newConfig(connectionDetails, "kms-token")
+		got, err := c.clientConnectionDetails()
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{
+			Provider:       TypeKMIP,
+			kmipEndpoint:   "pykmip.local:5696",
+			KmipCACert:     "test-ca-cert",
+			KmipClientCert: "test-client-cert",
+			KmipClientKey:  "test-client-key",
+		}, got)
+		assert.Equal(t, map[string]string{Provider: TypeKMIP, kmipEndpoint: "pykmip.local:5696"}, connectionDetails)
+	})
+
+	t.Run("credentials set on the config are used instead of the token Secret", func(t *testing.T) {
+		connectionDetails := map[string]string{Provider: TypeIBM, IbmKeyProtectInstanceIdKey: "instance-id"}
+		c := newConfig(connectionDetails, "")
+		// #nosec G101 -- this is a test fixture, not real credentials
+		c.Credentials = map[string]string{IbmKeyProtectServiceApiKey: "pod-api-key"}
+		got, err := c.clientConnectionDetails()
+		require.NoError(t, err)
+		// #nosec G101 -- this is a test fixture, not real credentials
+		assert.Equal(t, map[string]string{
+			Provider:                   TypeIBM,
+			IbmKeyProtectInstanceIdKey: "instance-id",
+			IbmKeyProtectServiceApiKey: "pod-api-key",
+		}, got)
+		assert.Equal(t, map[string]string{Provider: TypeIBM, IbmKeyProtectInstanceIdKey: "instance-id"}, connectionDetails)
+	})
+
+	t.Run("token Secret without the credentials", func(t *testing.T) {
+		c := newConfig(map[string]string{Provider: TypeKMIP, kmipEndpoint: "pykmip.local:5696"}, "empty-kms-token")
+		_, err := c.clientConnectionDetails()
+		assert.EqualError(t, err, "failed to read k8s kms secret \"CA_CERT\" key \"empty-kms-token\" (not found or empty)")
+	})
+
+	t.Run("missing token Secret", func(t *testing.T) {
+		c := newConfig(map[string]string{Provider: TypeIBM, IbmKeyProtectInstanceIdKey: "instance-id"}, "missing-kms-token")
+		_, err := c.clientConnectionDetails()
+		assert.ErrorContains(t, err, "failed to fetch kms token secret \"missing-kms-token\"")
+	})
 }
