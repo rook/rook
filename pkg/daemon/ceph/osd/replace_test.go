@@ -468,7 +468,6 @@ func TestRecoverDBLV(t *testing.T) {
 }
 
 func TestBuildReplacementPrepareArgs(t *testing.T) {
-	const logPath = "/tmp/ceph-log"
 	entry := &DeviceOsdIDEntry{
 		Data:       unassignedOSDID,
 		Config:     DesiredDevice{Name: "vdb", DeviceClass: "hdd"},
@@ -489,7 +488,7 @@ func TestBuildReplacementPrepareArgs(t *testing.T) {
 			dbLV:   "",
 			useRaw: true,
 			expected: []string{
-				"-oL", "ceph-volume", "--log-path", logPath, "raw", "prepare", "--bluestore",
+				"raw", "prepare", "--bluestore",
 				"--osd-id", "0", "--data", "/dev/vdb", "--crush-device-class", "hdd",
 			},
 		},
@@ -499,7 +498,7 @@ func TestBuildReplacementPrepareArgs(t *testing.T) {
 			dbLV:   "",
 			useRaw: false,
 			expected: []string{
-				"-oL", "ceph-volume", "--log-path", logPath, "lvm", "prepare", "--bluestore",
+				"lvm", "prepare", "--bluestore",
 				"--osd-id", "0", "--data", "/dev/vdb", "--crush-device-class", "hdd",
 			},
 		},
@@ -509,7 +508,7 @@ func TestBuildReplacementPrepareArgs(t *testing.T) {
 			dbLV:   "ceph-db-vg/osd-db-y",
 			useRaw: false,
 			expected: []string{
-				"-oL", "ceph-volume", "--log-path", logPath, "lvm", "prepare", "--bluestore",
+				"lvm", "prepare", "--bluestore",
 				"--osd-id", "0", "--data", "/dev/vdb", "--block.db", "ceph-db-vg/osd-db-y",
 				"--crush-device-class", "hdd",
 			},
@@ -520,7 +519,7 @@ func TestBuildReplacementPrepareArgs(t *testing.T) {
 			dbLV:   "ceph-db-vg/osd-db-y",
 			useRaw: false,
 			expected: []string{
-				"-oL", "ceph-volume", "--log-path", logPath, "lvm", "prepare", "--bluestore",
+				"lvm", "prepare", "--bluestore",
 				"--osd-id", "0", "--data", "/dev/vdb", "--block.db", "ceph-db-vg/osd-db-y",
 				"--dmcrypt", "--crush-device-class", "hdd",
 			},
@@ -532,7 +531,7 @@ func TestBuildReplacementPrepareArgs(t *testing.T) {
 			dbLV:            "ceph-db-vg/osd-db-y",
 			useRaw:          false,
 			expected: []string{
-				"-oL", "ceph-volume", "--log-path", logPath, "lvm", "prepare", "--bluestore",
+				"lvm", "prepare", "--bluestore",
 				"--osd-id", "0", "--data", "/dev/vdb", "--block.db", "ceph-db-vg/osd-db-y",
 				"--dmcrypt", "--crush-device-class", "hdd",
 			},
@@ -544,7 +543,7 @@ func TestBuildReplacementPrepareArgs(t *testing.T) {
 			a := &OsdAgent{storeConfig: tc.store}
 			e := *entry
 			e.Config.EncryptedDevice = tc.deviceEncrypted
-			args := a.buildReplacementPrepareArgs(0, "/dev/vdb", tc.dbLV, &e, tc.useRaw, logPath)
+			args := a.buildReplacementPrepareArgs(0, "/dev/vdb", tc.dbLV, &e, tc.useRaw)
 			assert.Equal(t, tc.expected, args)
 		})
 	}
@@ -747,9 +746,7 @@ func TestProvisionReplacedOSDDoesNotLogSecrets(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			origLogDir := cephVolumeTmpLogDir
-			cephVolumeTmpLogDir = t.TempDir()
-			t.Cleanup(func() { cephVolumeTmpLogDir = origLogDir })
+			useCephVolumeLogDir(t)
 
 			executor := &exectest.MockExecutor{}
 			executor.MockExecuteCommandWithOutput = func(command string, args ...string) (string, error) {

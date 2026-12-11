@@ -61,7 +61,7 @@ func TestPodContainer(t *testing.T) {
 	c, err := cluster.provisionPodTemplateSpec(osdProps, corev1.RestartPolicyAlways, dataPathMap)
 	assert.NotNil(t, c)
 	assert.Nil(t, err)
-	assert.Equal(t, 1, len(c.Spec.InitContainers))
+	assert.Equal(t, 2, len(c.Spec.InitContainers))
 	assert.Equal(t, 1, len(c.Spec.Containers))
 	assert.Equal(t, "custom-scheduler", c.Spec.SchedulerName)
 	container := c.Spec.InitContainers[0]

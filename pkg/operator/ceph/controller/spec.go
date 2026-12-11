@@ -19,6 +19,7 @@ package controller
 
 import (
 	"context"
+	_ "embed"
 	"encoding/binary"
 	"fmt"
 	"net"
@@ -593,6 +594,36 @@ func ChownCephDataDirsInitContainer(
 		VolumeMounts:    volumeMounts,
 		Resources:       resources,
 		SecurityContext: securityContext,
+	}
+}
+
+// RemoveCephVolumeLogsInitContainerName is the name of the container that
+// RemoveCephVolumeLogsInitContainer returns.
+const RemoveCephVolumeLogsInitContainerName = "remove-ceph-volume-logs"
+
+//go:embed remove-ceph-volume-logs.sh
+var removeCephVolumeLogsScript string
+
+// RemoveCephVolumeLogsInitContainer returns an init container that removes the ceph-volume logs that
+// earlier versions left in the Ceph log directory on the host. The OSD prepare pod runs it, and so
+// do the per-node daemons, since the operator runs no prepare job for an OSD on a PVC that is
+// already prepared, and a portable PVC may have been prepared on a node its OSD has since left. The
+// pod must carry the log volume that StoredLogAndCrashVolume returns for dpm; the container mounts
+// only that.
+func RemoveCephVolumeLogsInitContainer(
+	dpm opconfig.DataPathMap,
+	containerImage string,
+	containerImagePullPolicy v1.PullPolicy,
+	resources v1.ResourceRequirements,
+) v1.Container {
+	return v1.Container{
+		Name:            RemoveCephVolumeLogsInitContainerName,
+		Command:         []string{"/bin/bash", "-c", removeCephVolumeLogsScript, RemoveCephVolumeLogsInitContainerName, dpm.ContainerLogDir()},
+		Image:           containerImage,
+		ImagePullPolicy: containerImagePullPolicy,
+		VolumeMounts:    []v1.VolumeMount{{Name: logVolumeName, MountPath: dpm.ContainerLogDir()}},
+		Resources:       resources,
+		SecurityContext: RootContainerSecurityContext(),
 	}
 }
 
