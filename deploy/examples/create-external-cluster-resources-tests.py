@@ -81,6 +81,33 @@ class TestRadosJSON(unittest.TestCase):
         )
         print(f"cephCSIKeyring for a specific metadata pool and cluster. {csiKeyring}")
 
+    def test_restricted_cephfs_caps_scoped_to_filesystem(self):
+        self.rjObj._arg_parser.restricted_auth_permission = True
+        self.rjObj._arg_parser.k8s_cluster_name = "rookstorage"
+        self.rjObj._arg_parser.cephfs_filesystem_name = "myfs"
+        mon = "allow r fsname=myfs, allow command 'osd blocklist'"
+
+        caps, entity = self.rjObj.get_cephfs_provisioner_caps_and_entity(0)
+        self.assertEqual(entity, "client.csi-cephfs-provisioner-rookstorage-myfs")
+        self.assertEqual(caps["mon"], mon)
+        self.assertEqual(caps["mds"], "allow rws fsname=myfs")
+        self.assertEqual(caps["osd"], "allow rw tag cephfs metadata=myfs")
+
+        caps, entity = self.rjObj.get_cephfs_node_caps_and_entity(0)
+        self.assertEqual(entity, "client.csi-cephfs-node-rookstorage-myfs")
+        self.assertEqual(caps["mon"], mon)
+        self.assertEqual(caps["mds"], "allow rw fsname=myfs")
+        self.assertEqual(caps["osd"], "allow rw tag cephfs *=myfs")
+
+        # without a filesystem name there is no filesystem to scope to
+        self.rjObj._arg_parser.cephfs_filesystem_name = ""
+        caps, _ = self.rjObj.get_cephfs_provisioner_caps_and_entity(0)
+        self.assertEqual(caps["mon"], "allow r, allow command 'osd blocklist'")
+        self.assertEqual(caps["mds"], "allow *")
+        caps, _ = self.rjObj.get_cephfs_node_caps_and_entity(0)
+        self.assertEqual(caps["mon"], "allow r, allow command 'osd blocklist'")
+        self.assertEqual(caps["mds"], "allow rw")
+
     def test_non_zero_return_and_error(self):
         self.rjObj.cluster.return_val = 1
         self.rjObj.cluster.err_message = "Dummy Error"

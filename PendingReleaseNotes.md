@@ -11,6 +11,11 @@ Notes for the v1.22.0 release, including breaking changes and new features.
 
 ## Breaking Changes
 
+- `create-external-cluster-resources.py --restricted-auth-permission` now creates the CephFS CSI users with mds and
+  mon caps that name their filesystem, and the provisioner's mds cap is `allow rws` rather than `allow *`. CephFS
+  network fencing with these users needs Ceph-CSI v3.18 or newer on the consumer cluster, since older releases evict
+  CephFS clients with MDS admin commands. This applies to users created by this version of the script, including
+  those created by `--cephx-key-rotate`.
 
 ## Features
 
