@@ -27,6 +27,7 @@ spec:
     - read
     - write
     - delete
+  tenant: tenantA
   defaultPlacement: hot-tier
   defaultStorageClass: STANDARD_IA
   secretTemplate:
@@ -74,6 +75,10 @@ spec:
     * `ratelimit`
     * `userInfoWithoutKeys` # minimum ceph version 19.2.0 for supporting this cap
     * `accounts` # minimum ceph version 19.2.3 for supporting this cap
+* `tenant`: Assigns the user to a named RGW tenant, so buckets created by this user are isolated from same-named
+    buckets in other tenants (`tenantA` and `tenantB` can each have a bucket named `my-bucket`). The effective RGW user ID
+    becomes `<tenant>$<name>`. This field is immutable. It cannot be combined with
+    `accountRef`. A tenanted user is not supported as an OBC `bucketOwner`.
 * `defaultPlacement`: The default pool placement target for buckets created by this user, overriding the zonegroup default.
     The value must name a placement target known to the zonegroup serving the object store; RGW validates it and
     rejects an unknown target, in which case the user's status phase becomes `Failure` and the RGW error is recorded as
