@@ -28,6 +28,20 @@ import (
 	"github.com/rook/rook/pkg/util/exec"
 )
 
+// FSMirrorPeerUserPrefix is the prefix of the Ceph user that a filesystem's
+// mirroring bootstrap peer token is created for. Each filesystem has a user of
+// its own, authorized on that filesystem alone.
+const FSMirrorPeerUserPrefix = "cephfs-mirror-peer-"
+
+// FSMirrorPeerUser returns the Ceph user that the given filesystem's mirroring
+// bootstrap peer token is created for. A '.' in the filesystem name becomes '_',
+// because the mgr mirroring module splits a peer's user ID on '.' and rejects an ID
+// with more than one; Kubernetes names cannot contain '_', so the mapping stays
+// one-to-one.
+func FSMirrorPeerUser(fsName string) string {
+	return "client." + FSMirrorPeerUserPrefix + strings.ReplaceAll(fsName, ".", "_")
+}
+
 type BootstrapPeerToken struct {
 	Token string `json:"token"`
 }
@@ -190,7 +204,7 @@ func CreateFSMirrorBootstrapPeer(context *clusterd.Context, clusterInfo *Cluster
 	logger.Infof("create cephfs-mirror bootstrap peer token for filesystem %q", fsName)
 
 	// Build command
-	args := []string{"fs", "snapshot", "mirror", "peer_bootstrap", "create", fsName, "client.mirror", clusterInfo.FSID}
+	args := []string{"fs", "snapshot", "mirror", "peer_bootstrap", "create", fsName, FSMirrorPeerUser(fsName), clusterInfo.FSID}
 	cmd := NewCephCommand(context, clusterInfo, args)
 
 	// Run command
