@@ -381,6 +381,13 @@ func (r *ReconcileCephCluster) reconcile(request reconcile.Request) (reconcile.R
 		return reconcile.Result{}, *cephCluster, nil
 	}
 
+	// Downstream-only (TNF): mark down the OSDs of any out-of-service tainted node in the background.
+	// The node watch is the primary trigger for this (see tnf.go); this reconcile-path call is a
+	// backstop that covers operator restart, when an already-tainted node is in the watch's initial
+	// list and so does not produce a fresh node event. It retries on its own and does not block the
+	// reconcile worker.
+	startFenceOutOfServiceNodes(r.opManagerContext, r.clusterController.context, &cephCluster.Spec, cephCluster.Namespace, cephCluster.Name)
+
 	// Do reconcile here!
 	ownerInfo := k8sutil.NewOwnerInfo(cephCluster, r.scheme)
 	if err := r.clusterController.reconcileCephCluster(cephCluster, ownerInfo); err != nil {
