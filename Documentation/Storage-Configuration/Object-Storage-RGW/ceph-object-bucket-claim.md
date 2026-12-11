@@ -19,8 +19,9 @@ The OBC provisioner name found in the storage class by default includes the oper
 
 The OBC's StorageClass selects a `CephObjectStore` in the Rook cluster through
 `objectStoreName`. Rook uses the store's advertised endpoint for RGW Admin Ops and, by
-default, for the bucket's S3 endpoint. The StorageClass cannot use `objectStoreName` to route
-Admin Ops to a different store. In an [RGW multisite configuration](ceph-object-multisite.md),
+default, for the bucket's S3 endpoint. No StorageClass parameter sends Admin Ops to any store
+other than the one `objectStoreName` selects. In an
+[RGW multisite configuration](ceph-object-multisite.md),
 Ceph creates RGW users in the master zone of the realm's master zone group. When an OBC uses a
 secondary-zone store, automatic RGW user creation can fail with `AccessDenied` and leave the
 claim pending.
