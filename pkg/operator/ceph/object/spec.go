@@ -542,7 +542,7 @@ func (c *clusterConfig) makeDaemonContainer(rgwConfig *rgwConfig) (v1.Container,
 		return v1.Container{}, err
 	}
 	if kmsEnabled {
-		log.NamedDebug(nsName, logger, "enabliing SSE-KMS. %v", c.store.Spec.Security.KeyManagementService)
+		log.NamedDebug(nsName, logger, "enabling SSE-KMS with connectionDetails keys %v", slices.Sorted(maps.Keys(c.store.Spec.Security.KeyManagementService.ConnectionDetails)))
 		container.Args = append(container.Args, c.sseKMSDefaultOptions(kmsEnabled)...)
 		if c.store.Spec.Security.KeyManagementService.IsTokenAuthEnabled() {
 			container.Args = append(container.Args, c.sseKMSVaultTokenOptions(kmsEnabled)...)
@@ -586,7 +586,7 @@ func (c *clusterConfig) makeDaemonContainer(rgwConfig *rgwConfig) (v1.Container,
 		return v1.Container{}, err
 	}
 	if s3EncryptionEnabled {
-		log.NamedDebug(nsName, logger, "enabliing SSE-S3. %v", c.store.Spec.Security.ServerSideEncryptionS3)
+		log.NamedDebug(nsName, logger, "enabling SSE-S3 with connectionDetails keys %v", slices.Sorted(maps.Keys(c.store.Spec.Security.ServerSideEncryptionS3.ConnectionDetails)))
 
 		container.Args = append(container.Args, c.sseS3DefaultOptions(s3EncryptionEnabled)...)
 		if c.store.Spec.Security.ServerSideEncryptionS3.IsAgentAuthEnabled() {
