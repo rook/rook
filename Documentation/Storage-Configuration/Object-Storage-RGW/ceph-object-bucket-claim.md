@@ -15,6 +15,27 @@ The OBC provisioner name found in the storage class by default includes the oper
 !!! Note
     Changing the prefix is not supported on existing clusters. This may impact the function of existing OBCs.
 
+## Multisite provisioning
+
+The OBC's StorageClass selects a `CephObjectStore` in the Rook cluster through
+`objectStoreName`. Rook uses the store's advertised endpoint for RGW Admin Ops and, by
+default, for the bucket's S3 endpoint. No StorageClass parameter sends Admin Ops to any store
+other than the one `objectStoreName` selects. In an
+[RGW multisite configuration](ceph-object-multisite.md),
+Ceph creates RGW users in the master zone of the realm's master zone group. When an OBC uses a
+secondary-zone store, automatic RGW user creation can fail with `AccessDenied` and leave the
+claim pending.
+
+If [`bucketOwner`](#obc-custom-resource) is already allowed, an administrator can create a
+dedicated RGW user with S3 credentials in the master zone, wait for the user to replicate to
+the secondary zone, and set the OBC's `spec.additionalConfig.bucketOwner` to that username.
+Rook then uses the existing user instead of creating one. This field is disabled by default.
+Allow it only when all OBC authors are trusted with every object store in the realm, because
+it lets them obtain credentials for any RGW user they can name.
+
+An `AccessDenied` error during S3 bucket creation can also result from the separate
+[SigV4 restriction on forwarded S3 requests](ceph-object-multisite.md#prerequisites).
+
 ## Example
 
 ### OBC Custom Resource
