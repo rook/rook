@@ -176,6 +176,11 @@ func (r *ReconcileOBCLabels) reconcile(request reconcile.Request) (reconcile.Res
 		return reconcile.Result{}, errors.Wrapf(err, "failed to retrieve ObjectBucket %q", bucketName)
 	}
 
+	if !bucketIsOwnedByClaim(&obc, &ob) {
+		log.NamedWarning(request.NamespacedName, logger, "ObjectBucket %q is not bound to this ObjectBucketClaim. ignoring", ob.Name)
+		return reconcile.Result{}, nil
+	}
+
 	// validate if the bucket is provisioned by the ceph provisioner
 	if !strings.Contains(ob.Labels[bucketProvisionerLabelKey], bucketProvisionerLabelVal) {
 		log.NamedDebug(request.NamespacedName, logger, "ObjectBucket %q was not provisioned by the ceph object store provisioner and tagged with provisioner %q. ignoring",

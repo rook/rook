@@ -71,12 +71,14 @@ var (
 	testRecorder         = events.NewFakeRecorder(50)
 	getWasInvoked        = false
 	createdNotifications []string
+	createdOnBuckets     []string
 	deletedNotifications []string
 )
 
 func resetValues() {
 	getWasInvoked = false
 	createdNotifications = nil
+	createdOnBuckets = nil
 	deletedNotifications = nil
 }
 
@@ -135,6 +137,7 @@ func mockSetup(t *testing.T) {
 	// test mocks
 	createNotificationFunc = func(p provisioner, bucket *bktv1alpha1.ObjectBucket, topicARN string, notification *cephv1.CephBucketNotification) error {
 		createdNotifications = append(createdNotifications, notification.Name)
+		createdOnBuckets = append(createdOnBuckets, bucket.Name)
 		return nil
 	}
 	getAllNotificationsFunc = func(p provisioner, bucket *bktv1alpha1.ObjectBucket) ([]string, error) {
@@ -183,6 +186,17 @@ func testOBCLabelReconciler(objects []runtime.Object, bucketName string) (reconc
 		},
 	}
 	return r.Reconcile(testCtx, testRequest)
+}
+
+// drainEvents discards events that earlier subtests left in the shared recorder.
+func drainEvents() {
+	for {
+		select {
+		case <-testRecorder.Events:
+		default:
+			return
+		}
+	}
 }
 
 func verifyEvents(t *testing.T, expectedEvents []string) {
@@ -432,6 +446,11 @@ func TestCephBucketNotificationControllerWithOBC(t *testing.T) {
 						BucketHost: "rook-ceph-rgw-test-store.rook-ceph.svc",
 					},
 				},
+				ClaimRef: &v1.ObjectReference{
+					Kind:      bktv1alpha1.ObjectBucketClaimKind,
+					Namespace: testNamespace,
+					Name:      testBucketName,
+				},
 			},
 			Status: bktv1alpha1.ObjectBucketStatus{
 				Phase: bktv1alpha1.ObjectBucketStatusPhaseBound,
@@ -453,6 +472,79 @@ func TestCephBucketNotificationControllerWithOBC(t *testing.T) {
 		assert.Equal(t, 1, len(createdNotifications))
 		verifyEvents(t, []string{startEvent, finishedEvent})
 	})
+	t.Run("skip OBC whose OB is bound to another claim", func(t *testing.T) {
+		resetValues()
+		ownOB := &bktv1alpha1.ObjectBucket{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      testBucketName,
+				Namespace: testNamespace,
+			},
+			Spec: bktv1alpha1.ObjectBucketSpec{
+				StorageClassName: testSCName,
+				Connection: &bktv1alpha1.Connection{
+					Endpoint: &bktv1alpha1.Endpoint{
+						BucketHost: "rook-ceph-rgw-test-store.rook-ceph.svc",
+					},
+				},
+				ClaimRef: &v1.ObjectReference{
+					Kind:      bktv1alpha1.ObjectBucketClaimKind,
+					Namespace: testNamespace,
+					Name:      testBucketName,
+				},
+			},
+		}
+		otherOB := ownOB.DeepCopy()
+		otherOB.Name = "obc-other-ns-other"
+		otherOB.Spec.ClaimRef.Namespace = "other-ns"
+		otherOB.Spec.ClaimRef.Name = "other"
+		// A second claim in the notification's namespace that names the other claim's ObjectBucket.
+		// Its name sorts before obc's so that it is listed, and skipped, first.
+		secondOBC := obc.DeepCopy()
+		secondOBC.Name = "listed-first"
+		secondOBC.Spec.ObjectBucketName = otherOB.Name
+		objects := []runtime.Object{
+			bucketNotification,
+			bucketTopic,
+			cephCluster,
+			obc,
+			ownOB,
+			secondOBC,
+			otherOB,
+		}
+
+		res, err := testReconciler(objects, testNotificationName)
+		assert.NoError(t, err)
+		assert.False(t, res.Requeue)
+		assert.Equal(t, []string{testBucketName}, createdOnBuckets)
+		verifyEvents(t, []string{startEvent, finishedEvent})
+	})
+}
+
+func TestBucketIsOwnedByClaim(t *testing.T) {
+	obc := &bktv1alpha1.ObjectBucketClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: "claim", Namespace: "ns", UID: "claim-uid"},
+	}
+	ownRef := v1.ObjectReference{Kind: bktv1alpha1.ObjectBucketClaimKind, Namespace: "ns", Name: "claim", UID: "claim-uid"}
+	for _, tc := range []struct {
+		name   string
+		mutate func(ref *v1.ObjectReference) *v1.ObjectReference
+		owned  bool
+	}{
+		{"claimRef names the claim", func(ref *v1.ObjectReference) *v1.ObjectReference { return ref }, true},
+		{"UID differs, as after a restore from backup", func(ref *v1.ObjectReference) *v1.ObjectReference { ref.UID = "other-uid"; return ref }, true},
+		{"claimRef is unset", func(*v1.ObjectReference) *v1.ObjectReference { return nil }, false},
+		{"claimRef is empty", func(*v1.ObjectReference) *v1.ObjectReference { return &v1.ObjectReference{} }, false},
+		{"name differs", func(ref *v1.ObjectReference) *v1.ObjectReference { ref.Name = "other"; return ref }, false},
+		{"namespace differs", func(ref *v1.ObjectReference) *v1.ObjectReference { ref.Namespace = "other"; return ref }, false},
+		{"kind differs", func(ref *v1.ObjectReference) *v1.ObjectReference { ref.Kind = "ConfigMap"; return ref }, false},
+		{"kind is unset", func(ref *v1.ObjectReference) *v1.ObjectReference { ref.Kind = ""; return ref }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ref := ownRef
+			ob := &bktv1alpha1.ObjectBucket{Spec: bktv1alpha1.ObjectBucketSpec{ClaimRef: tc.mutate(&ref)}}
+			assert.Equal(t, tc.owned, bucketIsOwnedByClaim(obc, ob))
+		})
+	}
 }
 
 func TestGetCephObjectStoreName(t *testing.T) {
