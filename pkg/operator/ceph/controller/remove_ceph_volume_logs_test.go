@@ -67,6 +67,26 @@ func TestRemoveCephVolumeLogsInitContainer(t *testing.T) {
 	})
 }
 
+func TestDaemonRemoveCephVolumeLogsInitContainer(t *testing.T) {
+	dpm := opconfig.NewDatalessDaemonDataPathMap("rook-ceph", "/var/lib/rook")
+
+	t.Run("runs as root by default", func(t *testing.T) {
+		container := DaemonRemoveCephVolumeLogsInitContainer(*dpm, "quay.io/ceph/ceph:v20", v1.PullIfNotPresent, v1.ResourceRequirements{})
+		assert.Equal(t, RemoveCephVolumeLogsInitContainer(*dpm, "quay.io/ceph/ceph:v20", v1.PullIfNotPresent, v1.ResourceRequirements{}), container)
+	})
+
+	t.Run("runs as the ceph user when daemons do", func(t *testing.T) {
+		t.Setenv("ROOK_CEPH_DAEMONS_RUN_AS_CEPH_USER", "true")
+		container := DaemonRemoveCephVolumeLogsInitContainer(*dpm, "quay.io/ceph/ceph:v20", v1.PullIfNotPresent, v1.ResourceRequirements{})
+		assert.Equal(t, CephSecurityContext(), container.SecurityContext)
+		assert.Equal(t, CephUserID, *container.SecurityContext.RunAsUser)
+		assert.Equal(t, CephUserID, *container.SecurityContext.RunAsGroup)
+		root := RemoveCephVolumeLogsInitContainer(*dpm, "quay.io/ceph/ceph:v20", v1.PullIfNotPresent, v1.ResourceRequirements{})
+		root.SecurityContext = container.SecurityContext
+		assert.Equal(t, root, container)
+	})
+}
+
 func TestRemoveCephVolumeLogsScript(t *testing.T) {
 	// runScript runs the init container's command twice, its log directory replaced by logDir and
 	// with only the commands it needs on PATH

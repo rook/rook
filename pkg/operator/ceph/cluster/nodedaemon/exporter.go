@@ -135,7 +135,7 @@ func (r *ReconcileNode) createOrUpdateCephExporter(node corev1.Node, tolerations
 				NodeSelector: nodeSelector,
 				InitContainers: []corev1.Container{
 					getCephExporterChownInitContainer(cephCluster),
-					controller.RemoveCephVolumeLogsInitContainer(
+					controller.DaemonRemoveCephVolumeLogsInitContainer(
 						*config.NewDatalessDaemonDataPathMap(cephCluster.GetNamespace(), cephCluster.Spec.DataDirHostPath),
 						cephCluster.Spec.CephVersion.Image,
 						controller.GetContainerImagePullPolicy(cephCluster.Spec.CephVersion.ImagePullPolicy),

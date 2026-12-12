@@ -612,6 +612,23 @@ func RemoveCephVolumeLogsInitContainer(
 	}
 }
 
+// DaemonRemoveCephVolumeLogsInitContainer returns the RemoveCephVolumeLogsInitContainer of a
+// per-node daemon pod. When ROOK_CEPH_DAEMONS_RUN_AS_CEPH_USER is "true" it runs as the 'ceph'
+// user, so that the pod needs no root container. It then removes only the logs in directories the
+// 'ceph' user may write to and leaves the others, which the script tolerates.
+func DaemonRemoveCephVolumeLogsInitContainer(
+	dpm opconfig.DataPathMap,
+	containerImage string,
+	containerImagePullPolicy v1.PullPolicy,
+	resources v1.ResourceRequirements,
+) v1.Container {
+	container := RemoveCephVolumeLogsInitContainer(dpm, containerImage, containerImagePullPolicy, resources)
+	if CephDaemonsRunAsCephUser() {
+		container.SecurityContext = CephSecurityContext()
+	}
+	return container
+}
+
 // DaemonDataDirsInitContainer returns the init container that prepares the data directories of
 // a Ceph daemon other than an OSD. By default it is the root `chown` init container. When
 // ROOK_CEPH_DAEMONS_RUN_AS_CEPH_USER is "true" it instead runs as the 'ceph' user and only checks
