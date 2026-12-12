@@ -237,6 +237,12 @@ func initializePasswords() error {
 
 		}
 
+		// Rook stores the password of rook-user as rgw_keystone_admin_password. Add the characters
+		// that Ceph's config parser reads specially, which the generated password never has.
+		if user == "rook-user" {
+			testuserdata[user]["password"] += `#;\"'`
+		}
+
 	}
 
 	return nil
