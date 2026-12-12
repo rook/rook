@@ -110,7 +110,7 @@ func (r *ReconcileNode) createOrUpdateCephCrash(node corev1.Node, tolerations []
 				InitContainers: []corev1.Container{
 					getCrashDirInitContainer(cephCluster),
 					getCrashChownInitContainer(cephCluster),
-					controller.RemoveCephVolumeLogsInitContainer(
+					controller.DaemonRemoveCephVolumeLogsInitContainer(
 						*config.NewDatalessDaemonDataPathMap(cephCluster.GetNamespace(), cephCluster.Spec.DataDirHostPath),
 						cephCluster.Spec.CephVersion.Image,
 						controller.GetContainerImagePullPolicy(cephCluster.Spec.CephVersion.ImagePullPolicy),
@@ -140,6 +140,10 @@ func (r *ReconcileNode) createOrUpdateCephCrash(node corev1.Node, tolerations []
 func getCrashDirInitContainer(cephCluster cephv1.CephCluster) corev1.Container {
 	dataPathMap := config.NewDatalessDaemonDataPathMap(cephCluster.GetNamespace(), cephCluster.Spec.DataDirHostPath)
 	crashPostedDir := path.Join(dataPathMap.ContainerCrashDir(), "posted")
+	securityContext := controller.RootContainerSecurityContext()
+	if controller.CephDaemonsRunAsCephUser() {
+		securityContext = controller.CephSecurityContext()
+	}
 
 	container := corev1.Container{
 		Name: "make-container-crash-dir",
@@ -152,7 +156,7 @@ func getCrashDirInitContainer(cephCluster cephv1.CephCluster) corev1.Container {
 		},
 		Image:           cephCluster.Spec.CephVersion.Image,
 		ImagePullPolicy: controller.GetContainerImagePullPolicy(cephCluster.Spec.CephVersion.ImagePullPolicy),
-		SecurityContext: controller.RootContainerSecurityContext(),
+		SecurityContext: securityContext,
 		Resources:       cephv1.GetCrashCollectorResources(cephCluster.Spec.Resources),
 		VolumeMounts:    controller.DaemonVolumeMounts(dataPathMap, "", cephCluster.Spec.DataDirHostPath),
 	}
@@ -162,13 +166,12 @@ func getCrashDirInitContainer(cephCluster cephv1.CephCluster) corev1.Container {
 func getCrashChownInitContainer(cephCluster cephv1.CephCluster) corev1.Container {
 	dataPathMap := config.NewDatalessDaemonDataPathMap(cephCluster.GetNamespace(), cephCluster.Spec.DataDirHostPath)
 
-	return controller.ChownCephDataDirsInitContainer(
+	return controller.DaemonDataDirsInitContainer(
 		*dataPathMap,
 		cephCluster.Spec.CephVersion.Image,
 		controller.GetContainerImagePullPolicy(cephCluster.Spec.CephVersion.ImagePullPolicy),
 		controller.DaemonVolumeMounts(dataPathMap, "", cephCluster.Spec.DataDirHostPath),
 		cephv1.GetCrashCollectorResources(cephCluster.Spec.Resources),
-		controller.RootContainerSecurityContext(),
 		"",
 	)
 }
