@@ -398,7 +398,7 @@ func (r *ReconcileCephClient) deleteClient(cephClient *cephv1.CephClient) error 
 
 // ValidateClient validates the client arguments
 func ValidateClient(context *clusterd.Context, cephClient *cephv1.CephClient) error {
-	reservedNames := regexp.MustCompile("^admin$|^rgw.*$|^rbd-mirror$|^osd.[0-9]*$|^bootstrap-(mds|mgr|mon|osd|rgw|rbd-mirror)$|^rbd-mirror-peer$")
+	reservedNames := regexp.MustCompile("^admin$|^rgw.*$|^rbd-mirror$|^osd.[0-9]*$|^bootstrap-(mds|mgr|mon|osd|rgw|rbd-mirror)$|^rbd-mirror-peer$|^" + regexp.QuoteMeta(cephclient.FSMirrorPeerUserPrefix))
 	clientName := getClientName(cephClient)
 	// validate the Client name
 	if reservedNames.Match([]byte(clientName)) {
