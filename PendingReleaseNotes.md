@@ -14,6 +14,9 @@ Notes for the v1.22.0 release, including breaking changes and new features.
 
 ## Features
 
+- ObjectBucketClaims can set the bucket's tags with the `bucketTags` `additionalConfig` field, which is disabled by
+  default. Once it is allowed in `ROOK_OBC_ALLOW_ADDITIONAL_CONFIG_FIELDS`, Rook removes any tag that an OBC does not
+  set from the bucket the OBC provisions.
 - `CephObjectStoreUser` gained `spec.secretTemplate`, which adds labels and annotations to the Secret that holds the
   user's credentials, for example to opt the Secret in to a tool that copies Secrets into other namespaces. Keys that
   Rook sets or acts on are reserved.
