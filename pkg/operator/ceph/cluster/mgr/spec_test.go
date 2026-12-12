@@ -82,6 +82,29 @@ func TestPodSpec(t *testing.T) {
 		assert.Equal(t, 6, len(d.Spec.Template.Spec.Containers[0].VolumeMounts))
 	})
 
+	t.Run("mgr_role label is not in the pod template or deployment selector", func(t *testing.T) {
+		c.spec.Mgr.Count = 2 // multiple mgrs: the sidecar relabels mgr_role on running pods
+		defer func() { c.spec.Mgr.Count = 0 }()
+		d, err := c.makeDeployment(&mgrTestConfig)
+		assert.NoError(t, err)
+		// With multiple mgrs, mgr_role is set dynamically on the running pods by the operator and
+		// the watch-active sidecar. It must stay out of the pod template so the standby ReplicaSet
+		// does not report fullyLabeledReplicas=0 (https://github.com/rook/rook/issues/18980).
+		assert.NotContains(t, d.Spec.Template.Labels, mgrRoleLabelName)
+		// The selector must keep matching the template labels.
+		assert.NotContains(t, d.Spec.Selector.MatchLabels, mgrRoleLabelName)
+		for label, value := range d.Spec.Selector.MatchLabels {
+			assert.Equal(t, value, d.Spec.Template.Labels[label])
+		}
+	})
+
+	t.Run("mgr_role label remains in the pod template with a single mgr", func(t *testing.T) {
+		d, err := c.makeDeployment(&mgrTestConfig)
+		assert.NoError(t, err)
+		// With a single mgr there is no relabeling, so keep the label in the template.
+		assert.Contains(t, d.Spec.Template.Labels, mgrRoleLabelName)
+	})
+
 	t.Run("deployment with multus with new sidecar proxy command container", func(t *testing.T) {
 		c.spec.Network.Provider = "multus"
 		d, err := c.makeDeployment(&mgrTestConfig)
