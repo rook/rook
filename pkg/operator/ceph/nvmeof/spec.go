@@ -84,7 +84,7 @@ var preStopScript string
 func (r *ReconcileCephNVMeOFGateway) generateCephNVMeOFService(nvmeof *cephv1.CephNVMeOFGateway, daemonID string) *v1.Service {
 	labels := getLabels(nvmeof, daemonID)
 	serviceName := instanceName(nvmeof, daemonID)
-	ioPort, _, monitorPort, discoveryPort := getPorts(nvmeof)
+	ioPort, gatewayPort, monitorPort, discoveryPort := getPorts(nvmeof)
 
 	svc := &v1.Service{
 		ObjectMeta: metav1.ObjectMeta{
@@ -99,6 +99,12 @@ func (r *ReconcileCephNVMeOFGateway) generateCephNVMeOFService(nvmeof *cephv1.Ce
 					Name:       "io",
 					Port:       ioPort,
 					TargetPort: intstr.FromInt(int(ioPort)),
+					Protocol:   v1.ProtocolTCP,
+				},
+				{
+					Name:       "gateway",
+					Port:       gatewayPort,
+					TargetPort: intstr.FromInt(int(gatewayPort)),
 					Protocol:   v1.ProtocolTCP,
 				},
 				{
