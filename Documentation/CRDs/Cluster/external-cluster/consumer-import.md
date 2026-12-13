@@ -51,7 +51,7 @@ kubectl create -f operator.yaml -f common-external.yaml -f cluster-external.yaml
 3. Here is the link for [import](https://github.com/rook/rook/blob/master/deploy/examples/external/import-external-cluster.sh) script. The script has used the `rook-ceph` namespace and few parameters that also have referenced from namespace variable. If user's external cluster has a different namespace, change the namespace parameter in the script according to their external cluster. For example with `new-namespace` namespace, this change is needed on the namespace parameter in the script.
 
     ```console
-    NAMESPACE=${NAMESPACE:="new-namespace"}
+    export NAMESPACE=${NAMESPACE:="new-namespace"}
     ```
 
 4. Run the import script.
@@ -61,7 +61,7 @@ kubectl create -f operator.yaml -f common-external.yaml -f cluster-external.yaml
         `fast-diff, object-map, deep-flatten,exclusive-lock` from the `imageFeatures` line.
 
     ```console
-    . import-external-cluster.sh
+    bash import-external-cluster.sh
     ```
 
 ## Cluster Verification
