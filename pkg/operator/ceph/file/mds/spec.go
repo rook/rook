@@ -201,9 +201,10 @@ func scaleMdsDeployment(ctx context.Context, clusterdContext *clusterd.Context, 
 	log.NamedInfo(controller.NsName(namespace, deployment.Name), logger, "scaling mds deployment to %d replicas", replicas)
 	d, err := clusterdContext.Clientset.AppsV1().Deployments(namespace).Get(ctx, deployment.GetName(), metav1.GetOptions{})
 	if err != nil {
-		if replicas != 0 && kerrors.IsNotFound(err) {
-			return errors.Wrapf(err, "failed to scale mds deployment %q to %d", deployment.GetName(), replicas)
+		if replicas == 0 && kerrors.IsNotFound(err) {
+			return nil
 		}
+		return errors.Wrapf(err, "failed to scale mds deployment %q to %d", deployment.GetName(), replicas)
 	}
 	// replicas already met requirement
 	if *d.Spec.Replicas == replicas {
