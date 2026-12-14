@@ -231,3 +231,48 @@ func TestCreateClusterSecretsAes256k(t *testing.T) {
 	assert.NotEqual(t, "", info.FSID)
 	assert.NotNil(t, mapping)
 }
+
+func TestPopulateExternalClusterInfoMsgr2(t *testing.T) {
+	tests := []struct {
+		name         string
+		endpoints    string
+		msgr2        bool
+		mountOptions string
+	}{
+		{name: "v2 port", endpoints: "a=10.1.115.104:3300", msgr2: true, mountOptions: "ms_mode=prefer-crc"},
+		{name: "v1 port", endpoints: "a=10.1.115.104:6789", msgr2: false, mountOptions: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			clientset := test.New(t, 1)
+			namespace := "ns"
+			secret := &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: AppName, Namespace: namespace},
+				Data: map[string][]byte{
+					fsidSecretNameKey: []byte("fsid"),
+					MonSecretNameKey:  []byte("monsecret"),
+					CephUsernameKey:   []byte("client.healthchecker"),
+					CephUserSecretKey: []byte("key"),
+				},
+			}
+			_, err := clientset.CoreV1().Secrets(namespace).Create(ctx, secret, metav1.CreateOptions{})
+			require.NoError(t, err)
+			cm := &corev1.ConfigMap{
+				ObjectMeta: metav1.ObjectMeta{Name: EndpointConfigMapName, Namespace: namespace},
+				Data:       map[string]string{EndpointDataKey: tt.endpoints},
+			}
+			_, err = clientset.CoreV1().ConfigMaps(namespace).Create(ctx, cm, metav1.CreateOptions{})
+			require.NoError(t, err)
+
+			cephClusterSpec := &cephv1.ClusterSpec{External: cephv1.ExternalSpec{Enable: true}}
+			info, err := PopulateExternalClusterInfo(cephClusterSpec, &clusterd.Context{Clientset: clientset}, ctx, namespace, nil)
+			require.NoError(t, err)
+			assert.Equal(t, tt.msgr2, cephClusterSpec.RequireMsgr2())
+			if !tt.msgr2 {
+				assert.Nil(t, cephClusterSpec.Network.Connections)
+			}
+			assert.Equal(t, tt.mountOptions, info.CSIDriverSpec.CephFS.KernelMountOptions)
+		})
+	}
+}
