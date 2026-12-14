@@ -1506,13 +1506,14 @@ func TestOSDInitContainerKeyFileMode(t *testing.T) {
 		}
 		chownArgs := filepath.Join(bin, "chown-args")
 		chownStub := "#!" + bash + "\n[ -f \"$2\" ] || exit 1\nprintf '%s\\0' \"$@\" > '" + chownArgs + "'\n"
+		mktempStub := "#!" + bash + "\nexec '" + hostCommands["mktemp"] + "' \"$@\" \"$TMPDIR/tmp.XXXXXXXXXX\"\n"
 		// #nosec G306 -- the stubs have to be executable to be run from PATH
 		require.NoError(t, os.WriteFile(filepath.Join(bin, "ceph"), []byte(cephStub), 0o700))
 		// #nosec G306 -- the stubs have to be executable to be run from PATH
 		require.NoError(t, os.WriteFile(filepath.Join(bin, "chown"), []byte(chownStub), 0o700))
-		for name, p := range hostCommands {
-			require.NoError(t, os.Symlink(p, filepath.Join(bin, name)))
-		}
+		// #nosec G306 -- the stubs have to be executable to be run from PATH
+		require.NoError(t, os.WriteFile(filepath.Join(bin, "mktemp"), []byte(mktempStub), 0o700))
+		require.NoError(t, os.Symlink(hostCommands["mv"], filepath.Join(bin, "mv")))
 
 		require.Len(t, container.Command, 3)
 		require.Equal(t, []string{"/bin/bash", "-c"}, container.Command[:2])
