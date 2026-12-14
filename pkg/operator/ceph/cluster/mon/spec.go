@@ -45,6 +45,9 @@ import (
 //go:embed template/floating-mon-drbd-deployment.yaml
 var floatingMonDeploymentDrbdTemplatePath string
 
+//go:embed keyring-update.sh
+var keyUpdateScript string
+
 const (
 	// Full path of the command used to invoke the Ceph mon daemon
 	cephMonCommand = "ceph-mon"
@@ -207,6 +210,7 @@ func (c *Cluster) makeMonPod(monConfig *monConfig, canary bool) (*corev1.Pod, er
 		InitContainers: []corev1.Container{
 			c.makeChownInitContainer(monConfig),
 			c.makeMonFSInitContainer(monConfig),
+			c.makeMonKeyringInitcontainer(monConfig), // FS init must have empty dir, so this after
 		},
 		Containers: []corev1.Container{
 			c.makeMonDaemonContainer(monConfig),
@@ -285,6 +289,35 @@ func (c *Cluster) makeChownInitContainer(monConfig *monConfig) corev1.Container 
 		controller.RootContainerSecurityContext(),
 		"",
 	)
+}
+
+func (c *Cluster) makeMonKeyringInitcontainer(monConfig *monConfig) corev1.Container {
+	return corev1.Container{
+		Name: "cephx-keyring-update",
+		Command: []string{
+			"/bin/bash",
+			"-c",
+			keyUpdateScript,
+		},
+		Args: []string{
+			"$(MON_ID)",
+		},
+		Image:           c.spec.CephVersion.Image,
+		ImagePullPolicy: controller.GetContainerImagePullPolicy(c.spec.CephVersion.ImagePullPolicy),
+		VolumeMounts:    controller.DaemonVolumeMounts(monConfig.DataPathMap, keyringStoreName, c.spec.DataDirHostPath),
+		SecurityContext: controller.DefaultContainerSecurityContext(),
+		Env: append(
+			controller.DaemonEnvVars(&c.spec),
+			corev1.EnvVar{
+				Name: "CEPH_ARGS",
+				Value: "--mon-host=$(ROOK_CEPH_MON_HOST) " +
+					"--mon-initial-members=$(ROOK_CEPH_MON_INITIAL_MEMBERS) " +
+					"--keyring=/etc/ceph/keyring-store/keyring",
+			},
+			corev1.EnvVar{Name: "MON_ID", Value: monConfig.DaemonName},
+		),
+		Resources: cephv1.GetMonResources(c.spec.Resources),
+	}
 }
 
 func (c *Cluster) makeMonFSInitContainer(monConfig *monConfig) corev1.Container {
