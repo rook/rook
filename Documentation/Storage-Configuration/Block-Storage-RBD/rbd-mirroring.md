@@ -155,16 +155,11 @@ to update the CephBlockPool CRD.
 [cluster-1]$ kubectl -n rook-ceph patch cephblockpool mirrored-pool --type merge -p '{"spec":{"mirroring":{"peers": {"secretNames": ["rbd-primary-site-secret"]}}}}'
 ```
 
-## Create VolumeReplication CRDs
+## Deploy the CSI-Addons Controller
 
-Volume Replication Operator follows controller pattern and provides extended
-APIs for storage disaster recovery. The extended APIs are provided via Custom
-Resource Definition(CRD). Create the VolumeReplication CRDs on all the peer clusters.
-
-```console
-kubectl create -f https://raw.githubusercontent.com/csi-addons/kubernetes-csi-addons/v0.5.0/config/crd/bases/replication.storage.openshift.io_volumereplicationclasses.yaml
-kubectl create -f https://raw.githubusercontent.com/csi-addons/kubernetes-csi-addons/v0.5.0/config/crd/bases/replication.storage.openshift.io_volumereplications.yaml
-```
+Deploy the CSI-Addons controller, which also installs the required CRDs, on all the peer clusters
+by following the steps in
+[Deploying the controller](../Ceph-CSI/ceph-csi-drivers.md#deploying-the-controller).
 
 ## Enable CSI Replication Sidecars
 
@@ -177,30 +172,34 @@ containers need to be deployed in the RBD provisioner pods, which are not enable
     transferred across peer clusters in the DR use case, and hence
     is needed to preserve PVC to storage mappings.
 
-* **Volume Replication Operator**: Volume Replication Operator is a
-    kubernetes operator that provides common and reusable APIs for
-    storage disaster recovery. The volume replication operation is
-    supported by the [CSIAddons](https://github.com/csi-addons/kubernetes-csi-addons#readme)
+* **CSI-Addons**: The [kubernetes-csi-addons](https://github.com/csi-addons/kubernetes-csi-addons#readme)
+    operator provides common and reusable APIs for storage disaster recovery. The volume
+    replication operation is served by the `csi-addons` sidecar.
     It is based on [csi-addons/spec](https://github.com/csi-addons/spec)
     specification and can be used by any storage provider.
 
-Execute the following steps on each peer cluster to enable the OMap generator and CSIADDONS sidecars:
+CSI is managed by the [ceph-csi-operator](https://github.com/ceph/ceph-csi-operator), so these
+sidecars are enabled on the `OperatorConfig` or RBD `Driver` custom resources, not in the
+`rook-ceph-operator-config` ConfigMap. See [CSI Configuration](../Ceph-CSI/csi-configuration.md#operatorconfig-vs-driver)
+for how `OperatorConfig` and `Driver` settings interact.
 
-* Edit the `rook-ceph-operator-config` configmap and add the following configurations
+Execute the following steps on each peer cluster to enable the OMap generator and CSI-Addons sidecars:
+
+* Enable the CSI-Addons sidecar by following
+    [Enable the CSI-Addons Sidecar](../Ceph-CSI/ceph-csi-drivers.md#enable-the-csi-addons-sidecar).
+
+* Enable the OMap generator by setting `generateOMapInfo` to `true` on the RBD `Driver`
+    (or in `spec.driverSpecDefaults` of the `OperatorConfig`):
 
     ```console
-    kubectl edit cm rook-ceph-operator-config -n rook-ceph
+    kubectl -n rook-ceph patch driver.csi.ceph.io rook-ceph.rbd.csi.ceph.com --type merge \
+      -p '{"spec":{"generateOMapInfo":true}}'
     ```
 
-    Add the following properties if not present:
+    The `Driver` name is `<operator namespace>.rbd.csi.ceph.com`. If a custom driver name prefix is
+    configured, use that name instead. See [Driver name prefix](../Ceph-CSI/csi-configuration.md#driver-name-prefix).
 
-    ```yaml
-    data:
-    CSI_ENABLE_OMAP_GENERATOR: "true"
-    CSI_ENABLE_CSIADDONS: "true"
-    ```
-
-* After updating the configmap with those settings, two new sidecars
+* After updating the `Driver`, two new sidecars
     should now start automatically in the CSI provisioner pod.
 
 * Repeat the steps on the peer cluster.
