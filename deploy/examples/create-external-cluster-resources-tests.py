@@ -18,6 +18,7 @@ import importlib
 import sys
 import os
 import json
+from unittest import mock
 
 file_path = os.path.dirname(__file__)
 sys.path.append(file_path)
@@ -164,6 +165,66 @@ class TestRadosJSON(unittest.TestCase):
             self.fail("An Exception was expected to be thrown")
         except ext.ExecutionFailureException as err:
             print(f"Successfully thrown error: {err}")
+
+    def new_rgw_multisite_object(self):
+        self.rjObj = ext.RadosJSON(
+            [
+                "--rbd-data-pool-name=abc",
+                "--rgw-endpoint=10.10.212.122:9000",
+                "--rgw-realm-name=r1",
+                "--rgw-zonegroup-name=zg1",
+                "--rgw-zone-name=z1",
+                "--format=json",
+            ]
+        )
+        # for testing, we are using 'DummyRados' object
+        self.rjObj.cluster = ext.DummyRados.Rados()
+        return self.rjObj
+
+    def test_rgw_multisite_validation_failure_keeps_rgw_endpoint_out_of_output(self):
+        rjObj = self.new_rgw_multisite_object()
+        with mock.patch.object(
+            rjObj, "validate_rgw_multisite", return_value="-1"
+        ) as multisite, mock.patch.object(
+            rjObj,
+            "create_rgw_admin_ops_user",
+            return_value=("ak", "sk", True, ""),
+        ):
+            rjObj.gen_shell_out(0)
+        # the failed realm check ends the RGW setup: no endpoint is exported and
+        # the admin ops user is never created
+        self.assertEqual(rjObj.out_map["RGW_ENDPOINT"], "")
+        multisite.assert_called_once()
+        self.assertNotIn("RGW_ADMIN_OPS_USER_ACCESS_KEY", rjObj.out_map)
+
+    def test_rgw_admin_ops_user_failure_keeps_rgw_endpoint_out_of_output(self):
+        rjObj = self.new_rgw_multisite_object()
+        with mock.patch.object(
+            rjObj, "validate_rgw_multisite", return_value=""
+        ), mock.patch.object(
+            rjObj,
+            "create_rgw_admin_ops_user",
+            return_value=(None, None, False, "-1"),
+        ):
+            rjObj.gen_shell_out(0)
+        # a failed admin ops user creation must not be overwritten by the
+        # endpoint check: RGW_ENDPOINT stays out of the output
+        self.assertEqual(rjObj.out_map["RGW_ENDPOINT"], "")
+        self.assertIsNone(rjObj.out_map["RGW_ADMIN_OPS_USER_ACCESS_KEY"])
+
+    def test_rgw_success_still_exports_rgw_endpoint(self):
+        rjObj = self.new_rgw_multisite_object()
+        with mock.patch.object(
+            rjObj, "validate_rgw_multisite", return_value=""
+        ), mock.patch.object(
+            rjObj,
+            "create_rgw_admin_ops_user",
+            return_value=("ak", "sk", True, ""),
+        ):
+            rjObj.gen_shell_out(0)
+        self.assertEqual(rjObj.out_map["RGW_ENDPOINT"], "10.10.212.122:9000")
+        self.assertEqual(rjObj.out_map["RGW_ADMIN_OPS_USER_ACCESS_KEY"], "ak")
+        self.assertEqual(rjObj.out_map["RGW_ADMIN_OPS_USER_SECRET_KEY"], "sk")
 
     def test_upgrade_user_permissions(self):
         self.rjObj = ext.RadosJSON(

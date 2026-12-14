@@ -1799,15 +1799,23 @@ class RadosJSON:
                     and self._arg_parser.rgw_zonegroup_name != ""
                     and self._arg_parser.rgw_zone_name != ""
                 ):
-                    err = self.validate_rgw_multisite(
-                        self._arg_parser.rgw_realm_name, "realm"
-                    )
-                    err = self.validate_rgw_multisite(
-                        self._arg_parser.rgw_zonegroup_name, "zonegroup"
-                    )
-                    err = self.validate_rgw_multisite(
-                        self._arg_parser.rgw_zone_name, "zone"
-                    )
+                    # keep each step's error separate: overwriting one err with
+                    # the next step's result let a failed realm, zonegroup or
+                    # zone check still export RGW_ENDPOINT without the keys
+                    for rgw_multisite_config_name, rgw_multisite_config in (
+                        (self._arg_parser.rgw_realm_name, "realm"),
+                        (self._arg_parser.rgw_zonegroup_name, "zonegroup"),
+                        (self._arg_parser.rgw_zone_name, "zone"),
+                    ):
+                        # a multisite config the cluster does not have ends the
+                        # RGW setup: nothing after it can succeed
+                        if (
+                            self.validate_rgw_multisite(
+                                rgw_multisite_config_name, rgw_multisite_config
+                            )
+                            == "-1"
+                        ):
+                            return
 
                 if (
                     self._arg_parser.rgw_realm_name == ""
@@ -1822,15 +1830,17 @@ class RadosJSON:
                         self.out_map["RGW_ADMIN_OPS_USER_ACCESS_KEY"],
                         self.out_map["RGW_ADMIN_OPS_USER_SECRET_KEY"],
                         info_cap_supported,
-                        err,
+                        user_err,
                     ) = self.create_rgw_admin_ops_user()
+                    # the user's error must not be overwritten by the endpoint
+                    # check: a failed user creation exports no RGW_ENDPOINT
                     err = self.validate_rgw_endpoint(info_cap_supported)
                     if self._arg_parser.rgw_tls_cert_path:
                         self.out_map["RGW_TLS_CERT"] = (
                             self.validate_rgw_endpoint_tls_cert()
                         )
                     # if there is no error, set the RGW_ENDPOINT
-                    if err != "-1":
+                    if user_err != "-1" and err != "-1":
                         self.out_map["RGW_ENDPOINT"] = self._arg_parser.rgw_endpoint
                 else:
                     err = "Please provide all the RGW multisite parameters or none of them"
