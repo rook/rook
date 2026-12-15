@@ -383,7 +383,7 @@ func (c *Cluster) scaleDownDeployments(replicas int32, activeCount int32, desire
 		}
 	}
 	if errCount > 0 {
-		return errors.Wrapf(err, "%d error(s) during deletion of extraneous mds deployments, see logs above", errCount)
+		return errors.Errorf("%d error(s) during deletion of extraneous mds deployments, see logs above", errCount)
 	}
 	deletedOrStopped := "deleted"
 	if !delete {
