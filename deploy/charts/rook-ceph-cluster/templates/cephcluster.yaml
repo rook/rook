@@ -52,6 +52,10 @@ spec:
     {{- . | toYaml | nindent 6 }}
     {{- end }}
   {{- end }}
+  {{- /* cephClusterSpec is dumped below, so rendering its cephVersion and cephImage would duplicate the key */}}
+  {{- $clusterSpec := .Values.cephClusterSpec }}
+  {{- if not $clusterSpec.cephVersion }}
+  {{- $clusterSpec = omit $clusterSpec "cephVersion" }}
   {{- with .Values.cephImage }}
   cephVersion:
     image: "{{ .repository }}:{{ .tag }}"
@@ -60,5 +64,6 @@ spec:
     imagePullPolicy: {{ . }}
     {{- end }}
   {{- end }}
+  {{- end }}
 
-  {{- .Values.cephClusterSpec | toYaml | nindent 2 }}
+  {{- $clusterSpec | toYaml | nindent 2 }}
