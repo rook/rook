@@ -109,21 +109,9 @@ spec:
 ## Driver name prefix
 
 Previously: `CSI_DRIVER_NAME_PREFIX` in `rook-ceph-operator-config`.
-Now the `Driver` CR `metadata.name` is the provisioner name used in StorageClasses and
-VolumeSnapshotClasses.
-
-```yaml
-apiVersion: csi.ceph.io/v1
-kind: Driver
-metadata:
-  name: my-prefix.rbd.csi.ceph.com
-  namespace: rook-ceph
-spec:
-  controllerPlugin: {}
-  nodePlugin:
-    updateStrategy:
-      type: RollingUpdate
-```
+This setting has been removed and a custom prefix is no longer supported. The driver names
+are always prefixed with the operator namespace. See
+[CSI Driver names](ceph-csi-drivers.md#csi-driver-names) for the required names.
 
 ## Enable NFS CSI driver
 
