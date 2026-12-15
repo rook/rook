@@ -73,6 +73,14 @@ func (c *Cluster) makeDeployment(mgrConfig *mgrConfig) (*apps.Deployment, error)
 	}
 	cephv1.GetMgrPlacement(c.spec.Placement).ApplyToPodSpec(&podSpec.Spec)
 
+	// When multiple mgrs run, the mgr_role label is updated dynamically on the running pods by
+	// the operator and the watch-active sidecar, so it must not be part of the pod template.
+	// Otherwise the standby ReplicaSet reports fullyLabeledReplicas=0 when the label no longer
+	// matches the template. With a single mgr there is no relabeling, so keep the label.
+	if c.spec.Mgr.Count > 1 {
+		delete(podSpec.Labels, mgrRoleLabelName)
+	}
+
 	// Run the sidecar and require anti affinity only if there are multiple mgrs
 	if c.spec.Mgr.Count > 1 {
 		podSpec.Spec.Containers = append(podSpec.Spec.Containers, c.makeMgrSidecarContainer(mgrConfig))
