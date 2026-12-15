@@ -88,3 +88,42 @@ tests:
     asserts:
       - notExists:
           path: spec.monitoring.scrapeClass
+
+  - it: renders cephVersion from cephImage
+    set:
+      cephImage:
+        repository: registry.example.com/ceph/ceph
+        tag: v20.2.2
+        allowUnsupported: true
+        imagePullPolicy: Always
+    asserts:
+      - equal:
+          path: spec.cephVersion
+          value:
+            image: registry.example.com/ceph/ceph:v20.2.2
+            allowUnsupported: true
+            imagePullPolicy: Always
+
+  - it: renders only cephClusterSpec.cephVersion when it is set alongside cephImage
+    set:
+      cephImage.tag: v20.2.2
+      cephClusterSpec:
+        cephVersion:
+          image: quay.io/ceph/ceph:v19.2.3
+    asserts:
+      - equal:
+          path: spec.cephVersion
+          value:
+            image: quay.io/ceph/ceph:v19.2.3
+
+  - it: falls back to cephImage when cephClusterSpec.cephVersion is empty
+    set:
+      cephImage.tag: v20.2.2
+      cephClusterSpec:
+        cephVersion: {}
+    asserts:
+      - equal:
+          path: spec.cephVersion
+          value:
+            image: quay.io/ceph/ceph:v20.2.2
+            allowUnsupported: false
