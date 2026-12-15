@@ -66,6 +66,27 @@ There is an environment variable that needs to be set in the operator spec that 
   value: "true"
 ```
 
+Optionally, the Ceph mon, mgr, rgw, exporter and crash collector daemons can run as the `ceph` user
+(uid/gid 167). `operator-openshift.yaml` enables this:
+
+* `ROOK_CEPH_DAEMONS_RUN_AS_CEPH_USER`: When `true`, every container of these pods runs as the `ceph`
+    user instead of as root, including the log collector, the rgw ops log sidecar, the mgr command
+    proxy and the rgw init containers for a CA bundle and vault tokens. Rook does not add the root init
+    container that changes the ownership of the daemon data directories on every start. Instead, a
+    non-root init container checks that the directories are writable. OSD pods are not affected and
+    still need the privileged security context constraints.
+    * If rgw binds a port below 1024, the rgw pods set the `net.ipv4.ip_unprivileged_port_start`
+        sysctl. Off the host network rgw binds port 8080 for HTTP, so this is only needed for a
+        `securePort` below 1024. The sysctl cannot be set on the host network, so an rgw on the host
+        network that binds a port below 1024 keeps running as root.
+    * When `ROOK_CEPH_MON_RUN_AS_ROOT` is `true`, it takes precedence and the mon pods keep running as
+        root.
+
+```yaml
+- name: ROOK_CEPH_DAEMONS_RUN_AS_CEPH_USER
+  value: "true"
+```
+
 Now create the security context constraints and the operator:
 
 ```console

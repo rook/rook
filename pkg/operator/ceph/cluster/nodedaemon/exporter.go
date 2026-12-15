@@ -135,11 +135,12 @@ func (r *ReconcileNode) createOrUpdateCephExporter(node corev1.Node, tolerations
 				NodeSelector: nodeSelector,
 				InitContainers: []corev1.Container{
 					getCephExporterChownInitContainer(cephCluster),
-					controller.RemoveCephVolumeLogsInitContainer(
+					controller.DaemonRemoveCephVolumeLogsInitContainer(
 						*config.NewDatalessDaemonDataPathMap(cephCluster.GetNamespace(), cephCluster.Spec.DataDirHostPath),
 						cephCluster.Spec.CephVersion.Image,
 						controller.GetContainerImagePullPolicy(cephCluster.Spec.CephVersion.ImagePullPolicy),
 						cephv1.GetCephExporterResources(cephCluster.Spec.Resources),
+						controller.CephDaemonsRunAsCephUser(),
 					),
 				},
 				Containers: []corev1.Container{
@@ -161,7 +162,7 @@ func (r *ReconcileNode) createOrUpdateCephExporter(node corev1.Node, tolerations
 		if cephCluster.Spec.LogCollector.Enabled {
 			shareProcessNamespace := true
 			deploy.Spec.Template.Spec.ShareProcessNamespace = &shareProcessNamespace
-			deploy.Spec.Template.Spec.Containers = append(deploy.Spec.Template.Spec.Containers, *controller.LogCollectorContainer("ceph-client.ceph-exporter", cephCluster.GetNamespace(), cephCluster.Spec, nil))
+			deploy.Spec.Template.Spec.Containers = append(deploy.Spec.Template.Spec.Containers, *controller.DaemonLogCollectorContainer(controller.CephDaemonsRunAsCephUser(), "ceph-client.ceph-exporter", cephCluster.GetNamespace(), cephCluster.Spec, nil))
 		}
 
 		cephv1.GetCephExporterAnnotations(cephCluster.Spec.Annotations).ApplyToObjectMeta(&deploy.Spec.Template.ObjectMeta)
@@ -207,14 +208,14 @@ func getCephExporterChownInitContainer(cephCluster cephv1.CephCluster) corev1.Co
 	dataPathMap := config.NewDatalessDaemonDataPathMap(cephCluster.GetNamespace(), cephCluster.Spec.DataDirHostPath)
 	mounts := controller.DaemonVolumeMounts(dataPathMap, "", cephCluster.Spec.DataDirHostPath)
 
-	return controller.ChownCephDataDirsInitContainer(
+	return controller.DaemonDataDirsInitContainer(
 		*dataPathMap,
 		cephCluster.Spec.CephVersion.Image,
 		controller.GetContainerImagePullPolicy(cephCluster.Spec.CephVersion.ImagePullPolicy),
 		mounts,
 		cephv1.GetCephExporterResources(cephCluster.Spec.Resources),
-		controller.RootContainerSecurityContext(),
 		"",
+		controller.CephDaemonsRunAsCephUser(),
 	)
 }
 
@@ -272,7 +273,7 @@ func getCephExporterDaemonContainer(cephCluster cephv1.CephCluster, cephVersion 
 		Ports:           []corev1.ContainerPort{containerPort},
 		VolumeMounts:    volumeMounts,
 		Resources:       cephv1.GetCephExporterResources(cephCluster.Spec.Resources),
-		SecurityContext: controller.DefaultContainerSecurityContext(),
+		SecurityContext: controller.DaemonContainerSecurityContext(controller.CephDaemonsRunAsCephUser()),
 	}
 
 	return container
