@@ -32,6 +32,7 @@ import (
 	"github.com/rook/rook/pkg/operator/ceph/file"
 	"github.com/rook/rook/pkg/operator/ceph/file/mirror"
 	"github.com/rook/rook/pkg/operator/ceph/file/subvolumegroup"
+	"github.com/rook/rook/pkg/operator/ceph/migration"
 	"github.com/rook/rook/pkg/operator/ceph/nfs"
 	"github.com/rook/rook/pkg/operator/ceph/nvmeof"
 	"github.com/rook/rook/pkg/operator/ceph/object"
@@ -97,6 +98,8 @@ var AddToManagerFuncs = []func(manager.Manager, *clusterd.Context, context.Conte
 	objectaccount.Add,
 }
 
+var Migrations = []migration.Migration{}
+
 // AddToManagerOpFunc is a list of functions to add all Controllers to the Manager (entrypoint for
 // controller)
 // var AddToManagerOpFunc = []func(manager.Manager, *clusterd.Context, opcontroller.OperatorConfig) error{}
@@ -126,6 +129,10 @@ func (o *Operator) addToManager(m manager.Manager, c *controllerconfig.Context, 
 		if err := f(m, c); err != nil {
 			return err
 		}
+	}
+
+	if err := m.Add(migration.NewRunner(c.ClusterdContext, opconfig.NamespaceToWatch, Migrations)); err != nil {
+		return errors.Wrap(err, "failed to add the migration runner")
 	}
 
 	return nil
