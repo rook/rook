@@ -244,6 +244,7 @@ func (ct *ContainersTester) allNonrequiredVarNames() []string {
 	for _, req := range requiredEnvVars {
 		allSet[req] = false // required env vars NOT required
 	}
+	allSet["CEPH_ARGS"] = false // allow CEPH_ARGS var to be added optionally
 	all := []string{}
 	for v, req := range allSet {
 		if req {
