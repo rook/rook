@@ -101,6 +101,71 @@ func TestPortString(t *testing.T) {
 	assert.Equal(t, "port=8080", result)
 }
 
+func TestSSLReloadSupported(t *testing.T) {
+	tests := []struct {
+		name     string
+		version  cephver.CephVersion
+		expected bool
+	}{
+		{"squid below min", cephver.CephVersion{Major: 19, Minor: 2, Extra: 3}, false},
+		{"squid at min", cephver.CephVersion{Major: 19, Minor: 2, Extra: 4}, true},
+		{"squid above min", cephver.CephVersion{Major: 19, Minor: 2, Extra: 5}, true},
+		{"tentacle below min", cephver.CephVersion{Major: 20, Minor: 2, Extra: 5}, false},
+		{"tentacle at min", cephver.CephVersion{Major: 20, Minor: 2, Extra: 6}, true},
+		{"tentacle above min", cephver.CephVersion{Major: 20, Minor: 2, Extra: 7}, true},
+		{"future major", cephver.CephVersion{Major: 21, Minor: 0, Extra: 0}, true},
+		{"below squid", cephver.CephVersion{Major: 18, Minor: 2, Extra: 9}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := &clusterConfig{
+				clusterInfo: &cephclient.ClusterInfo{CephVersion: tt.version},
+			}
+			assert.Equal(t, tt.expected, c.sslReloadSupported())
+		})
+	}
+}
+
+func TestPortStringSSLReloadInterval(t *testing.T) {
+	newTLSConfig := func(version cephver.CephVersion) *clusterConfig {
+		cfg := newConfig(t)
+		cfg.clusterInfo.CephVersion = version
+		cfg.store.Spec.Gateway.SecurePort = 443
+		cfg.store.Spec.Gateway.SSLCertificateRef = "some-k8s-key-secret"
+		return cfg
+	}
+
+	// When unset, the SSL reload option is not added to the frontend config
+	cfg := newTLSConfig(sslReloadSquidMinVersion)
+	assert.Equal(t, "ssl_port=443 ssl_certificate=/etc/ceph/private/rgw-cert.pem", cfg.portString())
+
+	// A zero interval explicitly disables hot-reloading
+	reloadIntervalSeconds := int32(0)
+	cfg.store.Spec.Gateway.SSLReloadIntervalSeconds = &reloadIntervalSeconds
+	assert.Equal(t, "ssl_port=443 ssl_certificate=/etc/ceph/private/rgw-cert.pem ssl_reload=0", cfg.portString())
+
+	// A positive interval is passed to the beast frontend in seconds
+	reloadIntervalSeconds = 3661
+	cfg.store.Spec.Gateway.SSLReloadIntervalSeconds = &reloadIntervalSeconds
+	assert.Equal(t, "ssl_port=443 ssl_certificate=/etc/ceph/private/rgw-cert.pem ssl_reload=3661", cfg.portString())
+
+	// The option is omitted on unsupported Ceph versions
+	for _, unsupportedVersion := range []cephver.CephVersion{
+		{Major: 19, Minor: 2, Extra: 3},
+		{Major: 20, Minor: 2, Extra: 5},
+	} {
+		cfg = newTLSConfig(unsupportedVersion)
+		cfg.store.Spec.Gateway.SSLReloadIntervalSeconds = &reloadIntervalSeconds
+		assert.Equal(t, "ssl_port=443 ssl_certificate=/etc/ceph/private/rgw-cert.pem", cfg.portString())
+	}
+
+	// The option is not rendered when TLS is disabled
+	cfg = newConfig(t)
+	cfg.clusterInfo.CephVersion = sslReloadSquidMinVersion
+	cfg.store.Spec.Gateway.SSLReloadIntervalSeconds = &reloadIntervalSeconds
+	assert.Equal(t, "", cfg.portString())
+}
+
 func TestRgwFrontendStr(t *testing.T) {
 	// No Security set
 	cfg := newConfig(t)
