@@ -32,6 +32,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	v1 "k8s.io/api/core/v1"
+	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -1114,10 +1115,22 @@ func storeStaleKeystonePassword(t *testing.T, cephInstaller *installer.CephInsta
 func checkKeystonePasswordFile(t *testing.T, k8sh *utils.K8sHelper, cephInstaller *installer.CephInstaller, namespace, storeName string) {
 	section := keystoneGatewaySection(storeName)
 
+	// The migration runs when the operator starts, and an earlier test may already have recorded it,
+	// so the records are deleted too.
+	t.Run("restart the operator", func(t *testing.T) {
+		err := k8sh.Clientset.CoreV1().ConfigMaps(namespace).Delete(t.Context(), "rook-ceph-migrations", metav1.DeleteOptions{})
+		if !kerrors.IsNotFound(err) {
+			require.NoError(t, err)
+		}
+		err = k8sh.Clientset.CoreV1().Pods(cephInstaller.Manifests.Settings().OperatorNamespace).DeleteCollection(t.Context(),
+			metav1.DeleteOptions{}, metav1.ListOptions{LabelSelector: "app=rook-ceph-operator"})
+		require.NoError(t, err)
+	})
+
 	t.Run("the gateways' section holds no keystone admin password", func(t *testing.T) {
-		// Rook removes it once every gateway runs the current pod template, which it checks
-		// every 10 seconds.
-		wait4.AssertEventually(t.Context(), t, wait4.TimeoutLong, "Rook to remove the keystone admin password from "+section, func(context.Context) error {
+		// The migration retries every 45 seconds, and the first try may come before the operator can
+		// reach the cluster.
+		wait4.AssertEventually(t.Context(), t, 2*wait4.TimeoutLong, "Rook to remove the keystone admin password from "+section, func(context.Context) error {
 			entries, err := monConfigEntries(cephInstaller, namespace)
 			if err != nil {
 				return err

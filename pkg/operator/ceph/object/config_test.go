@@ -455,7 +455,7 @@ func TestSetFlagsMonConfigStoreRejectsLineBreakInSecretValue(t *testing.T) {
 		clusterInfo: clusterInfo,
 	}
 
-	_, err = c.setFlagsMonConfigStore(&rgwConfig{
+	err = c.setFlagsMonConfigStore(&rgwConfig{
 		ResourceName: "rook-ceph-rgw-default-a",
 		Zone:         "default",
 		ZoneGroup:    "default",

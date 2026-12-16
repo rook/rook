@@ -533,10 +533,8 @@ func (r *ReconcileCephObjectStore) reconcile(request reconcile.Request) (reconci
 		return reconcile.Result{}, *cephObjectStore, errors.Wrapf(err, "failed to set final status for cephObjectStore %q", request.NamespacedName)
 	}
 
-	// The store is configured; reconcileResult requeues only for work left until its RGW pods have
-	// all been replaced.
 	log.NamedDebug(request.NamespacedName, logger, "done reconciling")
-	return reconcileResult, *cephObjectStore, nil
+	return reconcile.Result{}, *cephObjectStore, nil
 }
 
 func (r *ReconcileCephObjectStore) reconcileCreateObjectStore(cephObjectStore *cephv1.CephObjectStore, namespacedName types.NamespacedName, cfg clusterConfig) (reconcile.Result, error) {
@@ -665,7 +663,7 @@ func (r *ReconcileCephObjectStore) reconcileCreateObjectStore(cephObjectStore *c
 		}
 
 		// Create or Update store
-		storeResult, err := cfg.createOrUpdateStore(realmName, zoneGroupName, zoneName, keystoneSecret)
+		err = cfg.createOrUpdateStore(realmName, zoneGroupName, zoneName, keystoneSecret)
 		if err != nil {
 			return reconcile.Result{}, errors.Wrapf(err, "failed to create object store %q", cephObjectStore.Name)
 		}
@@ -675,7 +673,6 @@ func (r *ReconcileCephObjectStore) reconcileCreateObjectStore(cephObjectStore *c
 				return reconcile.Result{}, errors.Wrapf(err, "failed to set realm %q as default", realmName)
 			}
 		}
-		return storeResult, nil
 	}
 
 	return reconcile.Result{}, nil

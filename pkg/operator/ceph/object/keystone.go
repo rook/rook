@@ -17,7 +17,6 @@ limitations under the License.
 package object
 
 import (
-	"encoding/json"
 	"fmt"
 	"maps"
 	"path"
@@ -25,16 +24,10 @@ import (
 	"strings"
 
 	"github.com/pkg/errors"
-	cephclient "github.com/rook/rook/pkg/daemon/ceph/client"
 	cephconfig "github.com/rook/rook/pkg/operator/ceph/config"
-	"github.com/rook/rook/pkg/operator/ceph/controller"
 	"github.com/rook/rook/pkg/operator/k8sutil"
-	"github.com/rook/rook/pkg/util/exec"
-	"github.com/rook/rook/pkg/util/log"
-	appsv1 "k8s.io/api/apps/v1"
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 )
 
 // RGW reads the keystone admin password from the file named by rgw_keystone_admin_password_path
@@ -128,40 +121,6 @@ func (c *clusterConfig) gatewayKeystonePasswordFlag() (value string, set bool) {
 	return value, set
 }
 
-// rolloutComplete reports whether every pod of the deployment runs its current pod template.
-// updateDeploymentAndWait returns once any pod has a new template, so older pods may remain.
-func rolloutComplete(d *appsv1.Deployment) bool {
-	return d.Status.ObservedGeneration >= d.Generation &&
-		d.Status.UpdatedReplicas == d.Status.Replicas &&
-		d.Status.UpdatedReplicas >= ptr.Deref(d.Spec.Replicas, 1)
-}
-
-// userOwnsStoredPassword reports whether a keystone admin password the user sets is stored in the
-// mon config store under the key where Rook stored the password for the RGW entity who, so that
-// removing Rook's copy would remove the user's. Rook stores gateway.rgwConfig and
-// gateway.rgwConfigFromSecret there on every reconcile. The CephCluster's cephConfig and
-// cephConfigFromSecret for exactly that section are counted too, since the cluster's reconcile
-// would store the password there again.
-func (c *clusterConfig) userOwnsStoredPassword(who string) bool {
-	if c.gatewaySetsMonConfigOption(keystonePasswordOption) {
-		return true
-	}
-	if c.clusterSpec == nil {
-		return false
-	}
-	for key := range c.clusterSpec.CephConfig[who] {
-		if assimilatedKey(key) == keystonePasswordOption {
-			return true
-		}
-	}
-	for key := range c.clusterSpec.CephConfigFromSecret[who] {
-		if assimilatedKey(key) == keystonePasswordOption {
-			return true
-		}
-	}
-	return false
-}
-
 func (c *clusterConfig) keystonePasswordSecretName() string {
 	return fmt.Sprintf("%s-keystone-password", instanceName(c.store.Name))
 }
@@ -236,90 +195,6 @@ func (c *clusterConfig) keystonePasswordVolumeAndMount() (v1.Volume, v1.VolumeMo
 
 func keystonePasswordFilePath() string {
 	return path.Join(keystonePasswordDir, keystonePasswordKey)
-}
-
-// removeKeystonePasswordFromMonStore removes the keystone admin password that Rook stored in the
-// gateway's section of the mon config store, where MonStore.SetAll would otherwise leave it and RGW
-// would keep logging it each time it starts. The caller removes it once Rook no longer stores it.
-// A pod started from an earlier pod template, without Rook's password path flag or with an empty
-// path flag, may still read it, so the removal is deferred until every pod of the deployment runs
-// the current pod template, and deferred tells the caller to requeue. When the gateways get their
-// password path from the mon config store rather than from a flag, the removal is also deferred
-// until the gateway's section holds that path.
-//
-// The removal is skipped only when the user's own password is stored under the same key. A password
-// the user sets anywhere else is kept under another key, where Rook's copy, which it no longer
-// updates, would otherwise override it or keep being logged.
-func (c *clusterConfig) removeKeystonePasswordFromMonStore(rgwConfig *rgwConfig) (deferred bool, err error) {
-	nsName := controller.NsName(c.store.Namespace, c.store.Name)
-	who := generateCephXUser(rgwConfig.ResourceName)
-	if rgwConfig.Auth.Keystone == nil || c.userOwnsStoredPassword(who) {
-		return false, nil
-	}
-	// Checked first so that a store with nothing left to remove is never requeued on account of it.
-	stored, err := c.ownSectionOptions(who)
-	if err != nil {
-		return false, errors.Wrapf(err, "failed to check for %q in the mon configuration database", keystonePasswordOption)
-	}
-	if strings.TrimSpace(stored[keystonePasswordOption]) == "" {
-		return false, nil
-	}
-	// The caller ignores a failure to write the gateway's options, so the path may not be there.
-	if c.readsKeystonePasswordPathFromMonStore() && stored[keystonePasswordPathOption] == "" {
-		log.NamedInfo(nsName, logger, "deferring removal of %q from the mon configuration database until %q holds the %q that the object store sets", keystonePasswordOption, who, keystonePasswordPathOption)
-		return true, nil
-	}
-	d, err := c.context.Clientset.AppsV1().Deployments(c.store.Namespace).Get(c.clusterInfo.Context, rgwConfig.ResourceName, metav1.GetOptions{})
-	if err != nil {
-		return false, errors.Wrapf(err, "failed to get rgw deployment %q", rgwConfig.ResourceName)
-	}
-	if !rolloutComplete(d) {
-		log.NamedInfo(nsName, logger, "deferring removal of %q from the mon configuration database until every pod of rgw deployment %q runs the current pod template", keystonePasswordOption, d.Name)
-		return true, nil
-	}
-	if err := cephconfig.GetMonStore(c.context, c.clusterInfo).Delete(who, keystonePasswordOption); err != nil {
-		return false, errors.Wrapf(err, "failed to remove %q for %q from the mon configuration database", keystonePasswordOption, who)
-	}
-	return false, nil
-}
-
-// readsKeystonePasswordPathFromMonStore reports whether the gateways get their keystone admin
-// password path from the mon config store: when gateway.rgwConfig or gateway.rgwConfigFromSecret
-// set it, which keeps Rook's flag out, and no flag of gateway.rgwCommandFlags sets the path or the
-// password. A flag is part of the pod template, so it reaches the gateways with the rollout.
-func (c *clusterConfig) readsKeystonePasswordPathFromMonStore() bool {
-	return c.gatewaySetsMonConfigOption(keystonePasswordPathOption) &&
-		!c.gatewaySetsCommandFlag(keystonePasswordPathOption) &&
-		!c.gatewaySetsCommandFlag(keystonePasswordOption)
-}
-
-// ownSectionOptions returns the options that who's own section of the mon config store holds
-// without a mask, by name. It reads the stored entries with "config dump": "config get <who>
-// <option>" returns the value who receives, which a less specific section may provide, and "config
-// get <who>" can print an option beside the section and mask of another one.
-func (c *clusterConfig) ownSectionOptions(who string) (map[string]string, error) {
-	out, err := cephclient.NewCephCommand(c.context, c.clusterInfo, []string{"config", "dump"}).RunWithTimeout(exec.CephCommandsTimeout)
-	if err != nil {
-		// The output holds the cluster's configuration, so neither error includes it.
-		return nil, errors.Wrap(err, "failed to dump the mon configuration database")
-	}
-	type storedOption struct {
-		Section string `json:"section"`
-		Name    string `json:"name"`
-		Value   string `json:"value"`
-		Mask    string `json:"mask"`
-	}
-	var stored []storedOption
-	if json.Unmarshal(out, &stored) != nil {
-		return nil, errors.New("failed to parse the dump of the mon configuration database")
-	}
-	options := map[string]string{}
-	for _, o := range stored {
-		if o.Section == who && o.Mask == "" {
-			options[o.Name] = o.Value
-		}
-	}
-	return options, nil
 }
 
 // assimilatedKey returns the option name Ceph reads from key in a file given to assimilate-conf:

@@ -233,22 +233,20 @@ func mapKeystoneSecretToConfig(cfg map[string]string, secret *v1.Secret) (map[st
 	return cfg, nil
 }
 
-// setFlagsMonConfigStore stores the gateway's options in the mon config store. It returns the
-// options it generated, also when storing them fails, and nil when it could not generate them.
-func (c *clusterConfig) setFlagsMonConfigStore(rgwConfig *rgwConfig) (map[string]string, error) {
+func (c *clusterConfig) setFlagsMonConfigStore(rgwConfig *rgwConfig) error {
 	monStore := cephconfig.GetMonStore(c.context, c.clusterInfo)
 	who := generateCephXUser(rgwConfig.ResourceName)
 
 	configOptions, err := c.generateMonConfigOptions(rgwConfig)
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	if err := monStore.SetAll(who, configOptions); err != nil {
-		return configOptions, errors.Wrapf(err, "failed to set all RGW configs on %q", who)
+		return errors.Wrapf(err, "failed to set all RGW configs on %q", who)
 	}
 
-	return configOptions, nil
+	return nil
 }
 
 func (c *clusterConfig) generateMonConfigOptions(rgwConfig *rgwConfig) (map[string]string, error) {

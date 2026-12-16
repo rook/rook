@@ -166,12 +166,6 @@ A password path or password set anywhere else, such as through `cephConfig` or `
 `ceph config set` or in the Ceph dashboard, does not keep the flag out: the flag outranks such a path, and RGW reads
 the file it names rather than such a password. Set them in the object store gateway settings instead.
 
-Once Rook no longer stores the password and every gateway runs the current pod template, it removes the password
-from the gateways' own section, unless `rgwConfig` or `rgwConfigFromSecret`, or the CephCluster's `cephConfig` or
-`cephConfigFromSecret` for exactly that section, set it. When the gateways get the password path from `rgwConfig` or
-`rgwConfigFromSecret` and `rgwCommandFlags` set neither the path nor the password, Rook also waits until the
-gateways' section holds that path. Until then, Rook checks again every 10 seconds.
-
 When Keystone authentication is disabled, the gateways lose the flag and the mount of the password file together.
 Rook never stores the path in the mon config store, so it leaves none there.
 
@@ -180,18 +174,25 @@ Rook never stores the path in the mon config store, so it leaves none there.
 Earlier versions of Rook stored the password in the Ceph mon config store, as the
 `rgw_keystone_admin_password` option of `client.rgw.<store>.a`, from where the gateways logged it.
 The option stays there, for the gateways of the earlier pod template, until every gateway of the
-object store runs the current one, and Rook then removes it as described above. The old value remains
-in the history that `ceph config log` shows, and gateways that ran during the upgrade may keep it in
-memory until they restart, so rotate the Keystone admin password after upgrading.
+object store runs the pod template of the current Rook version. After the operator starts, Rook then
+removes it from the gateways' own section, unless `rgwConfig` or `rgwConfigFromSecret`, or the
+CephCluster's `cephConfig` or `cephConfigFromSecret` for exactly that section, set the password, or
+Rook still stores the password because the gateway settings give an empty password path. When the
+gateways get the password path from `rgwConfig` or `rgwConfigFromSecret` and `rgwCommandFlags` set
+neither the path nor the password, Rook also waits until the gateways' section holds that path. The
+old value remains in the history that `ceph config log` shows, and gateways that ran during the
+upgrade may keep it in memory until they restart, so rotate the Keystone admin password after
+upgrading.
 
 Rook does not support downgrades, but an earlier version of Rook drops the flag and the mount and
 stores the password in the mon config store again, so Keystone authentication keeps working without
 a manual step.
 
-Rook does not remove the option from an object store whose Keystone authentication is disabled
-before every gateway runs the pod template that passes the flag, including one disabled before the
-upgrade. As before, the store's other `rgw_keystone_*` options are left in place too, and may still
-enable Keystone on its gateways. Remove the password with the following command:
+Rook removes the option from each object store once. It does not remove it from an object store
+whose Keystone authentication is disabled when Rook checks the store, including one disabled before
+the upgrade, or whose settings then keep the option as described above. As before, the store's other
+`rgw_keystone_*` options are left in place too, and may still enable Keystone on its gateways.
+Remove the password with the following command:
 
 ```console
 ceph config rm client.rgw.<store>.a rgw_keystone_admin_password

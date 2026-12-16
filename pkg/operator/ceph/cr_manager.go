@@ -98,7 +98,9 @@ var AddToManagerFuncs = []func(manager.Manager, *clusterd.Context, context.Conte
 	objectaccount.Add,
 }
 
-var Migrations = []migration.Migration{}
+var Migrations = []migration.Migration{
+	object.KeystonePasswordMigration,
+}
 
 // AddToManagerOpFunc is a list of functions to add all Controllers to the Manager (entrypoint for
 // controller)
