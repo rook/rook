@@ -17,6 +17,7 @@ limitations under the License.
 package mon
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path"
@@ -1376,11 +1377,18 @@ func TestRotateMonCephxKeys(t *testing.T) {
 	}
 	cl := fake.NewClientBuilder().WithScheme(s).WithRuntimeObjects(object...).Build()
 
+	// quorum status response that can be changed by the test cases below
+	quorumStatus := func() (string, error) {
+		return clienttest.MonInQuorumResponse(), nil
+	}
 	executor := &exectest.MockExecutor{
 		MockExecuteCommandWithOutput: func(command string, args ...string) (string, error) {
 			logger.Infof("%s %v", command, args)
 			if args[0] == "auth" && args[1] == "rotate" {
 				return `[{"key":"myrotatedkey"}]`, nil
+			}
+			if args[0] == "quorum_status" {
+				return quorumStatus()
 			}
 			return "", errors.New("unknown command")
 		},
@@ -1431,6 +1439,80 @@ func TestRotateMonCephxKeys(t *testing.T) {
 	shouldRotate, err = c.RotateMonCephxKeys(cluster)
 	assert.NoError(t, err)
 	assert.False(t, shouldRotate)
+
+	// verify the rotation is deferred while a mon is out of quorum
+	cluster.Spec.Security.CephX.Daemon.KeyGeneration = 3
+	cluster.Status.Cephx.Mon.KeyGeneration = 2
+	cluster.Status.Cephx.Mon.KeyCephVersion = "19.2.3-0"
+	err = c.context.Client.Update(ctx, cluster)
+	assert.NoError(t, err)
+	c.ClusterInfo.CephVersion = cephver.CephVersion{Major: 20, Minor: 3, Extra: 999}
+	quorumStatus = func() (string, error) {
+		resp := cephclient.MonStatusResponse{Quorum: []int{0}}
+		resp.MonMap.Mons = []cephclient.MonMapEntry{
+			{Name: "a", Rank: 0, Address: "1.2.3.1"},
+			{Name: "b", Rank: 1, Address: "1.2.3.2"},
+		}
+		serialized, err := json.Marshal(resp)
+		require.NoError(t, err)
+		return string(serialized), nil
+	}
+	shouldRotate, err = c.RotateMonCephxKeys(cluster)
+	assert.Error(t, err)
+	assert.False(t, shouldRotate)
+	assert.True(t, errors.Is(err, errMonsNotInQuorum))
+	// the key in the secret must not have been rotated
+	secret, err = c.context.Clientset.CoreV1().Secrets(namespace).Get(ctx, AppName, metav1.GetOptions{})
+	assert.NoError(t, err)
+	assert.Equal(t, "myrotatedkey", string(secret.Data[opcontroller.MonSecretNameKey]))
+}
+
+func TestAllMonsInQuorum(t *testing.T) {
+	// build a quorum status response with two mons, where only the ranks in quorumRanks are
+	// in quorum
+	monStatusResponse := func(quorumRanks []int) string {
+		resp := cephclient.MonStatusResponse{Quorum: quorumRanks}
+		resp.MonMap.Mons = []cephclient.MonMapEntry{
+			{Name: "a", Rank: 0, Address: "1.2.3.1"},
+			{Name: "b", Rank: 1, Address: "1.2.3.2"},
+		}
+		serialized, err := json.Marshal(resp)
+		require.NoError(t, err)
+		return string(serialized)
+	}
+	newContext := func(quorumStatus func() (string, error)) *clusterd.Context {
+		executor := &exectest.MockExecutor{
+			MockExecuteCommandWithOutput: func(command string, args ...string) (string, error) {
+				if args[0] == "quorum_status" {
+					return quorumStatus()
+				}
+				return "", errors.New("unknown command")
+			},
+		}
+		return &clusterd.Context{Clientset: test.New(t, 1), Executor: executor}
+	}
+	clusterInfo := clienttest.CreateTestClusterInfo(2)
+
+	// when all the mons are in quorum there is no error
+	err := allMonsInQuorum(newContext(func() (string, error) {
+		return monStatusResponse([]int{0, 1}), nil
+	}), clusterInfo)
+	assert.NoError(t, err)
+
+	// an error wrapping errMonsNotInQuorum is returned when a mon is out of quorum
+	err = allMonsInQuorum(newContext(func() (string, error) {
+		return monStatusResponse([]int{0}), nil
+	}), clusterInfo)
+	assert.Error(t, err)
+	assert.True(t, errors.Is(err, errMonsNotInQuorum))
+	assert.Contains(t, err.Error(), "[b]")
+
+	// an error wrapping errMonsNotInQuorum is returned when the quorum status cannot be queried
+	err = allMonsInQuorum(newContext(func() (string, error) {
+		return "", errors.New("mock quorum status failure")
+	}), clusterInfo)
+	assert.Error(t, err)
+	assert.True(t, errors.Is(err, errMonsNotInQuorum))
 }
 
 func newFloatingMonTestCluster(t *testing.T, namespace string) *Cluster {

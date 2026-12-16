@@ -15,17 +15,17 @@ metadata:
 spec:
   dataDirHostPath: /var/lib/rook
   cephVersion:
-    image: quay.io/ceph/ceph:v20
+    image: quay.io/ceph/ceph:v19.2.0
     allowUnsupported: true
   security:
     cephx:
       csi:
         keyType: aes # required when Kubernetes nodes don't run Linux kernel 7.0+
   mon:
-    count: 1
+    count: 5
     allowMultiplePerNode: true
   # test environments can skip ok-to-stop checks during upgrades
-  skipUpgradeChecks: true
+  skipUpgradeChecks: false
   mgr:
     count: 1
     allowMultiplePerNode: true

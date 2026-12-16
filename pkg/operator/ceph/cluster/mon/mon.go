@@ -1888,6 +1888,34 @@ func monFoundInQuorum(name string, monQuorumStatusResp cephclient.MonStatusRespo
 	return slices.Contains(monQuorumStatusResp.Quorum, monMapEntry.Rank)
 }
 
+// errMonsNotInQuorum is the base error for conditions where an operation that could impact the
+// health of the monitor quorum must wait because not all the monitors are in quorum. Callers that
+// need to react to this condition can test for it with errors.Is().
+var errMonsNotInQuorum = errors.New("not all ceph monitors are in quorum")
+
+// allMonsInQuorum returns nil if every monitor in the mon map is in quorum. If a monitor is out
+// of quorum, or if the quorum status cannot be retrieved to confirm that the quorum is healthy,
+// an error wrapping errMonsNotInQuorum is returned.
+func allMonsInQuorum(context *clusterd.Context, clusterInfo *cephclient.ClusterInfo) error {
+	quorumStatus, err := cephclient.GetMonQuorumStatus(context, clusterInfo)
+	if err != nil {
+		// if the quorum status cannot be queried, the safety of proceeding is unknown
+		return errors.Wrap(errMonsNotInQuorum, err.Error())
+	}
+
+	var monsOutOfQuorum []string
+	for _, mon := range quorumStatus.MonMap.Mons {
+		if !monInQuorum(mon, quorumStatus.Quorum) {
+			monsOutOfQuorum = append(monsOutOfQuorum, mon.Name)
+		}
+	}
+	if len(monsOutOfQuorum) > 0 {
+		return errors.Wrapf(errMonsNotInQuorum, "mons %v are not in quorum", monsOutOfQuorum)
+	}
+
+	return nil
+}
+
 func requiredDuringScheduling(spec *cephv1.ClusterSpec) bool {
 	return spec.Network.IsHost() || !spec.Mon.AllowMultiplePerNode
 }
@@ -1923,6 +1951,16 @@ func (c *Cluster) RotateMonCephxKeys(clusterObj *cephv1.CephCluster) (bool, erro
 	if !cephclient.Aes256kKeysSupported(c.ClusterInfo.CephVersion) { // mon key rotation requires aes256k support
 		log.NamespacedDebug(c.Namespace, logger, "cephx key rotation for mons in namespace %q is indicated, but ceph version %#v does not support mon key rotation", c.Namespace, c.ClusterInfo.CephVersion)
 		return false, nil
+	}
+
+	// The mon key is shared by all the mon daemons, and rotating it invalidates the key the
+	// running mons are using. Only rotate while all the mons are in quorum: if a mon is out of
+	// quorum, the rotated key would prevent it from rejoining, and restarting the remaining mons
+	// so they pick up the new key could cause the quorum to be lost. Returning an error here
+	// requeues the reconcile so the rotation is retried once the quorum is healthy again.
+	if err := allMonsInQuorum(c.context, c.ClusterInfo); err != nil {
+		// TODO: if skipUpgradeChecks, don't error out here // need to keep skip==true for testing for now
+		return false, errors.Wrapf(err, "not rotating the cephx keys for mon daemons in the namespace %q", c.ClusterInfo.Namespace)
 	}
 
 	log.NamespacedInfo(c.Namespace, logger, "cephx keys for mon daemons in the namespace %q will be rotated", c.ClusterInfo.Namespace)
