@@ -15,7 +15,7 @@ metadata:
 spec:
   dataDirHostPath: /var/lib/rook
   cephVersion:
-    image: quay.io/ceph/ceph:v20
+    image: quay.io/ceph/ceph:v21
     allowUnsupported: true
   security:
     cephx:
