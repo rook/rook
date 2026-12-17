@@ -48,6 +48,19 @@ func (c *ClusterSpec) IsStretchCluster() bool {
 	return c.Mon.StretchCluster != nil && len(c.Mon.StretchCluster.Zones) > 0
 }
 
+// IsValidDataZone returns true if the given zone name matches a non-arbiter zone in the stretch cluster
+func (c *ClusterSpec) IsValidDataZone(zone string) bool {
+	if !c.IsStretchCluster() {
+		return false
+	}
+	for _, z := range c.Mon.StretchCluster.Zones {
+		if z.Name == zone && !z.Arbiter {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *ClusterSpec) ZonesRequired() bool {
 	return c.IsStretchCluster() || len(c.Mon.Zones) > 0
 }

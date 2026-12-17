@@ -209,9 +209,21 @@ func CreatePoolWithPGs(context *clusterd.Context, clusterInfo *ClusterInfo, clus
 		return errors.Errorf("pool %q type is not defined as replicated or erasure coded", pool.Name)
 	}
 
+	// For zone-local EC pools in a stretch cluster, set the crush root to the zone
+	ecPoolSpec := pool.PoolSpec
+	if clusterSpec.IsStretchCluster() && pool.IsZoneLocal() {
+		ecPoolSpec.CrushRoot = pool.Zone
+		if ecPoolSpec.FailureDomain == "" {
+			ecPoolSpec.FailureDomain = clusterSpec.Mon.StretchCluster.SubFailureDomain
+			if ecPoolSpec.FailureDomain == "" {
+				ecPoolSpec.FailureDomain = cephv1.DefaultFailureDomain
+			}
+		}
+	}
+
 	// create a new erasure code profile for the new pool
 	ecProfileName := GetErasureCodeProfileForPool(pool.Name)
-	if err := CreateErasureCodeProfile(context, clusterInfo, ecProfileName, pool.PoolSpec); err != nil {
+	if err := CreateErasureCodeProfile(context, clusterInfo, ecProfileName, ecPoolSpec); err != nil {
 		return errors.Wrapf(err, "failed to create erasure code profile for pool %q", pool.Name)
 	}
 
@@ -219,6 +231,7 @@ func CreatePoolWithPGs(context *clusterd.Context, clusterInfo *ClusterInfo, clus
 	return createECPoolForApp(
 		context,
 		clusterInfo,
+		clusterSpec,
 		ecProfileName,
 		*pool,
 		pgCount,
@@ -421,8 +434,11 @@ func GetErasureCodeProfileForPool(baseName string) string {
 	return fmt.Sprintf("%s_ecprofile", baseName)
 }
 
-func createECPoolForApp(context *clusterd.Context, clusterInfo *ClusterInfo, ecProfileName string, pool cephv1.NamedPoolSpec, pgCount string, enableECOverwrite bool) error {
+func createECPoolForApp(context *clusterd.Context, clusterInfo *ClusterInfo, clusterSpec *cephv1.ClusterSpec, ecProfileName string, pool cephv1.NamedPoolSpec, pgCount string, enableECOverwrite bool) error {
 	args := []string{"osd", "pool", "create", pool.Name, pgCount, "erasure", ecProfileName}
+	if clusterSpec.IsStretchCluster() && pool.IsZoneLocal() {
+		args = append(args, "--num_zones", "1")
+	}
 	output, err := NewCephCommand(context, clusterInfo, args).Run()
 	if err != nil {
 		return errors.Wrapf(err, "failed to create EC pool %s. %s", pool.Name, string(output))
@@ -461,7 +477,25 @@ func createReplicatedPoolForApp(context *clusterd.Context, clusterInfo *ClusterI
 		poolExists = true
 	}
 
-	if clusterSpec.IsStretchCluster() {
+	if clusterSpec.IsStretchCluster() && pool.IsZoneLocal() {
+		// Zone-local pool in a stretch cluster: create a CRUSH rule rooted at the zone bucket.
+		// This restricts data placement to OSDs within the specified zone,
+		// allowing replica sizes other than 4 and EC pools.
+		zoneLocalPool := pool
+		zoneLocalPool.CrushRoot = pool.Zone
+		if zoneLocalPool.FailureDomain == "" {
+			zoneLocalPool.FailureDomain = clusterSpec.Mon.StretchCluster.SubFailureDomain
+			if zoneLocalPool.FailureDomain == "" {
+				zoneLocalPool.FailureDomain = cephv1.DefaultFailureDomain
+			}
+		}
+		checkFailureDomain = true
+		if !poolExists {
+			if err := createReplicationCrushRule(context, clusterInfo, clusterSpec, crushRuleName, zoneLocalPool); err != nil {
+				return errors.Wrapf(err, "failed to create zone-local crush rule %q", crushRuleName)
+			}
+		}
+	} else if clusterSpec.IsStretchCluster() {
 		// A stretch cluster enforces using the same crush rule for all pools.
 		// The stretch cluster rule is created initially by the operator when the stretch cluster is configured
 		// so there is no need to create a new crush rule for the pools here.
@@ -496,6 +530,9 @@ func createReplicatedPoolForApp(context *clusterd.Context, clusterInfo *ClusterI
 		// Create the pool since it doesn't exist yet
 		// If there was some error other than ENOENT (not exists), go ahead and ensure the pool is created anyway
 		args := []string{"osd", "pool", "create", pool.Name, pgCount, "replicated", crushRuleName, "--size", strconv.FormatUint(uint64(pool.Replicated.Size), 10)}
+		if clusterSpec.IsStretchCluster() && pool.IsZoneLocal() {
+			args = append(args, "--num_zones", "1")
+		}
 		if strings.HasPrefix(pool.Name, ".") {
 			args = append(args, "--yes-i-really-mean-it")
 		}
@@ -505,9 +542,15 @@ func createReplicatedPoolForApp(context *clusterd.Context, clusterInfo *ClusterI
 		}
 	} else {
 		// If the pool is type replicated, set the size for the pool if it changed
-		if !clusterSpec.IsStretchCluster() && pool.IsReplicated() && poolDetails.Size != pool.Replicated.Size {
+		// Zone-local pools in stretch clusters are allowed to change size
+		if (!clusterSpec.IsStretchCluster() || pool.IsZoneLocal()) && pool.IsReplicated() && poolDetails.Size != pool.Replicated.Size {
 			logger.Infof("pool size is changed from %d to %d", poolDetails.Size, pool.Replicated.Size)
-			if err := SetPoolReplicatedSizeProperty(context, clusterInfo, pool.Name, strconv.FormatUint(uint64(pool.Replicated.Size), 10)); err != nil {
+			if clusterSpec.IsStretchCluster() && pool.IsZoneLocal() {
+				// Ceph vampire (v22+) requires 'replica' instead of 'size' for stretch pools
+				if err := SetPoolProperty(context, clusterInfo, pool.Name, "replica", strconv.FormatUint(uint64(pool.Replicated.Size), 10)); err != nil {
+					return errors.Wrapf(err, "failed to set replica property to zone-local pool %q to %d", pool.Name, pool.Replicated.Size)
+				}
+			} else if err := SetPoolReplicatedSizeProperty(context, clusterInfo, pool.Name, strconv.FormatUint(uint64(pool.Replicated.Size), 10)); err != nil {
 				return errors.Wrapf(err, "failed to set size property to replicated pool %q to %d", pool.Name, pool.Replicated.Size)
 			}
 		}
@@ -540,7 +583,7 @@ func updatePoolCrushRuleLocked(context *clusterd.Context, clusterInfo *ClusterIn
 		logger.Debugf("Skipping crush rule update for pool %q: EnableCrushUpdates is disabled", pool.Name)
 		return nil
 	}
-	if clusterSpec.IsStretchCluster() {
+	if clusterSpec.IsStretchCluster() && !pool.IsZoneLocal() {
 		logger.Debugf("skipping crush rule update for pool %q in a stretch cluster", pool.Name)
 		return nil
 	}
