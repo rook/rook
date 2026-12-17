@@ -6,11 +6,17 @@ on:
   # default role check runs it automatically only for actors with write access.
   pull_request_target:
     types: [opened, synchronize, reopened]
+    # gh-aw admits only same-repository PRs by default, and rook's maintainers
+    # open theirs from forks.
+    forks: "*"
   # A maintainer comments /review to review anyone else's pull request.
   slash_command:
     name: review
     events: [pull_request_comment]
   status-comment: false
+features:
+  # Strict mode refuses forks: "*" without this flag.
+  dangerously-allow-pull-request-target-forks-all: true
 # One review at a time per pull request: a push by a member or a member's /review
 # cancels the review in progress, so automatic and /review runs never post over
 # each other. Every other event (an ordinary comment, an outsider's push or
@@ -56,9 +62,10 @@ tools:
     min-integrity: none
   bash: [":*"]
 safe-outputs:
+  # rook does not take issues from bots; a failed run stays a red job.
   threat-detection:
     runs-on: ubuntu-22.04
-  # rook does not take issues from bots; a failed run stays a red job.
+    report-as-issue: false
   report-failure-as-issue: false
   report-failed-jobs: false
   report-missing-tool: false
@@ -69,7 +76,7 @@ safe-outputs:
     # One call per inline finding. Typed fields rather than a JSON string, which
     # gh-aw's input sanitizer could corrupt; post-review collects the calls, so
     # this job only registers the tool. (A safe-outputs script would need no job,
-    # but gh-aw v1.0.1 fails its handler job when scripts are the only handlers.)
+    # but gh-aw v1.0.1 failed its handler job when scripts were the only handlers.)
     inline-finding:
       # gh-aw keeps only the first call of a tool per run unless max is set.
       max: 100
@@ -134,7 +141,7 @@ safe-outputs:
       # and gh-aw's own with `gh aw update`, then recompile.
       steps:
         - name: Install gh-aw runtime helpers
-          uses: github/gh-aw-actions/setup@221ba4f4319de6b8e809d1a15528b3ae6a818aa5 # v1.0.1
+          uses: github/gh-aw-actions/setup@77d9990c6365a3aec005be071518ac236abafce5 # v1.4.8
           with:
             destination: ${{ runner.temp }}/gh-aw/actions
             job-name: ${{ github.job }}
@@ -254,9 +261,11 @@ jobs:
   # agent must review this commit, and every status this run sets goes on it.
   pin-head:
     needs: activation
-    # The agent's own condition: when the daily AI credit cap skips the agent,
-    # nothing would resolve a pending status.
-    if: needs.activation.outputs.daily_ai_credits_exceeded != 'true'
+    # The agent's own condition: when the daily AI credit guardrail skips the
+    # agent, nothing would resolve a pending status.
+    if: >-
+      needs.activation.outputs.daily_ai_credits_exceeded != 'true'
+      && needs.activation.outputs.daily_ai_credits_guardrail_status != 'quota_blocked'
     runs-on: ubuntu-22.04
     permissions:
       pull-requests: read
@@ -284,8 +293,8 @@ jobs:
   # detection blocked its output. The error goes on the commit pin-head pinned,
   # found by its pending status for this run. A run in which no review ran sets no
   # status at all (an ordinary comment, a push by an actor without write access,
-  # a failed activation, the daily AI credit cap), so rook-review/security never
-  # reads as passing for a commit no review passed.
+  # a failed activation, the daily AI credit guardrail), so rook-review/security
+  # never reads as passing for a commit no review passed.
   # detection-gate: status-only lets this job report output that threat detection
   # blocked, and in exchange forbids reading pin-head's outputs; hence the scan for
   # pin-head's status marker instead.
