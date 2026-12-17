@@ -32,6 +32,10 @@ func (p *PoolSpec) IsHybridStoragePool() bool {
 	return p.Replicated.HybridStorage != nil
 }
 
+func (p *PoolSpec) IsZoneLocal() bool {
+	return p.Zone != ""
+}
+
 // ValidateCephBlockPool validates specifically a CephBlockPool's spec (not just any NamedPoolSpec)
 func ValidateCephBlockPool(p *CephBlockPool) error {
 	if p.Spec.Name == ".rgw.root" || p.Spec.Name == ".mgr" || p.Spec.Name == ".nfs" {

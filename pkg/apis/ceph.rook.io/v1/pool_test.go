@@ -66,6 +66,35 @@ func TestValidateCephBlockPoolBuiltInPool(t *testing.T) {
 	assert.EqualError(t, err, `invalid CephBlockPool spec: ceph built-in pool ".mgr" cannot be erasure coded`)
 }
 
+func TestIsZoneLocal(t *testing.T) {
+	p := &PoolSpec{}
+	assert.False(t, p.IsZoneLocal())
+
+	p.Zone = "zone-b"
+	assert.True(t, p.IsZoneLocal())
+}
+
+func TestIsValidDataZone(t *testing.T) {
+	nonStretch := &ClusterSpec{}
+	assert.False(t, nonStretch.IsValidDataZone("zone-b"))
+
+	stretch := &ClusterSpec{
+		Mon: MonSpec{
+			StretchCluster: &StretchClusterSpec{
+				Zones: []MonZoneSpec{
+					{Name: "zone-b", Arbiter: false},
+					{Name: "zone-c", Arbiter: false},
+					{Name: "zone-a", Arbiter: true},
+				},
+			},
+		},
+	}
+	assert.True(t, stretch.IsValidDataZone("zone-b"))
+	assert.True(t, stretch.IsValidDataZone("zone-c"))
+	assert.False(t, stretch.IsValidDataZone("zone-a"), "arbiter zone should not be valid")
+	assert.False(t, stretch.IsValidDataZone("nonexistent"))
+}
+
 func TestMirroringSpec_SnapshotSchedulesEnabled(t *testing.T) {
 	type fields struct {
 		Enabled           bool

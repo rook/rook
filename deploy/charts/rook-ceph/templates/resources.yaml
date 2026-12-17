@@ -667,6 +667,16 @@ spec:
                       type: object
                   type: object
                   x-kubernetes-preserve-unknown-fields: true
+                zone:
+                  description: |-
+                    Zone specifies that this pool is local to the given zone in a stretch cluster.
+                    A zone-local pool stores data only within the specified zone, allowing replica sizes
+                    other than 4 (e.g., 1, 2, 3) and erasure coded pools.
+                    The zone name must match one of the non-arbiter zones defined in the stretch cluster spec.
+                    This field is only valid when the cluster is configured as a stretch cluster.
+                  maxLength: 253
+                  minLength: 1
+                  type: string
               type: object
             status:
               description: CephBlockPoolStatus represents the mirroring status of Ceph Storage Pool
@@ -8521,6 +8531,16 @@ spec:
                             type: object
                         type: object
                         x-kubernetes-preserve-unknown-fields: true
+                      zone:
+                        description: |-
+                          Zone specifies that this pool is local to the given zone in a stretch cluster.
+                          A zone-local pool stores data only within the specified zone, allowing replica sizes
+                          other than 4 (e.g., 1, 2, 3) and erasure coded pools.
+                          The zone name must match one of the non-arbiter zones defined in the stretch cluster spec.
+                          This field is only valid when the cluster is configured as a stretch cluster.
+                        maxLength: 253
+                        minLength: 1
+                        type: string
                     type: object
                   nullable: true
                   type: array
@@ -8766,6 +8786,16 @@ spec:
                           type: object
                       type: object
                       x-kubernetes-preserve-unknown-fields: true
+                    zone:
+                      description: |-
+                        Zone specifies that this pool is local to the given zone in a stretch cluster.
+                        A zone-local pool stores data only within the specified zone, allowing replica sizes
+                        other than 4 (e.g., 1, 2, 3) and erasure coded pools.
+                        The zone name must match one of the non-arbiter zones defined in the stretch cluster spec.
+                        This field is only valid when the cluster is configured as a stretch cluster.
+                      maxLength: 253
+                      minLength: 1
+                      type: string
                   type: object
                 metadataServer:
                   description: The mds pod info
@@ -14113,6 +14143,16 @@ spec:
                           type: object
                       type: object
                       x-kubernetes-preserve-unknown-fields: true
+                    zone:
+                      description: |-
+                        Zone specifies that this pool is local to the given zone in a stretch cluster.
+                        A zone-local pool stores data only within the specified zone, allowing replica sizes
+                        other than 4 (e.g., 1, 2, 3) and erasure coded pools.
+                        The zone name must match one of the non-arbiter zones defined in the stretch cluster spec.
+                        This field is only valid when the cluster is configured as a stretch cluster.
+                      maxLength: 253
+                      minLength: 1
+                      type: string
                   type: object
                 defaultRealm:
                   description: |-
@@ -15883,6 +15923,16 @@ spec:
                           type: object
                       type: object
                       x-kubernetes-preserve-unknown-fields: true
+                    zone:
+                      description: |-
+                        Zone specifies that this pool is local to the given zone in a stretch cluster.
+                        A zone-local pool stores data only within the specified zone, allowing replica sizes
+                        other than 4 (e.g., 1, 2, 3) and erasure coded pools.
+                        The zone name must match one of the non-arbiter zones defined in the stretch cluster spec.
+                        This field is only valid when the cluster is configured as a stretch cluster.
+                      maxLength: 253
+                      minLength: 1
+                      type: string
                   type: object
                 preservePoolsOnDelete:
                   description: Preserve pools on object store deletion
@@ -17131,6 +17181,16 @@ spec:
                           type: object
                       type: object
                       x-kubernetes-preserve-unknown-fields: true
+                    zone:
+                      description: |-
+                        Zone specifies that this pool is local to the given zone in a stretch cluster.
+                        A zone-local pool stores data only within the specified zone, allowing replica sizes
+                        other than 4 (e.g., 1, 2, 3) and erasure coded pools.
+                        The zone name must match one of the non-arbiter zones defined in the stretch cluster spec.
+                        This field is only valid when the cluster is configured as a stretch cluster.
+                      maxLength: 253
+                      minLength: 1
+                      type: string
                   type: object
                 metadataPool:
                   description: The metadata pool settings
@@ -17371,6 +17431,16 @@ spec:
                           type: object
                       type: object
                       x-kubernetes-preserve-unknown-fields: true
+                    zone:
+                      description: |-
+                        Zone specifies that this pool is local to the given zone in a stretch cluster.
+                        A zone-local pool stores data only within the specified zone, allowing replica sizes
+                        other than 4 (e.g., 1, 2, 3) and erasure coded pools.
+                        The zone name must match one of the non-arbiter zones defined in the stretch cluster spec.
+                        This field is only valid when the cluster is configured as a stretch cluster.
+                      maxLength: 253
+                      minLength: 1
+                      type: string
                   type: object
                 preservePoolsOnDelete:
                   default: true
