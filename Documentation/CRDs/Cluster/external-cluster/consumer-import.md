@@ -57,8 +57,12 @@ kubectl create -f operator.yaml -f common-external.yaml -f cluster-external.yaml
 4. Run the import script.
 
     !!! note
-        If your Rook cluster nodes are running a kernel earlier than or equivalent to 5.4, remove
-        `fast-diff, object-map, deep-flatten,exclusive-lock` from the `imageFeatures` line.
+        The import script sets `imageFeatures` to `layering` by default. Keep
+        this default for kernels earlier than 5.4. To enable the additional RBD
+        features on kernel 5.4 or later, run
+        `export ROOK_RBD_FEATURES=layering,fast-diff,object-map,deep-flatten,exclusive-lock`
+        in the same shell before running the import script. The script uses
+        this setting only when creating an RBD StorageClass.
 
     ```console
     bash import-external-cluster.sh
