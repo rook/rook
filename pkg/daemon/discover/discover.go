@@ -241,29 +241,21 @@ func ignoreDevice(dev sys.LocalDisk) bool {
 	return strings.Contains(strings.ToUpper(dev.DevLinks), "USB")
 }
 
-func checkMatchingDevice(checkDev sys.LocalDisk, devices []sys.LocalDisk) *sys.LocalDisk {
-	for i, dev := range devices {
-		if ignoreDevice(dev) {
-			continue
-		}
-		// check if devices should be considered the same. the uuid can be
-		// unstable, so we also use the reported serial and device name, which
-		// appear to be more stable.
-		if checkDev.UUID != "" && dev.UUID != "" && checkDev.UUID == dev.UUID {
-			return &devices[i]
-		}
-
-		// on virt-io devices in libvirt, the serial is reported as an empty
-		// string, so also account for that.
-		if checkDev.Serial == dev.Serial && checkDev.Serial != "" {
-			return &devices[i]
-		}
-
-		if checkDev.Name == dev.Name {
-			return &devices[i]
-		}
+func devicesMatch(checkDev, dev sys.LocalDisk) bool {
+	// check if devices should be considered the same. the uuid can be
+	// unstable, so we also use the reported serial and device name, which
+	// appear to be more stable.
+	if checkDev.UUID != "" && dev.UUID != "" && checkDev.UUID == dev.UUID {
+		return true
 	}
-	return nil
+
+	// on virt-io devices in libvirt, the serial is reported as an empty
+	// string, so also account for that.
+	if checkDev.Serial == dev.Serial && checkDev.Serial != "" {
+		return true
+	}
+
+	return checkDev.Name == dev.Name
 }
 
 // note that the idea of equality here may not be intuitive. equality of device
@@ -272,39 +264,76 @@ func checkMatchingDevice(checkDev sys.LocalDisk, devices []sys.LocalDisk) *sys.L
 // daemons. for example, if a device appears to have been wiped vs a device
 // appears to now be in use.
 func checkDeviceListsEqual(oldDevs, newDevs []sys.LocalDisk) bool {
-	for _, oldDev := range oldDevs {
-		if ignoreDevice(oldDev) {
-			continue
+	oldFiltered := make([]sys.LocalDisk, 0, len(oldDevs))
+	for _, dev := range oldDevs {
+		if !ignoreDevice(dev) {
+			oldFiltered = append(oldFiltered, dev)
 		}
-		match := checkMatchingDevice(oldDev, newDevs)
-		if match == nil {
-			// device has been removed
-			return false
+	}
+	newFiltered := make([]sys.LocalDisk, 0, len(newDevs))
+	for _, dev := range newDevs {
+		if !ignoreDevice(dev) {
+			newFiltered = append(newFiltered, dev)
 		}
-		if oldDev.Empty != match.Empty {
-			// device changed between empty and in-use (either direction)
-			// from empty to in-use triggers discovery for the osd replacement flow
-			return false
+	}
+
+	if len(oldFiltered) != len(newFiltered) {
+		// a device has been added or removed
+		return false
+	}
+	if len(oldFiltered) == 0 {
+		return true
+	}
+
+	// Duplicate UUIDs, serials, or names can make a device match multiple
+	// entries, so require a one-to-one pairing that satisfies all state checks.
+	edges := make([][]int, len(oldFiltered))
+	for i, oldDev := range oldFiltered {
+		for j, newDev := range newFiltered {
+			if !devicesMatch(oldDev, newDev) {
+				continue
+			}
+			if oldDev.Empty != newDev.Empty {
+				// device changed between empty and in-use (either direction)
+				// from empty to in-use triggers discovery for the osd replacement flow
+				continue
+			}
+			if oldDev.Partitions != nil && newDev.Partitions == nil {
+				continue
+			}
+			if string(oldDev.CephVolumeData) == "" && string(newDev.CephVolumeData) != "" {
+				// ceph volume inventory data was not enabled before
+				continue
+			}
+			edges[i] = append(edges[i], j)
 		}
-		if oldDev.Partitions != nil && match.Partitions == nil {
-			return false
-		}
-		if string(oldDev.CephVolumeData) == "" && string(match.CephVolumeData) != "" {
-			// ceph volume inventory data was not enabled before
+		if len(edges[i]) == 0 {
 			return false
 		}
 	}
 
-	for _, newDev := range newDevs {
-		if ignoreDevice(newDev) {
-			continue
+	matchNew := make([]int, len(newFiltered))
+	for i := range matchNew {
+		matchNew[i] = -1
+	}
+	var augment func(oldIdx int, seen []bool) bool
+	augment = func(oldIdx int, seen []bool) bool {
+		for _, newIdx := range edges[oldIdx] {
+			if seen[newIdx] {
+				continue
+			}
+			seen[newIdx] = true
+			if matchNew[newIdx] == -1 || augment(matchNew[newIdx], seen) {
+				matchNew[newIdx] = oldIdx
+				return true
+			}
 		}
-		match := checkMatchingDevice(newDev, oldDevs)
-		if match == nil {
-			// device has been added
+		return false
+	}
+	for i := range oldFiltered {
+		if !augment(i, make([]bool, len(newFiltered))) {
 			return false
 		}
-		// the matching case is handled in the previous join
 	}
 
 	return true

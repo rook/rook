@@ -406,6 +406,78 @@ func TestDeviceListsEqual(t *testing.T) {
 			},
 		},
 	))
+
+	// duplicate matching keys must still compare a list equal to itself
+	duplicateSerialDevs := []sys.LocalDisk{
+		{
+			Name:   "sda",
+			Serial: "dup",
+			Empty:  false,
+		},
+		{
+			Name:   "sdb",
+			Serial: "dup",
+			Empty:  true,
+		},
+	}
+	assert.True(t, checkDeviceListsEqual(duplicateSerialDevs, duplicateSerialDevs))
+
+	// duplicate matching keys must pair one-to-one regardless of ordering
+	assert.True(t, checkDeviceListsEqual(
+		duplicateSerialDevs,
+		[]sys.LocalDisk{
+			duplicateSerialDevs[1],
+			duplicateSerialDevs[0],
+		},
+	))
+
+	// a state change on one of multiple devices sharing a key is detected
+	assert.False(t, checkDeviceListsEqual(
+		[]sys.LocalDisk{
+			{
+				Name:   "sda",
+				Serial: "dup",
+				Empty:  false,
+			},
+			{
+				Name:   "sdb",
+				Serial: "dup",
+				Empty:  false,
+			},
+		},
+		[]sys.LocalDisk{
+			{
+				Name:   "sda",
+				Serial: "dup",
+				Empty:  false,
+			},
+			{
+				Name:   "sdb",
+				Serial: "dup",
+				Empty:  true,
+			},
+		},
+	))
+
+	// duplicate entries cannot satisfy a missing device through re-matching
+	assert.False(t, checkDeviceListsEqual(
+		[]sys.LocalDisk{
+			{
+				Name:   "sda",
+				Serial: "dup",
+			},
+			{
+				Name:   "sda",
+				Serial: "dup",
+			},
+		},
+		[]sys.LocalDisk{
+			{
+				Name:   "sda",
+				Serial: "dup",
+			},
+		},
+	))
 }
 
 func TestGetCephVolumeInventory(t *testing.T) {
