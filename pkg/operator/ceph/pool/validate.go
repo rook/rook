@@ -65,13 +65,21 @@ func ValidatePoolSpec(context *clusterd.Context, clusterInfo *cephclient.Cluster
 
 	// validate pools for stretch clusters
 	if clusterSpec.IsStretchCluster() {
-		if p.IsReplicated() {
-			if p.Replicated.Size != 4 {
-				return errors.New("pools in a stretch cluster must have replication size 4")
+		if p.IsZoneLocal() {
+			// Zone-local pools are exempt from stretch cluster size/EC restrictions.
+			// Validate that the zone is a valid non-arbiter data zone.
+			if !clusterSpec.IsValidDataZone(p.Zone) {
+				return errors.Errorf("zone %q is not a valid non-arbiter data zone in the stretch cluster", p.Zone)
 			}
-		}
-		if p.IsErasureCoded() {
-			return errors.New("erasure coded pools are not supported in stretch clusters")
+		} else {
+			if p.IsReplicated() {
+				if p.Replicated.Size != 4 {
+					return errors.New("pools in a stretch cluster must have replication size 4")
+				}
+			}
+			if p.IsErasureCoded() {
+				return errors.New("erasure coded pools are not supported in stretch clusters")
+			}
 		}
 	}
 

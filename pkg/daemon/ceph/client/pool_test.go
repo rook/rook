@@ -94,7 +94,7 @@ func testCreateECPool(t *testing.T, overwrite bool, compressionMode string) {
 		return "", errors.Errorf("unexpected ceph command %q", args)
 	}
 
-	err := createECPoolForApp(context, AdminTestClusterInfo("mycluster"), "mypoolprofile", p, "0", overwrite)
+	err := createECPoolForApp(context, AdminTestClusterInfo("mycluster"), &cephv1.ClusterSpec{}, "mypoolprofile", p, "0", overwrite)
 	assert.Nil(t, err)
 	if compressionMode != "" {
 		assert.True(t, compressionModeCreated)
