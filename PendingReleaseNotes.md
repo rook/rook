@@ -31,3 +31,5 @@ Notes for the v1.22.0 release, including breaking changes and new features.
 - Pool creation now sets explicit initial PG counts: data pools at 32 PGs, CephFS metadata pools at 16 PGs,
   and special metadata pools (.mgr, .nfs, .nvmeof) start from 0 (Ceph's default) since they don't require many PGs.
   This prevents pools from getting stuck at 1 PG when the autoscaler is blocked.
+- `CephObjectStoreUser` gained `spec.tenant`, which places the RGW user in a tenant so its bucket names do not collide
+  with buckets in other tenants. It is immutable after creation and cannot be combined with `accountRef`.
