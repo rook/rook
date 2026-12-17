@@ -2,32 +2,71 @@
 description: Run the rook-maintainer rook-code-review skill on pull requests
 on:
   # Fork PRs get a read-only token and no secrets under pull_request, so the review
-  # runs in the base repository's context and reads the PR only as data. The
-  # default role check runs it automatically only for actors with write access.
+  # runs in the base repository's context and reads the PR only as data. Every
+  # author's pull request is reviewed automatically once it is ready for review,
+  # except dependabot's and mergify's (the if: below).
   pull_request_target:
-    types: [opened, synchronize, reopened]
-    # gh-aw admits only same-repository PRs by default, and rook's maintainers
-    # open theirs from forks.
+    types: [opened, synchronize, reopened, ready_for_review]
+    # gh-aw admits only same-repository PRs by default, and most contributors,
+    # rook's maintainers included, open theirs from forks.
     forks: "*"
-  # A maintainer comments /review to review anyone else's pull request.
+  # A maintainer comments /review to review any pull request on demand, drafts and
+  # dependabot's and mergify's included.
   slash_command:
     name: review
     events: [pull_request_comment]
   status-comment: false
+  # gh-aw's role check covers every trigger at once, so it admits everyone, and
+  # review_gate holds /review to write access instead. Like that check, it denies a
+  # comment whose author is not the actor, as when a bot command or an edit makes
+  # someone else the actor.
+  roles: all
+  steps:
+    - name: Require write access for /review
+      id: review_gate
+      if: github.event_name == 'issue_comment'
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      with:
+        script: |
+          if (context.payload.comment?.user?.login !== context.actor) {
+            core.setFailed(`${context.actor} did not write this /review comment`);
+            return;
+          }
+          const { owner, repo } = context.repo;
+          const { data } = await github.rest.repos.getCollaboratorPermissionLevel(
+            { owner, repo, username: context.actor });
+          // The maintain role reports as write, and triage as read.
+          if (data.permission !== "admin" && data.permission !== "write") {
+            core.setFailed(`${context.actor} has ${data.permission} access; /review needs write access`);
+          }
+# Strict mode refuses a pull_request_target workflow that admits authors without
+# write access, so it is off; these flags mark that admission, and the admission
+# of every fork, as deliberate.
+strict: false
 features:
-  # Strict mode refuses forks: "*" without this flag.
   dangerously-allow-pull-request-target-forks-all: true
-# One review at a time per pull request: a push by a member or a member's /review
-# cancels the review in progress, so automatic and /review runs never post over
-# each other. Every other event (an ordinary comment, an outsider's push or
-# comment, none of which can start a review) gets a group of its own, so it can
-# never cancel one. The /review test is a prefix test, looser than gh-aw's command
-# test, which needs a newline gh-aw cannot emit here: a member's comment such as
-# "/reviewed" also cancels a running review. A push is grouped by the PR author's
-# association, since the pusher's is not in the event: a maintainer's push to an
-# outsider's PR runs in a group of its own.
+  dangerously-allow-roles-read-and-pull-request-target: true
+# Runs on a ready pull request that is not dependabot's or mergify's, or on a
+# member's /review.
+# gh-aw also makes this the pre-activation job's condition, so other events are
+# skipped before any job runs, but only while it reads no pre-activation output;
+# hence review_gate fails that job rather than being read here.
+if: >-
+  (github.event_name == 'pull_request_target' && !github.event.pull_request.draft
+  && github.event.pull_request.user.login != 'dependabot[bot]'
+  && github.event.pull_request.user.login != 'mergify[bot]')
+  || (github.event_name == 'issue_comment'
+  && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
+# One review at a time per pull request: an event that can start a review (a push
+# to a ready pull request that is not dependabot's or mergify's, or a member's
+# /review) cancels the review in progress, so automatic and /review runs never post
+# over each other. Every other event (an ordinary comment, an outsider's comment, a
+# push to a draft or to a dependabot or mergify pull request) gets a group of its
+# own, so it can never cancel one. The /review test is a prefix test, looser than
+# gh-aw's command test, which needs a newline gh-aw cannot emit here: a member's
+# comment such as "/reviewed" also cancels a running review.
 concurrency:
-  group: "gh-aw-${{ github.workflow }}-${{ (github.event_name == 'pull_request_target' && (github.event.pull_request.author_association == 'OWNER' || github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'COLLABORATOR')) && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'issue_comment' && github.event.issue.pull_request && (github.event.comment.author_association == 'OWNER' || github.event.comment.author_association == 'MEMBER' || github.event.comment.author_association == 'COLLABORATOR') && startsWith(github.event.comment.body, '/review')) && format('pr-{0}', github.event.issue.number) || github.run_id }}"
+  group: "gh-aw-${{ github.workflow }}-${{ (github.event_name == 'pull_request_target' && !github.event.pull_request.draft && github.event.pull_request.user.login != 'dependabot[bot]' && github.event.pull_request.user.login != 'mergify[bot]') && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'issue_comment' && github.event.issue.pull_request && (github.event.comment.author_association == 'OWNER' || github.event.comment.author_association == 'MEMBER' || github.event.comment.author_association == 'COLLABORATOR') && startsWith(github.event.comment.body, '/review')) && format('pr-{0}', github.event.issue.number) || github.run_id }}"
   cancel-in-progress: true
 # Only the base repository is checked out (at the base branch tip, or the default
 # branch tip for /review); the PR's code is never checked out. Full history, so
@@ -57,7 +96,7 @@ tools:
   github:
     mode: gh-proxy
     # The public-repo default (approved) hides pull requests and comments by
-    # authors outside rook, which are what /review is for. Everything the agent
+    # authors outside rook, which this workflow reviews too. Everything the agent
     # reads is untrusted data under review either way, and it holds no token.
     min-integrity: none
   bash: [":*"]
@@ -292,9 +331,10 @@ jobs:
   # Reports a review that ran but did not post: the agent failed, or threat
   # detection blocked its output. The error goes on the commit pin-head pinned,
   # found by its pending status for this run. A run in which no review ran sets no
-  # status at all (an ordinary comment, a push by an actor without write access,
-  # a failed activation, the daily AI credit guardrail), so rook-review/security
-  # never reads as passing for a commit no review passed.
+  # status at all (an ordinary comment, a push to a draft or to a dependabot or
+  # mergify pull request, a denied /review, a failed activation, the daily AI
+  # credit guardrail), so rook-review/security never reads as passing for a commit
+  # no review passed.
   # detection-gate: status-only lets this job report output that threat detection
   # blocked, and in exchange forbids reading pin-head's outputs; hence the scan for
   # pin-head's status marker instead.
