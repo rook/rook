@@ -90,6 +90,115 @@ func TestStatusMarshal(t *testing.T) {
 	assert.Equal(t, "stale+active+clean", status.PgMap.PgsByState[0].StateName)
 }
 
+func TestMgrStandbyUnmarshal(t *testing.T) {
+	tests := []struct {
+		name     string
+		raw      string
+		expected MgrStandby
+		wantErr  bool
+	}{
+		{
+			name:     "object form emitted before Ceph 21.2.1",
+			raw:      `{"gid":14111,"name":"rook-ceph-mgr0"}`,
+			expected: MgrStandby{GID: 14111, Name: "rook-ceph-mgr0"},
+		},
+		{
+			name:     "string form emitted by Ceph 21.2.1",
+			raw:      `"ash1.twjbop"`,
+			expected: MgrStandby{Name: "ash1.twjbop"},
+		},
+		{
+			name:    "unsupported form",
+			raw:     `123`,
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var standby MgrStandby
+			err := json.Unmarshal([]byte(tt.raw), &standby)
+			if tt.wantErr {
+				assert.Error(t, err)
+				return
+			}
+			assert.NoError(t, err)
+			assert.Equal(t, tt.expected, standby)
+		})
+	}
+}
+
+func TestStatusMarshalMgrStandbys(t *testing.T) {
+	// Ceph 21.2.1 emits standby mgr names as strings, older releases emit
+	// objects with "gid" and "name". Both shapes must parse, with any number
+	// of standbys.
+	tests := []struct {
+		name     string
+		standbys string
+		expected []MgrStandby
+	}{
+		{
+			name:     "multiple object form emitted before Ceph 21.2.1",
+			standbys: `[{"gid":14111,"name":"ash2.abcdef"},{"gid":14112,"name":"ash4.ghijkl"}]`,
+			expected: []MgrStandby{
+				{GID: 14111, Name: "ash2.abcdef"},
+				{GID: 14112, Name: "ash4.ghijkl"},
+			},
+		},
+		{
+			name:     "multiple string form emitted by Ceph 21.2.1",
+			standbys: `["ash1.twjbop","ash5.mnopqr"]`,
+			expected: []MgrStandby{
+				{Name: "ash1.twjbop"},
+				{Name: "ash5.mnopqr"},
+			},
+		},
+		{
+			name:     "mixed forms",
+			standbys: `[{"gid":14111,"name":"ash2.abcdef"},"ash1.twjbop"]`,
+			expected: []MgrStandby{
+				{GID: 14111, Name: "ash2.abcdef"},
+				{Name: "ash1.twjbop"},
+			},
+		},
+		{
+			name:     "no standbys",
+			standbys: `[]`,
+			expected: []MgrStandby{},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			raw := `{"health":{"status":"HEALTH_OK","checks":{}},"mgrmap":{"available":true,"active_name":"ash3.zwxpgg","standbys":` + tt.standbys + `}}`
+
+			var status CephStatus
+			err := json.Unmarshal([]byte(raw), &status)
+			assert.NoError(t, err)
+			assert.Equal(t, "HEALTH_OK", status.Health.Status)
+			assert.Equal(t, tt.expected, status.MgrMap.Standbys)
+		})
+	}
+}
+
+func TestStatusWithUserMgrStandbyString(t *testing.T) {
+	// Ceph 21.2.1 emits standby mgr names as strings instead of objects.
+	statusJSON := `{"health":{"status":"HEALTH_OK","checks":{}},"mgrmap":{"available":true,"active_name":"ash3.zwxpgg","num_standbys":1,"standbys":["ash1.twjbop"]}}`
+
+	executor := &exectest.MockExecutor{}
+	executor.MockExecuteCommandWithOutput = func(command string, args ...string) (string, error) {
+		assert.Equal(t, "ceph", command)
+		assert.Contains(t, args, "status")
+		return statusJSON, nil
+	}
+
+	context := &clusterd.Context{Executor: executor}
+	status, err := StatusWithUser(context, AdminTestClusterInfo("mycluster"))
+	assert.NoError(t, err)
+	assert.Equal(t, "HEALTH_OK", status.Health.Status)
+	assert.Equal(t, []MgrStandby{{Name: "ash1.twjbop"}}, status.MgrMap.Standbys)
+}
+
 func TestIsClusterClean(t *testing.T) {
 	status := CephStatus{
 		PgMap: PgMap{

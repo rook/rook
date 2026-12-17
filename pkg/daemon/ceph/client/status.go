@@ -88,6 +88,31 @@ type MgrStandby struct {
 	Name string `json:"name"`
 }
 
+// UnmarshalJSON accepts both shapes Ceph has emitted for a standby mgr.
+// Releases before 21.2.1 emit an object with "gid" and "name", while 21.2.1
+// emits the name as a bare string.
+func (s *MgrStandby) UnmarshalJSON(data []byte) error {
+	if len(data) > 0 && data[0] == '"' {
+		// new style: "rook-ceph-mgr0"
+		var name string
+		if err := json.Unmarshal(data, &name); err != nil {
+			return err
+		}
+		*s = MgrStandby{Name: name}
+		return nil
+	}
+
+	// old style: {"gid": 14111, "name": "rook-ceph-mgr0"}
+	// use an alias type so unmarshalling does not recurse into this method
+	type mgrStandby MgrStandby
+	var standby mgrStandby
+	if err := json.Unmarshal(data, &standby); err != nil {
+		return err
+	}
+	*s = MgrStandby(standby)
+	return nil
+}
+
 type OsdMap struct {
 	Epoch          int  `json:"epoch"`
 	NumOsd         int  `json:"num_osds"`
