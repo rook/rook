@@ -114,7 +114,7 @@ func ReturnCephVersion() cephv1.CephVersionSpec {
 		return UmbrellaVersion
 	default:
 		// Default to the latest stable version
-		return TentacleVersion
+		return UmbrellaVersion
 	}
 }
 
