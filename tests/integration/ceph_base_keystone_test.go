@@ -18,13 +18,19 @@ package integration
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/rook/rook/tests/framework/clients"
 	"github.com/rook/rook/tests/framework/installer"
 	"github.com/rook/rook/tests/framework/utils"
+	"github.com/rook/rook/tests/integration/object/util/wait4"
 	"github.com/sethvargo/go-password/password"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -995,7 +1001,14 @@ func prepareE2ETest(t *testing.T, helper *clients.TestClient, k8sh *utils.K8sHel
 
 	}
 
+	if swiftAndKeystone {
+		storeStaleKeystonePassword(t, installer, namespace, storeName)
+	}
 	createCephObjectStore(t, helper, k8sh, installer, namespace, storeName, replicaSize, enableTLS, swiftAndKeystone)
+	// Before the Swift and S3 checks, so that they authenticate with the password file alone.
+	if swiftAndKeystone {
+		checkKeystonePasswordFile(t, k8sh, installer, namespace, storeName)
+	}
 
 	t.Run("create service swift in keystone", func(t *testing.T) {
 		testInOpenStackClient(t, k8sh, namespace,
@@ -1061,6 +1074,81 @@ func cleanupE2ETest(t *testing.T, k8sh *utils.K8sHelper, namespace, storeName st
 			"admin", "admin", true,
 			"openstack", "project", "delete", testProjectName,
 		)
+	})
+}
+
+//nolint:gosec // G101: option names, not credentials
+const (
+	keystonePasswordOption     = "rgw_keystone_admin_password"
+	keystonePasswordPathOption = "rgw_keystone_admin_password_path"
+)
+
+// keystoneGatewaySection returns the mon config section of the store's gateways.
+func keystoneGatewaySection(storeName string) string {
+	return "client.rgw." + strings.ReplaceAll(storeName, "-", ".") + ".a"
+}
+
+// monConfigEntries returns the entries of the mon config store, less their values, so that none can
+// reach the test's output.
+func monConfigEntries(cephInstaller *installer.CephInstaller, namespace string) ([]installer.MonConfigEntry, error) {
+	dump, err := cephInstaller.Execute("ceph", []string{"config", "dump", "--format", "json"}, namespace)
+	if err != nil {
+		return nil, fmt.Errorf("failed to dump the mon config store: %w", err)
+	}
+	return installer.ParseMonConfigDump(dump)
+}
+
+// storeStaleKeystonePassword stores a keystone admin password in the gateways' section of the mon
+// config store before the store exists, where Rook versions before the password file stored it.
+func storeStaleKeystonePassword(t *testing.T, cephInstaller *installer.CephInstaller, namespace, storeName string) {
+	t.Run("store a keystone admin password where earlier Rook versions stored it", func(t *testing.T) {
+		_, err := cephInstaller.Execute("ceph",
+			[]string{"config", "set", keystoneGatewaySection(storeName), keystonePasswordOption, installer.StaleKeystonePassword}, namespace)
+		require.NoError(t, err)
+	})
+}
+
+// checkKeystonePasswordFile checks that Rook removed the password storeStaleKeystonePassword
+// stored, and that the gateways get the path of the password file on their command line, not from
+// the mon config store.
+func checkKeystonePasswordFile(t *testing.T, k8sh *utils.K8sHelper, cephInstaller *installer.CephInstaller, namespace, storeName string) {
+	section := keystoneGatewaySection(storeName)
+
+	t.Run("the gateways' section holds no keystone admin password", func(t *testing.T) {
+		// Rook removes it once every gateway runs the current pod template, which it checks
+		// every 10 seconds.
+		wait4.AssertEventually(t.Context(), t, wait4.TimeoutLong, "Rook to remove the keystone admin password from "+section, func(context.Context) error {
+			entries, err := monConfigEntries(cephInstaller, namespace)
+			if err != nil {
+				return err
+			}
+			if slices.ContainsFunc(entries, func(e installer.MonConfigEntry) bool {
+				return e.Section == section && e.Name == keystonePasswordOption && e.Mask == ""
+			}) {
+				return errors.New("the section still holds " + keystonePasswordOption)
+			}
+			return nil
+		})
+	})
+
+	t.Run("the mon config store holds no keystone admin password path", func(t *testing.T) {
+		entries, err := monConfigEntries(cephInstaller, namespace)
+		require.NoError(t, err)
+		for _, e := range entries {
+			assert.NotEqual(t, keystonePasswordPathOption, e.Name, "section %q", e.Section)
+		}
+	})
+
+	t.Run("the gateways get the keystone admin password path on their command line", func(t *testing.T) {
+		d, err := k8sh.Clientset.AppsV1().Deployments(namespace).Get(t.Context(), RgwServiceName(storeName)+"-a", metav1.GetOptions{})
+		require.NoError(t, err)
+		var args []string
+		for _, c := range d.Spec.Template.Spec.Containers {
+			if c.Name == "rgw" {
+				args = c.Args
+			}
+		}
+		assert.Contains(t, args, installer.KeystonePasswordPathFlag)
 	})
 }
 
