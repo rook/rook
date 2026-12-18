@@ -49,6 +49,7 @@ func CreateUpdateCephConnection(c client.Client, clusterInfo *cephclient.Cluster
 	err = c.Get(clusterInfo.Context, types.NamespacedName{Name: csiCephConnection.Name, Namespace: csiCephConnection.Namespace}, csiCephConnection)
 	if err != nil {
 		if kerrors.IsNotFound(err) {
+			setCSIOperatorResourceLabels(csiCephConnection, clusterInfo, "cephconnection")
 			csiCephConnection.Spec = spec
 			err = c.Create(clusterInfo.Context, csiCephConnection)
 			if err != nil {
@@ -61,6 +62,7 @@ func CreateUpdateCephConnection(c client.Client, clusterInfo *cephclient.Cluster
 		return errors.Wrap(err, "failed to get ceph connection CR")
 	}
 
+	setCSIOperatorResourceLabels(csiCephConnection, clusterInfo, "cephconnection")
 	csiCephConnection.Spec = spec
 	err = c.Update(clusterInfo.Context, csiCephConnection)
 	if err != nil {

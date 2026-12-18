@@ -32,6 +32,7 @@ import (
 	v1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -234,6 +235,7 @@ func createUpdateClientProfile(c client.Client, clusterInfo *cephclient.ClusterI
 	err := c.Get(clusterInfo.Context, types.NamespacedName{Name: clientProfile.Name, Namespace: clientProfile.Namespace}, existingCsiOpClientProfile)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
+			setCSIOperatorResourceLabels(clientProfile, clusterInfo, "clientprofile")
 			err = c.Create(clusterInfo.Context, clientProfile)
 			if err != nil {
 				return errors.Wrapf(err, "failed to create ceph-csi for clientProfile CR %q", clientProfile.Name)
@@ -244,6 +246,7 @@ func createUpdateClientProfile(c client.Client, clusterInfo *cephclient.ClusterI
 		return err
 	}
 
+	setCSIOperatorResourceLabels(existingCsiOpClientProfile, clusterInfo, "clientprofile")
 	existingCsiOpClientProfile.Spec = clientProfile.Spec
 	err = c.Update(clusterInfo.Context, existingCsiOpClientProfile)
 	if err != nil {
@@ -252,6 +255,22 @@ func createUpdateClientProfile(c client.Client, clusterInfo *cephclient.ClusterI
 	logger.Infof("successfully updated ceph-csi for clientProfile CR %q", clientProfile.Name)
 
 	return nil
+}
+
+// setCSIOperatorResourceLabels marks a CSI operator resource as managed by
+// Rook for the CephCluster in clusterInfo's namespace. These resources live in
+// the operator namespace, so they cannot have an owner reference to the
+// CephCluster in another namespace.
+func setCSIOperatorResourceLabels(obj metav1.Object, clusterInfo *cephclient.ClusterInfo, resourceKind string) {
+	labels := obj.GetLabels()
+	if labels == nil {
+		labels = map[string]string{}
+	}
+	labels["rook.io/cluster-namespace"] = clusterInfo.Namespace
+	// Only the namespace identifies the CephCluster here: clusterInfo.Name is
+	// not always set, and NamespacedName() panics when it is empty.
+	k8sutil.AddRecommendedLabels(labels, "rook-ceph-operator", "cephcluster", resourceKind, clusterInfo.Namespace)
+	obj.SetLabels(labels)
 }
 
 // DeleteCSIOperatorResources deletes the CephConnection and ClientProfile CRs that Rook creates
