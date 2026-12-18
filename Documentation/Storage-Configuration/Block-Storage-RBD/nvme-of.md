@@ -44,6 +44,12 @@ The `CephNVMeOFGateway` CRD manages the NVMe-oF gateway infrastructure. The oper
 - **Service**: One per gateway instance for service discovery
 - **Deployment**: One per gateway instance running the NVMe-oF gateway daemon
 
+!!! warning
+    Vet the chosen gateway image set in `spec.image` carefully, and only give `CephNVMeOFGateway`
+    creation permissions to highly-trusted administrators.
+    The gateway pod runs with the `SYS_ADMIN` capability and mounts the Ceph admin keyring. The
+    image and allowed users have privileges equivalent to node and Ceph admin.
+
 NVMe-oF uses two separate pools:
 
 - **Metadata pool (`.nvmeof`)**: An internal pool that stores gateway state (subsystem and namespace definitions). Created with `spec.name: .nvmeof`.
