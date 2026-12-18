@@ -89,3 +89,27 @@ tests:
           path: parameters.pool
           value: ceph-filesystem-data0
         documentIndex: 2
+
+  - it: quotes the name of the filesystem in ceph for the storage class
+    set:
+      cephFileSystems:
+        - name: ceph-filesystem
+          spec:
+            name: "1e3"
+            metadataPool:
+              replicated:
+                size: 3
+            dataPools:
+              - name: data0
+                replicated:
+                  size: 3
+            metadataServer:
+              activeCount: 1
+          storageClass:
+            enabled: true
+            name: ceph-filesystem
+    asserts:
+      - equal:
+          path: parameters.fsName
+          value: "1e3"
+        documentIndex: 2
