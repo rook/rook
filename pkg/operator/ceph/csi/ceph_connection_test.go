@@ -74,6 +74,18 @@ func TestCreateUpdateCephConnection(t *testing.T) {
 	err = cl.Get(t.Context(), types.NamespacedName{Name: ns, Namespace: ns}, csiCephConnection)
 	assert.NoError(t, err)
 	assert.Equal(t, csiCephConnection.Spec.RbdMirrorDaemonCount, 0)
+	assert.Equal(t, "rook-ceph-operator", csiCephConnection.Labels["app.kubernetes.io/managed-by"])
+	assert.Equal(t, ns, csiCephConnection.Labels["rook.io/cluster-namespace"])
+
+	// Labels are backfilled on an existing CephConnection.
+	csiCephConnection.Labels = nil
+	err = cl.Update(t.Context(), csiCephConnection)
+	assert.NoError(t, err)
+	err = CreateUpdateCephConnection(cl, c, cluster.Spec)
+	assert.NoError(t, err)
+	err = cl.Get(t.Context(), types.NamespacedName{Name: ns, Namespace: ns}, csiCephConnection)
+	assert.NoError(t, err)
+	assert.Equal(t, "rook-ceph-operator", csiCephConnection.Labels["app.kubernetes.io/managed-by"])
 
 	rbdMirror := &cephv1.CephRBDMirror{
 		ObjectMeta: metav1.ObjectMeta{

@@ -79,12 +79,37 @@ func TestCreateUpdateClientProfile(t *testing.T) {
 	err = cl.Get(t.Context(), cephBlockPoolRadosNamespacedName, csiOpClientProfile)
 	assert.NoError(t, err)
 	assert.Equal(t, csiOpClientProfile.Spec.Rbd.RadosNamespace, cephBlockPoolRadosNamespacedName.Name)
+	assert.Equal(t, "rook-ceph-operator", csiOpClientProfile.Labels["app.kubernetes.io/managed-by"])
+	assert.Equal(t, ns, csiOpClientProfile.Labels["rook.io/cluster-namespace"])
 
 	err = cl.Get(t.Context(), cephSubVolGrpNamespacedName, csiOpClientProfile)
 	assert.NoError(t, err)
 	assert.Equal(t, csiOpClientProfile.Spec.CephFs.SubVolumeGroup, cephSubVolGrpNamespacedName.Name)
 	assert.Equal(t, csiOpClientProfile.Spec.CephFs.KernelMountOptions["ms_mode"], kernelMountKeyVal[1])
 	assert.Equal(t, *csiOpClientProfile.Spec.CephFs.RadosNamespace, cephSubVolGrpRadosNamespaceNamespacedName.Name)
+}
+
+func TestCreateUpdateClientProfileWithoutClusterName(t *testing.T) {
+	c := clienttest.CreateTestClusterInfo(1)
+	c.Namespace = "test"
+	c.SetName("")
+	t.Setenv(k8sutil.PodNamespaceEnvVar, c.Namespace)
+
+	s := scheme.Scheme
+	s.AddKnownTypes(cephv1.SchemeGroupVersion, &csiopv1.ClientProfile{}, &v1.SecretList{})
+	cl := fake.NewClientBuilder().WithScheme(s).Build()
+
+	// LoadClusterInfo returns a clusterInfo whose name is not set. Setting the
+	// ownership labels must not depend on NamespacedName(), which panics then.
+	assert.NotPanics(t, func() {
+		err := CreateUpdateClientProfileRadosNamespace(t.Context(), cl, c, "rados-namespace", "cluster-id")
+		assert.NoError(t, err)
+	})
+
+	profile := &csiopv1.ClientProfile{}
+	err := cl.Get(t.Context(), types.NamespacedName{Name: "cluster-id", Namespace: c.Namespace}, profile)
+	assert.NoError(t, err)
+	assert.Equal(t, "rook-ceph-operator", profile.Labels["app.kubernetes.io/managed-by"])
 }
 
 func TestCreateDefaultClientProfile(t *testing.T) {
@@ -109,6 +134,8 @@ func TestCreateDefaultClientProfile(t *testing.T) {
 		assert.Equal(t, CsiCephFSProvisionerSecret, profile.Spec.CephFs.CephCsiSecrets.ControllerPublishSecret.Name)
 		assert.Equal(t, CsiRBDProvisionerSecret, profile.Spec.Rbd.CephCsiSecrets.ControllerPublishSecret.Name)
 		assert.Equal(t, CsiRBDNodeSecret, profile.Spec.Rbd.CephCsiSecrets.NodePublishSecret.Name)
+		assert.Equal(t, "rook-ceph-operator", profile.Labels["app.kubernetes.io/managed-by"])
+		assert.Equal(t, ns, profile.Labels["rook.io/cluster-namespace"])
 	})
 
 	t.Run("uses annotated secret names from a restricted external import", func(t *testing.T) {
@@ -141,6 +168,9 @@ func TestCreateDefaultClientProfile(t *testing.T) {
 		assert.Equal(t, "rook-csi-rbd-provisioner-k8s-pool", profile.Spec.Rbd.CephCsiSecrets.ControllerPublishSecret.Name)
 		assert.Equal(t, "rook-csi-rbd-node-k8s-pool", profile.Spec.Rbd.CephCsiSecrets.NodePublishSecret.Name)
 		assert.Equal(t, ns, profile.Spec.Rbd.CephCsiSecrets.NodePublishSecret.Namespace)
+		// labels are backfilled on the pre-existing profile
+		assert.Equal(t, "rook-ceph-operator", profile.Labels["app.kubernetes.io/managed-by"])
+		assert.Equal(t, ns, profile.Labels["rook.io/cluster-namespace"])
 	})
 }
 
