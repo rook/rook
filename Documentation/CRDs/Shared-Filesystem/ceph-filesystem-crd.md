@@ -108,7 +108,7 @@ Also see an example in the [`storageclass-ec.yaml`](https://github.com/rook/rook
 
 ### Filesystem Name
 
-* `name`: (optional) The name of the filesystem in Ceph. By default, the name of the CephFilesystem resource is used. Set this field to manage a filesystem whose name in Ceph is not a valid Kubernetes resource name, for example a filesystem with an underscore in its name that was created before Rook managed the cluster. The name cannot be changed after the CephFilesystem resource is created.
+* `name`: (optional) The name of the filesystem in Ceph. By default, the name of the CephFilesystem resource is used. Set this field to manage a filesystem whose name in Ceph is not a valid Kubernetes resource name, for example a filesystem with an underscore in its name that was created before Rook managed the cluster. The name may contain letters, digits, `_`, `.` and `-`, and must not start with `-`. The name cannot be changed after the CephFilesystem resource is created.
 
 When `name` is set:
 

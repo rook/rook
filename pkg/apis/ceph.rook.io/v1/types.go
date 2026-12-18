@@ -1650,6 +1650,8 @@ type FilesystemSpec struct {
 	// The desired name of the filesystem in Ceph if different from the CephFilesystem CR name.
 	// The MDS daemons and generated pool names are still named after the CephFilesystem CR.
 	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-zA-Z0-9_.][a-zA-Z0-9_.-]*$`
 	// +optional
 	Name string `json:"name,omitempty"`
 
