@@ -88,6 +88,7 @@ var (
 	preservePVC                  string
 	forceOSDRemoval              string
 	wipeDevicesFromOtherClusters bool
+	closeClusterFSID             string
 )
 
 const (
@@ -128,6 +129,7 @@ func addOSDFlags(command *cobra.Command) {
 
 	// flags for closing the dm-crypt mappings of an encrypted OSD being replaced
 	osdCloseEncryptedDevicesCmd.Flags().IntVar(&osdID, "osd-id", -1, "the id of the encrypted OSD whose dm-crypt mappings should be closed")
+	osdCloseEncryptedDevicesCmd.Flags().StringVar(&closeClusterFSID, "cluster-fsid", "", "the fsid of the cluster of the OSD")
 
 	// add the subcommands to the parent osd command
 	osdCmd.AddCommand(osdConfigCmd,
@@ -176,9 +178,12 @@ func closeEncryptedDevices(cmd *cobra.Command, args []string) error {
 	if osdID == -1 {
 		return errors.New("osd id not specified")
 	}
+	if closeClusterFSID == "" {
+		return errors.New("cluster fsid not specified")
+	}
 
 	context := createContext()
-	if err := osddaemon.CloseEncryptedDevicesForOSD(context, osdID); err != nil {
+	if err := osddaemon.CloseEncryptedDevicesForOSD(context, osdID, closeClusterFSID); err != nil {
 		rook.TerminateFatal(err)
 	}
 	return nil

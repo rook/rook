@@ -19,7 +19,9 @@ package osd
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"path"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -27,6 +29,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/rook/rook/pkg/clusterd"
 	"github.com/rook/rook/pkg/daemon/ceph/client"
+	oposd "github.com/rook/rook/pkg/operator/ceph/cluster/osd"
 	"github.com/rook/rook/pkg/util/exec"
 	"github.com/rook/rook/pkg/util/sys"
 )
@@ -56,9 +59,9 @@ func cephVolumeLVMList(context *clusterd.Context, osdID int) ([]cvLVMListEntry, 
 }
 
 // CloseEncryptedDevicesForOSD closes the host dm-crypt mappings backing the encrypted OSD with the
-// given id. Mappings already closed are treated as success.
-func CloseEncryptedDevicesForOSD(context *clusterd.Context, osdID int) error {
-	dmNames, err := encryptedDMNamesForOSD(context, osdID)
+// given id in the cluster with the given fsid. Mappings already closed are treated as success.
+func CloseEncryptedDevicesForOSD(context *clusterd.Context, osdID int, clusterFSID string) error {
+	dmNames, err := encryptedDMNamesForOSD(context, osdID, clusterFSID)
 	if err != nil {
 		return errors.Wrapf(err, "failed to resolve dm-crypt mappings for osd.%d", osdID)
 	}
@@ -83,14 +86,18 @@ func CloseEncryptedDevicesForOSD(context *clusterd.Context, osdID int) error {
 }
 
 // encryptedDMNamesForOSD returns the host dm-crypt mapping names for the OSD with the given id,
-// resolved from `ceph-volume lvm list <id>`. In lvm mode the mapping name is the LV's lv_uuid.
-func encryptedDMNamesForOSD(context *clusterd.Context, osdID int) ([]string, error) {
+// resolved from `ceph-volume lvm list <id>`, where the mapping name is the LV's lv_uuid, and from
+// the raw mode mappers that `ceph-volume raw list` reports for the id.
+func encryptedDMNamesForOSD(context *clusterd.Context, osdID int, clusterFSID string) ([]string, error) {
 	entries, err := cephVolumeLVMList(context, osdID)
 	if err != nil {
 		return nil, err
 	}
 
-	dmNames := []string{}
+	dmNames, err := rawEncryptedDMNamesForOSD(context, osdID, clusterFSID)
+	if err != nil {
+		return nil, err
+	}
 	for _, entry := range entries {
 		if entry.Tags.Encrypted != "1" {
 			continue
@@ -102,6 +109,38 @@ func encryptedDMNamesForOSD(context *clusterd.Context, osdID int) ([]string, err
 		dmNames = append(dmNames, entry.LVUUID)
 	}
 
+	return dmNames, nil
+}
+
+var devMapperDir = "/dev/mapper"
+
+// rawEncryptedDMNamesForOSD returns the open raw mode mappers of the OSD with the given id, which
+// "ceph-volume raw prepare" names "ceph-<osd fsid>-<kernel name>-block-dmcrypt"; another cluster on
+// the node may reuse the id, so the cluster fsid must match too
+func rawEncryptedDMNamesForOSD(context *clusterd.Context, osdID int, clusterFSID string) ([]string, error) {
+	mappers, err := filepath.Glob(filepath.Join(devMapperDir, "ceph-*-"+oposd.DmcryptBlockType))
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to list dm-crypt mappers")
+	}
+	dmNames := []string{}
+	for _, mapper := range mappers {
+		// one unreadable mapper, e.g. another OSD's dead disk, must not block closing this OSD
+		result, err := callCephVolume(context, "raw", "list", mapper, "--format", "json")
+		if err != nil {
+			logger.Warningf("skipping mapper %q: failed to list raw osd. %v", mapper, err)
+			continue
+		}
+		var listResult map[string]osdInfoBlock
+		if err := json.Unmarshal([]byte(result), &listResult); err != nil {
+			logger.Warningf("skipping mapper %q: failed to unmarshal ceph-volume raw list result (%d bytes). %v", mapper, len(result), err)
+			continue
+		}
+		for _, osd := range listResult {
+			if osd.OsdID == osdID && osd.CephFsid == clusterFSID {
+				dmNames = append(dmNames, filepath.Base(mapper))
+			}
+		}
+	}
 	return dmNames, nil
 }
 
@@ -357,7 +396,7 @@ func (a *OsdAgent) provisionReplacedOSD(context *clusterd.Context, osdID int, en
 		return errors.Wrapf(err, "failed to recover db lv for osd.%d", osdID)
 	}
 
-	// Raw mode is forced off by encryption, osdsPerDevice > 1, or a separate metadata device.
+	// Raw mode is forced off by encryption without a KMS, osdsPerDevice > 1, or a separate metadata device.
 	allowRaw, err := a.allowRawMode(context)
 	if err != nil {
 		return errors.Wrap(err, "failed to determine ceph-volume mode")
@@ -370,6 +409,13 @@ func (a *OsdAgent) provisionReplacedOSD(context *clusterd.Context, osdID int, en
 		if err := lvmPreReq(context); err != nil {
 			return errors.Wrap(err, "failed to run lvm prerequisites")
 		}
+	}
+
+	if useRaw && (a.storeConfig.EncryptedDevice || entry.Config.EncryptedDevice) {
+		if err := setNewHostOSDKey(); err != nil {
+			return err
+		}
+		defer func() { _ = os.Unsetenv(oposd.CephVolumeEncryptedKeyEnvVarName) }()
 	}
 
 	args, err := stdbufCephVolumeArgs(a.buildReplacementPrepareArgs(osdID, dataDevice, dbLV, entry, useRaw)...)
@@ -397,7 +443,7 @@ func (a *OsdAgent) provisionReplacedOSD(context *clusterd.Context, osdID int, en
 // buildReplacementPrepareArgs assembles the ceph-volume prepare subcommand and its arguments for
 // re-provisioning a destroyed slot into the given data device. The layout is selected by useRaw and
 // the presence of a recovered DB LV:
-//   - raw single-disk:               raw prepare --osd-id <id> --data <disk> [--crush-device-class]
+//   - raw single-disk:               raw prepare --osd-id <id> --data <disk> [--dmcrypt] [--crush-device-class]
 //   - lvm single-disk:               lvm prepare --osd-id <id> --data <disk> [--crush-device-class]
 //   - lvm shared-metadata (plain):   lvm prepare --osd-id <id> --data <disk> --block.db <vg/lv> [--crush-device-class]
 //   - lvm shared-metadata (crypt):   lvm prepare --osd-id <id> --data <disk> --block.db <vg/lv> --dmcrypt [--crush-device-class]
@@ -413,14 +459,12 @@ func (a *OsdAgent) buildReplacementPrepareArgs(osdID int, dataDevice, dbLV strin
 
 	args := []string{cvMode, "prepare", storeFlag, "--osd-id", strconv.Itoa(osdID), dataFlag, dataDevice}
 
-	if !useRaw {
-		// Raw mode never has a separate DB device or encryption (those force lvm mode).
-		if dbLV != "" {
-			args = append(args, blockDBFlag, dbLV)
-		}
-		if a.storeConfig.EncryptedDevice || entry.Config.EncryptedDevice {
-			args = append(args, encryptedFlag)
-		}
+	// Raw mode never has a separate DB device (that forces lvm mode), and is encrypted only with a KMS
+	if !useRaw && dbLV != "" {
+		args = append(args, blockDBFlag, dbLV)
+	}
+	if a.storeConfig.EncryptedDevice || entry.Config.EncryptedDevice {
+		args = append(args, encryptedFlag)
 	}
 
 	return a.appendDeviceClassArg(entry, args)

@@ -31,3 +31,8 @@ Notes for the v1.22.0 release, including breaking changes and new features.
 - Pool creation now sets explicit initial PG counts: data pools at 32 PGs, CephFS metadata pools at 16 PGs,
   and special metadata pools (.mgr, .nfs, .nvmeof) start from 0 (Ceph's default) since they don't require many PGs.
   This prevents pools from getting stuck at 1 PG when the autoscaler is blocked.
+- Encrypted host-based OSDs (`encryptedDevice: "true"`) keep their keys in the KMS set in `security.kms`, as PVC-based
+  OSDs do, with Ceph v20 or later. New ones, replacements included, use `ceph-volume raw` mode and need a valid and
+  reachable KMS; existing OSDs are not changed. Partitions found with `useAllDevices` or listed in `devices` are
+  now used for encrypted OSDs. See the
+  [KMS guide](Documentation/Storage-Configuration/Advanced/key-management-system.md) for exceptions and key recovery.

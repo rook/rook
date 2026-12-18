@@ -507,6 +507,8 @@ type OSDMetadata struct {
 	// Devices is the sorted, comma-separated set of physical block devices backing the OSD, resolved
 	// past any LVM/dm layer, e.g. "vdb" or "nvme0n1,vdb" when the DB is on a separate device.
 	Devices string `json:"devices"`
+	// DedicatedDB is "1" when the OSD has its BlueStore DB on a separate device
+	DedicatedDB string `json:"bluefs_dedicated_db"`
 }
 
 // GetOSDMetadata returns the output of `ceph osd metadata`

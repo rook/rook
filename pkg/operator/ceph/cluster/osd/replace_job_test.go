@@ -47,7 +47,7 @@ func TestMakeCryptCloseJob(t *testing.T) {
 	require.Len(t, spec.Containers, 1)
 	container := spec.Containers[0]
 	// runs the rook subcommand that resolves + closes the dm-crypt mappings by id
-	assert.Equal(t, []string{"ceph", "osd", "close-encrypted-devices", "--osd-id", "7"}, container.Args)
+	assert.Equal(t, []string{"ceph", "osd", "close-encrypted-devices", "--osd-id", "7", "--cluster-fsid", "4bfe8b72-5e69-4330-b6c0-4d914db8ab89"}, container.Args)
 	// uses the rook image (carries rook + ceph-volume + cryptsetup)
 	assert.Equal(t, "rook/ceph:test", container.Image)
 	// privileged root for device-mapper ops

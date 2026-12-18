@@ -43,6 +43,7 @@ func newTestReplaceCluster(clientset *fake.Clientset) *Cluster {
 func newTestReplaceClusterWithSpec(clientset *fake.Clientset, spec cephv1.ClusterSpec) *Cluster {
 	clusterInfo := &cephclient.ClusterInfo{
 		Namespace: "rook-ceph",
+		FSID:      "4bfe8b72-5e69-4330-b6c0-4d914db8ab89",
 		Context:   context.TODO(),
 		OwnerInfo: cephclient.NewMinimumOwnerInfoWithOwnerRef(),
 	}
