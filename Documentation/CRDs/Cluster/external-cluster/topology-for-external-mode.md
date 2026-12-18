@@ -102,22 +102,18 @@ metadata:
 parameters:
   ...
   ...
-  topologyConstrainedPools: |
-    [
-     {"poolName":"pool-a",
-      "domainSegments":[
-        {"domainLabel":"zone","value":"zone-a"}]},
-     {"poolName":"pool-b",
-      "domainSegments":[
-        {"domainLabel":"zone","value":"zone-b"}]},
-     {"poolName":"pool-c",
-      "domainSegments":[
-        {"domainLabel":"zone","value":"zone-c"}]},
-    ]
+  topologyConstrainedPools: '[{"poolName":"pool-a","domainSegments":[{"domainLabel":"zone","value":"zone-a"}]},{"poolName":"pool-b","domainSegments":[{"domainLabel":"zone","value":"zone-b"}]},{"poolName":"pool-c","domainSegments":[{"domainLabel":"zone","value":"zone-c"}]}]'
 provisioner: rook-ceph.rbd.csi.ceph.com
 reclaimPolicy: Delete
 volumeBindingMode: WaitForFirstConsumer
 ```
+
+!!! note
+    The import script does not replace a storage class that already exists. A `ceph-rbd-topology`
+    storage class created by an earlier version of the script has a trailing comma in
+    `topologyConstrainedPools`, which the CSI driver cannot parse. Delete it and run the import script
+    again to recreate it. If that earlier import ran with `KUBECONTEXT` set, it created the storage
+    class in the context that was current at the time instead, and that copy can be deleted there.
 
 Set two values in the [rook-ceph-operator-config configmap](https://github.com/rook/rook/blob/master/deploy/examples/operator.yaml):
 
