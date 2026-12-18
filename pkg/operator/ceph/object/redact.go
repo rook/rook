@@ -94,8 +94,8 @@ func buildZoneLogAllowList() *logAllowList {
 		},
 	}
 
-	// the pool fields rook namespaces, taken from the one map that defines them: a pool field a
-	// newer Ceph adds becomes loggable when it is added to zonePoolNSSuffix, and not before
+	// the pool fields rook knows, taken from the one set that defines them: a pool field a newer
+	// Ceph adds becomes loggable when it is added to ZoneJsonPoolKeys, and not before
 	for poolField := range ZoneJsonPoolKeys() {
 		allow.members[poolField] = nil
 	}
