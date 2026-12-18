@@ -44,6 +44,7 @@ func TestGenerateCrashEnvVar(t *testing.T) {
 }
 
 func TestCreateOrUpdateCephCrash(t *testing.T) {
+	t.Setenv("ROOK_CEPH_DAEMONS_RUN_AS_CEPH_USER", "true")
 	cephCluster := cephv1.CephCluster{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "rook-ceph"},
 	}
@@ -86,6 +87,9 @@ func TestCreateOrUpdateCephCrash(t *testing.T) {
 	assert.Equal(t, "", podSpec.Spec.PriorityClassName)
 	assert.Equal(t, controller.CephUserID, *podSpec.Spec.Containers[0].SecurityContext.RunAsUser)
 	assert.Equal(t, controller.CephUserID, *podSpec.Spec.Containers[0].SecurityContext.RunAsGroup)
+	for _, c := range podSpec.Spec.InitContainers {
+		assert.Equal(t, controller.CephUserID, *c.SecurityContext.RunAsUser, c.Name)
+	}
 
 	cephCluster.Spec.Labels[cephv1.KeyCrashCollector] = map[string]string{"foo": "bar"}
 	cephCluster.Spec.Network.HostNetwork = true

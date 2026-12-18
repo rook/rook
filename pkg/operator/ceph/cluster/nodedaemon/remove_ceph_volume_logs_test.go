@@ -116,4 +116,28 @@ func TestNodeDaemonsRemoveCephVolumeLogs(t *testing.T) {
 
 		assertRemovesLogs(t, podSpec(t, cephExporterAppName))
 	})
+
+	t.Run("as the ceph user when daemons run as it", func(t *testing.T) {
+		t.Setenv("ROOK_CEPH_DAEMONS_RUN_AS_CEPH_USER", "true")
+		_, err := r.createOrUpdateCephCrash(node, nil, cephCluster, cephVersion)
+		require.NoError(t, err)
+		_, err = r.createOrUpdateCephExporter(node, nil, cephCluster, cephVersion)
+		require.NoError(t, err)
+
+		for _, appName := range []string{CrashCollectorAppName, cephExporterAppName} {
+			var found bool
+			for _, c := range podSpec(t, appName).InitContainers {
+				if c.Name != controller.RemoveCephVolumeLogsInitContainerName {
+					continue
+				}
+				found = true
+				require.NotNil(t, c.SecurityContext, appName)
+				require.NotNil(t, c.SecurityContext.RunAsUser, appName)
+				require.NotNil(t, c.SecurityContext.RunAsGroup, appName)
+				assert.Equal(t, controller.CephUserID, *c.SecurityContext.RunAsUser, appName)
+				assert.Equal(t, controller.CephUserID, *c.SecurityContext.RunAsGroup, appName)
+			}
+			assert.True(t, found, "%s has no %s init container", appName, controller.RemoveCephVolumeLogsInitContainerName)
+		}
+	})
 }
