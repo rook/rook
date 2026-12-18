@@ -386,6 +386,26 @@ sudo chown $(whoami):$(whoami) /mnt/nvmeof
 
 ---
 
+## Gateway Operations
+
+### Updates
+
+When the gateway pod template changes, for example after a Ceph image update, the operator
+replaces the gateways of a `CephNVMeOFGateway` one at a time. The gateway deployments use the
+`Recreate` strategy, so a gateway on the host network does not wait for its own ports to be
+released by the pod it replaces.
+
+Before stopping a gateway that is serving I/O, the operator waits until every other gateway of
+the CR is `AVAILABLE` in `ceph nvme-gw show` and is active for its own ANA group again. After the
+new pod starts, it waits until the gateway is back in the map and all ANA groups have failed back
+before moving on to the next gateway. Hosts connected with multipath therefore always keep an
+active path. A gateway that is not serving is replaced without waiting, so a configuration fix can
+be rolled out to a group whose gateways are all failing.
+
+As for the other Ceph daemons, these checks are skipped when `skipUpgradeChecks` is set in the
+`CephCluster`, and `continueUpgradeAfterChecksEvenIfNotHealthy` lets the update continue when a
+check has not passed within five minutes.
+
 ## Teardown
 
 !!! warning
