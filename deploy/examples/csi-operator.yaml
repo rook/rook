@@ -9249,7 +9249,7 @@ spec:
               value: ceph-csi-
             - name: WATCH_NAMESPACE
               value: ""
-          image: quay.io/cephcsi/ceph-csi-operator:v1.1.0
+          image: quay.io/cephcsi/ceph-csi-operator:v1.1.1
           livenessProbe:
             httpGet:
               path: /healthz
