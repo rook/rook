@@ -46,7 +46,7 @@ spec:
     count: 2
   cephVersion:
     image: quay.io/ceph/ceph:v20.2.4
-    allowUnsupported: true
+    allowUnsupported: false
   skipUpgradeChecks: false
   continueUpgradeAfterChecksEvenIfNotHealthy: false
   dashboard:
