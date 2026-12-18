@@ -35,13 +35,14 @@ const (
 
 func (c *Cluster) reconcileMonPDB() (*cephclient.MonStatusResponse, error) {
 	if !c.spec.DisruptionManagement.ManagePodBudgets {
-		// TODO: Delete mon PDB
+		c.deleteMonPDB()
 		return nil, nil
 	}
 
 	monCount := c.spec.Mon.Count
 	if monCount <= 2 {
 		log.NamespacedDebug(c.Namespace, logger, "managePodBudgets is set, but mon-count <= 2. Not creating a disruptionbudget for Mons")
+		c.deleteMonPDB()
 		return nil, nil
 	}
 
@@ -107,6 +108,23 @@ func (c *Cluster) createOrUpdateMonPDB(maxUnavailable int32) (controllerutil.Ope
 		return nil
 	}
 	return controllerutil.CreateOrUpdate(c.ClusterInfo.Context, c.context.Client, pdb, mutateFunc)
+}
+
+func (c *Cluster) deleteMonPDB() {
+	pdbRequest := types.NamespacedName{Name: monPDBName, Namespace: c.Namespace}
+	monPDB := &policyv1.PodDisruptionBudget{}
+	err := c.context.Client.Get(c.ClusterInfo.Context, pdbRequest, monPDB)
+	if err != nil {
+		if !apierrors.IsNotFound(err) {
+			log.NamespacedError(c.Namespace, logger, "failed to get mon pdb %q. %v", monPDBName, err)
+		}
+		return
+	}
+	log.NamespacedDebug(c.Namespace, logger, "ensuring the mon pdb %q is deleted", monPDBName)
+	err = c.context.Client.Delete(c.ClusterInfo.Context, monPDB)
+	if err != nil {
+		log.NamespacedError(c.Namespace, logger, "failed to delete mon pdb %q. %v", monPDBName, err)
+	}
 }
 
 func (c *Cluster) getExistingMaxUnavailable() (int32, error) {
