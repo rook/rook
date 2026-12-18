@@ -277,6 +277,15 @@ func (v ZonePlacementPoolVal) pools() []string {
 
 // poolsExist reports whether any pool referenced by the placement exists in the cluster.
 // A placement whose pools do not exist cannot hold buckets and is safe to redefine.
+func (v ZonePlacementPoolVal) poolsExist(existingPools sets.Set[string]) bool {
+	for _, p := range v.pools() {
+		if existingPools.Has(p) {
+			return true
+		}
+	}
+	return false
+}
+
 // keptStorageClasses starts from the classes stored on the zone and overlays the spec.
 // A class the spec drops is kept, as stored, when its data pool still exists, so fields the
 // spec does not model survive. The zone entry is what existing objects are read through (#19069).
@@ -300,15 +309,6 @@ func keptStorageClasses(placement map[string]any, desired ZonePlacementPoolVal, 
 		classes[name] = map[string]any{"data_pool": sc.DataPool}
 	}
 	return classes
-}
-
-func (v ZonePlacementPoolVal) poolsExist(existingPools sets.Set[string]) bool {
-	for _, p := range v.pools() {
-		if existingPools.Has(p) {
-			return true
-		}
-	}
-	return false
 }
 
 // validatePoolsUnchanged compares the current placement v with desired and returns an error if a pool

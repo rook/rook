@@ -2147,7 +2147,7 @@ func Test_adjustZonePlacementPools(t *testing.T) {
 			wantErr:     false,
 		},
 		{
-			name: "storage class can be added to and removed from an existing placement",
+			name: "storage class added; dropped class with existing pool kept",
 			args: args{
 				beforeJSON: `{
     "id": "f539c2c0-e1ed-4c42-9294-41742352eeae",
@@ -2350,6 +2350,31 @@ func Test_adjustZonePlacementPools(t *testing.T) {
     ]
 }`,
 			wantChanged: false,
+		},
+		{
+			name: "storage class dropped when its pool is gone",
+			args: args{
+				beforeJSON: `{
+    "name": "test",
+    "placement_pools": [
+        {"key": "p1", "val": {"index_pool": "p1-meta:test.p1.index", "data_extra_pool": "p1-meta:test.p1.data.non-ec", "storage_classes": {"STANDARD": {"data_pool": "p1-data:test.p1.data"}, "GONE": {"data_pool": "p1-gone:test.GONE"}}, "index_type": 0, "inline_data": true}}
+    ]
+}`,
+				spec: cephv1.ObjectSharedPoolsSpec{
+					PoolPlacements: []cephv1.PoolPlacementSpec{
+						{Name: "p1", MetadataPoolName: "p1-meta", DataPoolName: "p1-data"},
+					},
+				},
+				// p1-gone no longer exists: the dropped GONE class cannot hold data and is removed.
+				existingPools: []string{"p1-meta", "p1-data"},
+			},
+			wantJSON: `{
+    "name": "test",
+    "placement_pools": [
+        {"key": "p1", "val": {"index_pool": "p1-meta:test.p1.index", "data_extra_pool": "p1-meta:test.p1.data.non-ec", "storage_classes": {"STANDARD": {"data_pool": "p1-data:test.p1.data"}}, "index_type": 0, "inline_data": true}}
+    ]
+}`,
+			wantChanged: true,
 		},
 	}
 	for _, tt := range tests {
