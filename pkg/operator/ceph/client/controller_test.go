@@ -71,6 +71,11 @@ func TestValidateClient(t *testing.T) {
 	}
 	err = ValidateClient(context, &p)
 	assert.Nil(t, err)
+
+	// a filesystem's mirroring peer user is reserved
+	p.Name = "cephfs-mirror-peer-myfs"
+	err = ValidateClient(context, &p)
+	assert.ErrorContains(t, err, "reserved name")
 }
 
 func TestGenerateClient(t *testing.T) {

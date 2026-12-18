@@ -114,6 +114,7 @@ func TestCreateFSMirrorBootstrapPeer(t *testing.T) {
 			assert.Equal(t, "peer_bootstrap", args[3])
 			assert.Equal(t, "create", args[4])
 			assert.Equal(t, fs, args[5])
+			assert.Equal(t, "client.cephfs-mirror-peer-myfs", args[6])
 			return fsMirrorToken, nil
 		}
 		return "", errors.New("unknown command")
@@ -270,4 +271,10 @@ func TestFSMirrorDaemonStatus(t *testing.T) {
 		assert.Equal(t, 23102, s[0].DaemonID)
 		assert.Equal(t, "myfsNew", s[0].Filesystems[0].Name)
 	})
+}
+
+func TestFSMirrorPeerUser(t *testing.T) {
+	assert.Equal(t, "client.cephfs-mirror-peer-myfs", FSMirrorPeerUser("myfs"))
+	assert.NotEqual(t, FSMirrorPeerUser("myfs"), FSMirrorPeerUser("myfs2"))
+	assert.Equal(t, "client.cephfs-mirror-peer-my_fs", FSMirrorPeerUser("my.fs"))
 }

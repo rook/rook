@@ -129,6 +129,12 @@ func deleteFilesystem(
 			// log the error for best effort and continue
 			log.NamedWarning(opcontroller.NsName(fs.Namespace, fs.Name), logger, "continuing to remove filesystem CR even though removal failed. %v", err)
 		}
+		// Delete the mirroring peer user even when the removal reported an error, so that it
+		// does not carry over to a later filesystem of the same name. A preserved filesystem
+		// keeps it for the peers that imported its token.
+		if err := cephclient.AuthDelete(context, clusterInfo, cephclient.FSMirrorPeerUser(fs.Name)); err != nil {
+			return errors.Wrapf(err, "failed to delete the mirroring peer user of filesystem %q", fs.Name)
+		}
 	}
 	return nil
 }

@@ -25,6 +25,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	cephv1 "github.com/rook/rook/pkg/apis/ceph.rook.io/v1"
 	"github.com/rook/rook/pkg/clusterd"
@@ -662,4 +663,70 @@ func validateStart(ctx context.Context, t *testing.T, context *clusterd.Context,
 	r, err = context.Clientset.AppsV1().Deployments(fs.Namespace).Get(ctx, fmt.Sprintf("rook-ceph-mds-%s-b", fs.Name), metav1.GetOptions{})
 	assert.Nil(t, err)
 	assert.Equal(t, fmt.Sprintf("rook-ceph-mds-%s-b", fs.Name), r.Name)
+}
+
+func TestDeleteFilesystemMirrorPeerUser(t *testing.T) {
+	const fsName = "myfs"
+	peerUser := cephclient.FSMirrorPeerUser(fsName)
+
+	tests := []struct {
+		name         string
+		preserveFS   bool
+		noDataPools  bool
+		fsRmErr      error
+		authDelErr   error
+		wantUserGone bool
+		wantErr      bool
+	}{
+		{name: "removed filesystem", wantUserGone: true},
+		{name: "preserved filesystem", preserveFS: true},
+		{name: "filesystem not created by rook", noDataPools: true},
+		{name: "filesystem removal fails", fsRmErr: errors.New("fs rm failed"), wantUserGone: true},
+		{name: "user deletion fails", authDelErr: errors.New("auth del failed"), wantUserGone: true, wantErr: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			fsDetails, err := json.Marshal(cephclient.CephFilesystemDetails{MDSMap: cephclient.MDSMap{FilesystemName: fsName}})
+			assert.NoError(t, err)
+
+			var deletedUsers []string
+			executor := &exectest.MockExecutor{
+				MockExecuteCommandWithOutput: func(command string, args ...string) (string, error) {
+					switch {
+					case len(args) >= 3 && args[0] == "auth" && args[1] == "del":
+						deletedUsers = append(deletedUsers, args[2])
+						if args[2] == peerUser {
+							return "", tc.authDelErr
+						}
+					case len(args) >= 2 && args[0] == "fs" && args[1] == "get":
+						return string(fsDetails), nil
+					case len(args) >= 2 && args[0] == "fs" && args[1] == "rm":
+						return "", tc.fsRmErr
+					}
+					return "", nil
+				},
+				MockExecuteCommandWithTimeout: func(timeout time.Duration, command string, args ...string) (string, error) {
+					// the mds config lookup
+					return "{}", nil
+				},
+			}
+			context := &clusterd.Context{Executor: executor}
+			clusterInfo := cephclient.AdminTestClusterInfo("ns")
+
+			fs := fsTest(fsName)
+			fs.Spec.PreservePoolsOnDelete = true
+			fs.Spec.PreserveFilesystemOnDelete = tc.preserveFS
+			if tc.noDataPools {
+				fs.Spec.DataPools = nil
+			}
+
+			err = deleteFilesystem(context, clusterInfo, fs, &cephv1.ClusterSpec{}, nil, "/var/lib/rook/")
+			if tc.wantErr {
+				assert.Error(t, err)
+			} else {
+				assert.NoError(t, err)
+			}
+			assert.Equal(t, tc.wantUserGone, slices.Contains(deletedUsers, peerUser), "auth del calls: %v", deletedUsers)
+		})
+	}
 }

@@ -97,6 +97,41 @@ See the CephFS mirror documentation on [how to add a bootstrap peer](https://doc
 
 Further refer to CephFS mirror documentation to [configure a directory for snapshot mirroring](https://docs.ceph.com/en/latest/dev/cephfs-mirroring/#mirroring-module-and-interface).
 
+### Bootstrap peer users
+
+Rook creates each filesystem's bootstrap peer token for a Ceph user of its own,
+`client.cephfs-mirror-peer-<filesystem>`, with any `.` in the filesystem name replaced by `_`. The
+user is authorized on that filesystem alone, and is deleted when the CephFilesystem is deleted
+unless `preserveFilesystemOnDelete` is set or the filesystem has no `dataPools`.
+
+Earlier Rook versions created the token of every filesystem for one shared user, `client.mirror`.
+After an upgrade, the Secret holds a token for the filesystem's own user, and peers that imported an
+earlier token keep working through `client.mirror`, which Rook leaves unchanged. To move a peer to the
+filesystem's own user:
+
+1. On the cluster that imported the earlier token, if its CephFilesystem lists the token's Secret in
+    `spec.mirroring.peers.secretNames`, remove the Secret from that list. Rook imports the listed
+    Secrets on every reconcile, so this keeps it from adding the earlier token back.
+
+2. On the same cluster, from the [toolbox](../../Troubleshooting/ceph-toolbox.md), find the peer
+    whose `client_name` is `client.mirror` and remove it.
+
+    ```console
+    # ceph fs snapshot mirror peer_list <fs_name>
+    # ceph fs snapshot mirror peer_remove <fs_name> <peer_uuid>
+    ```
+
+3. Import the filesystem's current token. For a peer configured through `secretNames`, replace the
+    token in the Secret and add the Secret back to the list, and Rook imports it. Otherwise, import
+    it from the toolbox as described above.
+
+4. Once no peer uses an earlier token, delete the shared user from the toolbox of the cluster that
+    created the tokens. Any peer still using an earlier token stops mirroring.
+
+    ```console
+    # ceph auth rm client.mirror
+    ```
+
 ## Verify that the snapshots have synced
 
 To check the `mirror daemon status`, please run the following command from the [toolbox](../../Troubleshooting/ceph-toolbox.md) pod.
@@ -120,7 +155,7 @@ For example :
           {
             "uuid": "a24a3366-8130-4d55-aada-95fa9d3ff94d",
             "remote": {
-              "client_name": "client.mirror",
+              "client_name": "client.cephfs-mirror-peer-myfs",
               "cluster_name": "91046889-a6aa-4f74-9fb0-f7bb111666b4",
               "fs_name": "myfs"
             },
@@ -158,7 +193,7 @@ Fetch the `ceph-client.fs-mirror` daemon admin socket file from the `/var/run/ce
     "peers": {
         "a24a3366-8130-4d55-aada-95fa9d3ff94d": {
             "remote": {
-                "client_name": "client.mirror",
+                "client_name": "client.cephfs-mirror-peer-myfs",
                 "cluster_name": "91046889-a6aa-4f74-9fb0-f7bb111666b4",
                 "fs_name": "myfs"
             }
