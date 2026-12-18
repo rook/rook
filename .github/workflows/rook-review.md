@@ -86,6 +86,9 @@ runs-on: ubuntu-22.04
 engine:
   id: claude
   bare: false
+  env:
+    # Claude Code runs Opus 5.5 at medium effort unless told otherwise.
+    CLAUDE_CODE_EFFORT_LEVEL: high
 model: copilot/claude-opus-5.5
 plugins:
   - jhoblitt/rook-claude/plugins/rook-maintainer@f35bbe9948fa043fe3e27c62726c65e2b989f0fc # v0.33.1
