@@ -2226,6 +2226,9 @@ func Test_adjustZonePlacementPools(t *testing.T) {
                     "STANDARD": {
                         "data_pool": "p1-data:test.p1.data"
                     },
+                    "OLD": {
+                        "data_pool": "p1-old:test.OLD"
+                    },
                     "COLD": {
                         "data_pool": "p1-cold:test.COLD"
                     }
@@ -2296,6 +2299,57 @@ func Test_adjustZonePlacementPools(t *testing.T) {
 			},
 			wantErr:         true,
 			wantErrContains: []string{"invalidObjStorePoolConfig", `placement "p1"`, `storage class "COLD"`, `"p1-cold:test.COLD"`, `"p1-colder:test.COLD"`},
+		},
+		{
+			name: "in-use placement missing from the spec is kept",
+			args: args{
+				beforeJSON: `{
+    "name": "test",
+    "placement_pools": [
+        {"key": "default-placement", "val": {"index_pool": "meta:test.index", "data_extra_pool": "meta:test.non-ec", "storage_classes": {"STANDARD": {"data_pool": "data:test.data"}}, "index_type": 0, "inline_data": true}},
+        {"key": "hdd", "val": {"index_pool": "hdd-meta:test.hdd.index", "data_extra_pool": "hdd-meta:test.hdd.non-ec", "storage_classes": {"STANDARD": {"data_pool": "hdd-data:test.hdd.data"}}, "index_type": 0, "inline_data": true}}
+    ]
+}`,
+				spec: cephv1.ObjectSharedPoolsSpec{
+					PoolPlacements: []cephv1.PoolPlacementSpec{
+						{Name: "fast", MetadataPoolName: "fast-meta", DataPoolName: "fast-data"},
+					},
+				},
+				existingPools: []string{"hdd-meta", "hdd-data"},
+			},
+			wantJSON: `{
+    "name": "test",
+    "placement_pools": [
+        {"key": "default-placement", "val": {"index_pool": "meta:test.index", "data_extra_pool": "meta:test.non-ec", "storage_classes": {"STANDARD": {"data_pool": "data:test.data"}}, "index_type": 0, "inline_data": true}},
+        {"key": "fast", "val": {"index_pool": "fast-meta:test.fast.index", "data_extra_pool": "fast-meta:test.fast.data.non-ec", "storage_classes": {"STANDARD": {"data_pool": "fast-data:test.fast.data"}}, "inline_data": true}},
+        {"key": "hdd", "val": {"index_pool": "hdd-meta:test.hdd.index", "data_extra_pool": "hdd-meta:test.hdd.non-ec", "storage_classes": {"STANDARD": {"data_pool": "hdd-data:test.hdd.data"}}, "index_type": 0, "inline_data": true}}
+    ]
+}`,
+			wantChanged: true,
+		},
+		{
+			name: "in-use storage class missing from the spec is kept",
+			args: args{
+				beforeJSON: `{
+    "name": "test",
+    "placement_pools": [
+        {"key": "p1", "val": {"index_pool": "p1-meta:test.p1.index", "data_extra_pool": "p1-meta:test.p1.data.non-ec", "storage_classes": {"STANDARD": {"data_pool": "p1-data:test.p1.data"}, "STANDARD_IA": {"data_pool": "p1-ia:test.STANDARD_IA", "compression_type": "zlib"}}, "index_type": 0, "inline_data": true}}
+    ]
+}`,
+				spec: cephv1.ObjectSharedPoolsSpec{
+					PoolPlacements: []cephv1.PoolPlacementSpec{
+						{Name: "p1", MetadataPoolName: "p1-meta", DataPoolName: "p1-data"},
+					},
+				},
+				existingPools: []string{"p1-meta", "p1-data", "p1-ia"},
+			},
+			wantJSON: `{
+    "name": "test",
+    "placement_pools": [
+        {"key": "p1", "val": {"index_pool": "p1-meta:test.p1.index", "data_extra_pool": "p1-meta:test.p1.data.non-ec", "storage_classes": {"STANDARD": {"data_pool": "p1-data:test.p1.data"}, "STANDARD_IA": {"data_pool": "p1-ia:test.STANDARD_IA", "compression_type": "zlib"}}, "index_type": 0, "inline_data": true}}
+    ]
+}`,
+			wantChanged: false,
 		},
 	}
 	for _, tt := range tests {

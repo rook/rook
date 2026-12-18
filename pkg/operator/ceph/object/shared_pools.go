@@ -115,7 +115,19 @@ func adjustZonePlacementPools(nsName types.NamespacedName, zone map[string]any, 
 			return nil, fmt.Errorf("unable to get pool placement name for zone %s: %w", name, err)
 		}
 		if _, inSpec := fromSpec[placementID]; !inSpec && placementID != defaultPlacementCephConfigName {
-			// remove placement if it is not in spec
+			// Keep a placement whose pools exist. Buckets are addressed by placement
+			// name, so dropping the zone entry makes existing data unreachable even
+			// though the pools are still there (#19069). A placement with no pools
+			// left in the cluster cannot hold buckets and is removed.
+			fromZone, err := parseZonePlacementPoolVal(pObj)
+			if err != nil {
+				return nil, fmt.Errorf("unable to parse pool placement %q for zone %q: %w", placementID, name, err)
+			}
+			if fromZone.poolsExist(existingPools) {
+				log.NamedDebug(nsName, logger, "zone %q placement %q is not in the spec but its pools exist, keeping it", name, placementID)
+				inConfig[placementID] = struct{}{}
+				continue
+			}
 			idxToRemove[i] = struct{}{}
 			continue
 		}
@@ -143,10 +155,7 @@ func adjustZonePlacementPools(nsName types.NamespacedName, zone map[string]any, 
 		if err != nil {
 			return nil, fmt.Errorf("unable to set data extra pool to pool placement %q for zone %q: %w", placementID, name, err)
 		}
-		scObj, err := toObj(update.StorageClasses)
-		if err != nil {
-			return nil, fmt.Errorf("unable convert to pool placement %q storage class for zone %q: %w", placementID, name, err)
-		}
+		scObj := keptStorageClasses(pObj, update, existingPools)
 
 		_, err = updateObjProperty(pObj, scObj, "val", "storage_classes")
 		if err != nil {
@@ -216,7 +225,9 @@ func getPlacementUpdate(placementID string, fromZone ZonePlacementPoolVal, pools
 	specPlacement, inSpec := fromSpec[placementID]
 	switch {
 	case inSpec && poolsExist:
-		// placement is in use: the spec may add or remove storage classes but not change pools
+		// placement is in use: the spec may add storage classes but not change pools.
+		// A storage class whose pool exists is kept even when the spec drops it:
+		// objects are read through that class (#19069).
 		if err := fromZone.validatePoolsUnchanged(specPlacement.Val); err != nil {
 			return ZonePlacementPoolVal{}, false, err
 		}
@@ -266,6 +277,31 @@ func (v ZonePlacementPoolVal) pools() []string {
 
 // poolsExist reports whether any pool referenced by the placement exists in the cluster.
 // A placement whose pools do not exist cannot hold buckets and is safe to redefine.
+// keptStorageClasses starts from the classes stored on the zone and overlays the spec.
+// A class the spec drops is kept, as stored, when its data pool still exists, so fields the
+// spec does not model survive. The zone entry is what existing objects are read through (#19069).
+func keptStorageClasses(placement map[string]any, desired ZonePlacementPoolVal, existingPools sets.Set[string]) map[string]any {
+	classes := map[string]any{}
+	val, _ := placement["val"].(map[string]any)
+	stored, _ := val["storage_classes"].(map[string]any)
+	for name, sc := range stored {
+		obj, ok := sc.(map[string]any)
+		if !ok {
+			continue
+		}
+		dataPool, _ := obj["data_pool"].(string)
+		poolName, _, _ := strings.Cut(dataPool, ":")
+		if _, inSpec := desired.StorageClasses[name]; !inSpec && !existingPools.Has(poolName) {
+			continue
+		}
+		classes[name] = obj
+	}
+	for name, sc := range desired.StorageClasses {
+		classes[name] = map[string]any{"data_pool": sc.DataPool}
+	}
+	return classes
+}
+
 func (v ZonePlacementPoolVal) poolsExist(existingPools sets.Set[string]) bool {
 	for _, p := range v.pools() {
 		if existingPools.Has(p) {
@@ -277,7 +313,8 @@ func (v ZonePlacementPoolVal) poolsExist(existingPools sets.Set[string]) bool {
 
 // validatePoolsUnchanged compares the current placement v with desired and returns an error if a pool
 // present in both differs: the index pool, the data extra pool, or the data pool of a storage class.
-// Storage classes only in one of them are ignored, so adding and removing classes is allowed.
+// Storage classes only in the desired placement are ignored, so adding a class is allowed.
+// A class present only in the current placement is kept by keptStorageClasses when its pool exists.
 func (v ZonePlacementPoolVal) validatePoolsUnchanged(desired ZonePlacementPoolVal) error {
 	const hint = "pools of an existing placement are immutable because buckets reference them; to place new buckets elsewhere add a new placement and mark it default"
 
