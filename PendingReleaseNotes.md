@@ -11,6 +11,13 @@ Notes for the v1.22.0 release, including breaking changes and new features.
 
 ## Breaking Changes
 
+- `connectionDetails` in `CephCluster` `security.kms`, and in `CephObjectStore` `security.kms` and `security.s3`, accepts
+  only the keys listed in the Key Management System documentation, and rejects other keys. Address keys such as
+  `VAULT_ADDR` and `KMIP_ENDPOINT` must not contain user information. A resource whose `connectionDetails` already holds
+  another key or value that is no longer accepted keeps working until that map is edited; new resources, and edits to
+  `connectionDetails`, must follow these rules. Re-creating a resource from a stored copy, such as a backup or a restore
+  after deletion, is a create and must follow them too, so remove other keys from existing resources after upgrading.
+  Tools that generate `connectionDetails` must keep to the listed keys.
 
 ## Features
 

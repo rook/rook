@@ -9551,7 +9551,8 @@ map[string]string
 </td>
 <td>
 <em>(Optional)</em>
-<p>ConnectionDetails contains the KMS connection details (address, port etc)</p>
+<p>ConnectionDetails contains the KMS connection details (address, port etc). Only the keys
+listed in the Key Management System documentation are accepted.</p>
 </td>
 </tr>
 <tr>

@@ -31,6 +31,7 @@ import (
 	bucketrw "github.com/rook/rook/tests/integration/object/bucket/rw"
 	"github.com/rook/rook/tests/integration/object/cosi"
 	"github.com/rook/rook/tests/integration/object/dependents"
+	objectkms "github.com/rook/rook/tests/integration/object/kms"
 	"github.com/rook/rook/tests/integration/object/notification"
 	"github.com/rook/rook/tests/integration/object/realm"
 	topickafka "github.com/rook/rook/tests/integration/object/topic/kafka"
@@ -136,6 +137,7 @@ func runObjectE2ETest(t *testing.T, k8sh *utils.K8sHelper, installer *installer.
 	defer sharedObjectStore.Destroy()
 
 	zonepools.TestZonePools(t, k8sh, sharedObjectStore)
+	objectkms.TestCephObjectStoreKMSConnectionDetails(t, k8sh, sharedObjectStore)
 	bucketlifecycle.TestObjectBucketClaimLifecycle(t, k8sh, sharedObjectStore)
 	bucketowner.TestObjectBucketClaimBucketOwner(t, k8sh, sharedObjectStore)
 	bucketrelink.TestObjectBucketClaimRelink(t, k8sh, sharedObjectStore)
