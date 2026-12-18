@@ -315,7 +315,7 @@ func TestEvictMonOnSameNode(t *testing.T) {
 		Spec: cephv1.ClusterSpec{
 			Security: cephv1.ClusterSecuritySpec{
 				CephX: cephv1.ClusterCephxConfig{
-					RBDMirrorPeer: cephv1.CephxConfig{},
+					RBDMirrorPeer: cephv1.RBDMirrorPeerCephxConfig{},
 				},
 			},
 		},
@@ -867,7 +867,7 @@ func TestExternalMons_notInSpec_InQuorum(t *testing.T) {
 		Spec: cephv1.ClusterSpec{
 			Security: cephv1.ClusterSecuritySpec{
 				CephX: cephv1.ClusterCephxConfig{
-					RBDMirrorPeer: cephv1.CephxConfig{},
+					RBDMirrorPeer: cephv1.RBDMirrorPeerCephxConfig{},
 				},
 			},
 		},
@@ -1311,7 +1311,7 @@ func getCephCluster(name, namespace string) *cephv1.CephCluster {
 		Spec: cephv1.ClusterSpec{
 			Security: cephv1.ClusterSecuritySpec{
 				CephX: cephv1.ClusterCephxConfig{
-					RBDMirrorPeer: cephv1.CephxConfig{},
+					RBDMirrorPeer: cephv1.RBDMirrorPeerCephxConfig{},
 				},
 			},
 		},
