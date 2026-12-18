@@ -25,6 +25,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	cephv1 "github.com/rook/rook/pkg/apis/ceph.rook.io/v1"
 	"github.com/rook/rook/pkg/clusterd"
@@ -662,4 +663,141 @@ func validateStart(ctx context.Context, t *testing.T, context *clusterd.Context,
 	r, err = context.Clientset.AppsV1().Deployments(fs.Namespace).Get(ctx, fmt.Sprintf("rook-ceph-mds-%s-b", fs.Name), metav1.GetOptions{})
 	assert.Nil(t, err)
 	assert.Equal(t, fmt.Sprintf("rook-ceph-mds-%s-b", fs.Name), r.Name)
+}
+
+// TestFilesystemNameOverride verifies that spec.name is used wherever Rook refers to the filesystem
+// in Ceph, while the Kubernetes resources, the MDS daemon names and the default pool names are
+// still derived from the name of the CephFilesystem resource.
+func TestFilesystemNameOverride(t *testing.T) {
+	ctx := t.Context()
+	mds.UpdateDeploymentAndWait, _ = testopk8s.UpdateDeploymentAndWaitStub()
+	configDir := t.TempDir()
+	crName := "myfs"
+	cephName := "my_ceph_fs"
+
+	fsExists := false
+	commands := [][]string{}
+	run := func(command string, args ...string) (string, error) {
+		commands = append(commands, args)
+		switch {
+		case args[0] == "fs" && args[1] == "get":
+			if !fsExists {
+				return "", errors.New("fs doesn't exist")
+			}
+			details := cephclient.CephFilesystemDetails{MDSMap: cephclient.MDSMap{FilesystemName: args[2], MetadataPool: 2, MaxMDS: 1, DataPools: []int{3}}}
+			out, _ := json.Marshal(details)
+			return string(out), nil
+		case args[0] == "fs" && args[1] == "new":
+			fsExists = true
+			return "", nil
+		case args[0] == "fs" && args[1] == "ls":
+			return "[]", nil
+		case args[0] == "fs" && args[1] == "dump":
+			return `{"standbys":[], "filesystems":[]}`, nil
+		case args[0] == "osd" && args[1] == "lspools":
+			return "[]", nil
+		case args[0] == "osd" && args[1] == "crush" && args[2] == "dump":
+			return `{"rules":[]}`, nil
+		case args[0] == "osd" && args[1] == "pool" && args[2] == "get":
+			return "", errors.New("test pool does not exist yet")
+		case args[0] == "auth" && args[1] == "get-or-create-key":
+			return `{"key":"mysecurekey"}`, nil
+		case args[0] == "config" && args[1] == "get":
+			return "{}", nil
+		case args[0] == "versions":
+			return `{"mds":{"ceph version 19.2.0-0-g2f728b9 (2f728b952cf293dd7f809ad8a0f5b5d040c43010) squid (stable)":2}}`, nil
+		}
+		return "", nil
+	}
+	executor := &exectest.MockExecutor{
+		MockExecuteCommandWithOutput: run,
+		MockExecuteCommandWithTimeout: func(timeout time.Duration, command string, args ...string) (string, error) {
+			return run(command, args...)
+		},
+	}
+	clientset := testop.New(t, 1)
+	context := &clusterd.Context{Executor: executor, ConfigDir: configDir, Clientset: clientset}
+	clusterInfo := &cephclient.ClusterInfo{FSID: "myfsid", CephVersion: version.Squid, Context: ctx}
+	ownerInfo := cephclient.NewMinimumOwnerInfoWithOwnerRef()
+
+	fs := fsTest(crName)
+	fs.Spec.Name = cephName
+
+	// hasCommand reports whether a command starting with the given arguments was run
+	hasCommand := func(prefix ...string) bool {
+		for _, args := range commands {
+			if len(args) >= len(prefix) && reflect.DeepEqual(args[0:len(prefix)], prefix) {
+				return true
+			}
+		}
+		return false
+	}
+	// assertNoFSCommandForCRName fails if any "ceph fs" command addressed a filesystem named
+	// after the resource instead of the name in Ceph
+	assertNoFSCommandForCRName := func(t *testing.T) {
+		for _, args := range commands {
+			if args[0] == "fs" && len(args) > 2 {
+				assert.NotEqual(t, crName, args[2], "command %v must not use the resource name as the filesystem name", args)
+			}
+		}
+	}
+
+	t.Run("create", func(t *testing.T) {
+		err := createFilesystem(context, clusterInfo, fs, &cephv1.ClusterSpec{}, ownerInfo, "/var/lib/rook/", false)
+		assert.NoError(t, err)
+
+		// the filesystem is created with the name from the spec on pools named after the resource
+		assert.True(t, hasCommand("fs", "new", cephName, crName+"-metadata", crName+"-data0"))
+		assert.True(t, hasCommand("fs", "set", cephName, "allow_standby_replay"))
+		assert.True(t, hasCommand("fs", "subvolumegroup", "create", cephName, defaultCSISubvolumeGroup))
+		assertNoFSCommandForCRName(t)
+
+		// the mds daemons are named after the resource and join the filesystem by its name in Ceph
+		assert.True(t, hasCommand("config", "set", "mds."+crName+"-a", "mds_join_fs", cephName))
+		assert.True(t, hasCommand("config", "set", "mds."+crName+"-b", "mds_join_fs", cephName))
+
+		// the deployments are named and labeled after the resource
+		validateStart(ctx, t, context, fs)
+		d, err := clientset.AppsV1().Deployments(fs.Namespace).Get(ctx, "rook-ceph-mds-"+crName+"-a", metav1.GetOptions{})
+		assert.NoError(t, err)
+		assert.Equal(t, crName, d.Labels["rook_file_system"])
+		assert.Equal(t, crName+"-a", d.Labels["mds"])
+		// the liveness probe looks for the mds in the filesystem by its name in Ceph
+		probe := strings.Join(d.Spec.Template.Spec.Containers[0].LivenessProbe.Exec.Command, " ")
+		assert.Contains(t, probe, fmt.Sprintf("FILESYSTEM_NAME=%q", cephName))
+	})
+
+	t.Run("update existing filesystem", func(t *testing.T) {
+		commands = [][]string{}
+		fs.Spec.MetadataServer.ActiveCount = 2
+		err := createFilesystem(context, clusterInfo, fs, &cephv1.ClusterSpec{}, ownerInfo, "/var/lib/rook/", false)
+		assert.NoError(t, err)
+
+		assert.False(t, hasCommand("fs", "new"))
+		assert.True(t, hasCommand("fs", "get", cephName))
+		assert.True(t, hasCommand("fs", "set", cephName, "max_mds", "2"))
+		assert.True(t, hasCommand("fs", "add_data_pool", cephName, crName+"-data0"))
+		assertNoFSCommandForCRName(t)
+	})
+
+	t.Run("delete", func(t *testing.T) {
+		commands = [][]string{}
+		err := deleteFilesystem(context, clusterInfo, fs, &cephv1.ClusterSpec{}, ownerInfo, "/var/lib/rook/")
+		assert.NoError(t, err)
+
+		assert.True(t, hasCommand("fs", "fail", cephName))
+		assert.True(t, hasCommand("fs", "rm", cephName))
+		assert.True(t, hasCommand("auth", "del", "mds."+crName+"-a"))
+		assertNoFSCommandForCRName(t)
+	})
+
+	t.Run("delete preserves the filesystem", func(t *testing.T) {
+		commands = [][]string{}
+		fs.Spec.PreserveFilesystemOnDelete = true
+		err := deleteFilesystem(context, clusterInfo, fs, &cephv1.ClusterSpec{}, ownerInfo, "/var/lib/rook/")
+		assert.NoError(t, err)
+
+		assert.False(t, hasCommand("fs", "rm"))
+		assertNoFSCommandForCRName(t)
+	})
 }

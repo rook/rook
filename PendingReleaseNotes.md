@@ -31,3 +31,5 @@ Notes for the v1.22.0 release, including breaking changes and new features.
 - Pool creation now sets explicit initial PG counts: data pools at 32 PGs, CephFS metadata pools at 16 PGs,
   and special metadata pools (.mgr, .nfs, .nvmeof) start from 0 (Ceph's default) since they don't require many PGs.
   This prevents pools from getting stuck at 1 PG when the autoscaler is blocked.
+- `CephFilesystem` gained `spec.name`, which sets the name of the filesystem in Ceph when it differs from the name of
+  the resource, for example to manage an existing filesystem with an underscore in its name.
