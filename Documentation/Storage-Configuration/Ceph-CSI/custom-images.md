@@ -26,7 +26,7 @@ For example, to customize the ceph-csi image:
 csi:
   cephcsi:
     repository: quay.io/cephcsi/cephcsi
-    tag: v3.18.0
+    tag: v3.18.2
 ```
 
 The chart renders these values into the `rook-csi-operator-image-set-configmap`.
