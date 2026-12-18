@@ -298,7 +298,8 @@ func UpdatedCephxStatus(didRotate bool, cfg v1.CephxConfig, runningCephVersion v
 
 // DetermineCephxKeyTypesForEntityType returns a list of CephX key types associated with the given
 // entity type. This is most useful for determining the key type(s) associated with mgr, osd,
-// and mds daemons. The mon key is not reported by `ceph auth`.
+// and mds daemons. The mon key is only reported by `ceph auth` on Ceph versions that support
+// AES256K keys, and only after the mon key has been rotated through Ceph's auth database.
 // If a daemon has no entries, an empty list is returned.
 // Optional: an entity ID prefix can be provided to filter results to only entities with the prefix.
 // For example, for mds, use the filesystem name plus a hyphen (e.g., "myfs-") to narrow results to
@@ -341,10 +342,15 @@ func DetermineCephxKeyTypesForEntityType(
 	return outp, nil
 }
 
+// ErrNoCephxKeysFound is a sentinel error returned by DetermineSingleCephxKeyType() when no keys
+// match the requested entity type and IDs in the `ceph auth dump-keys` output.
+var ErrNoCephxKeysFound = errors.New("no matching cephx keys found")
+
 // DetermineSingleCephxKeyType returns the CephX key type associated with the given
 // entities. Takes a list of entities to query of a given type.
 // Returns "Multiple" with no error when multiple types are found.
 // Returns "" (Undefined) with no error when the Ceph version does not support AES256K keys.
+// Returns an error wrapping ErrNoCephxKeysFound when no keys are found matching the given entities.
 func DetermineSingleCephxKeyType(
 	context *clusterd.Context, clusterInfo *cephclient.ClusterInfo,
 	entityType cephclient.AuthDumpKeysEntityType,
@@ -380,7 +386,7 @@ func DetermineSingleCephxKeyType(
 	}
 
 	if len(seenKeyTypes) == 0 {
-		return "", fmt.Errorf(`no matching cephx keys found for entities %q %v`, entityType, entityIds)
+		return "", errors.Wrapf(ErrNoCephxKeysFound, "entity type %q, ids %v", entityType, entityIds)
 	}
 
 	if len(seenKeyTypes) > 1 {

@@ -82,6 +82,9 @@ func checkRookClusterCephxStatus(s *suite.Suite, k8sh *utils.K8sHelper, clusterN
 
 	assert.ElementsMatch(s.T(), []string{"aes", "aes256k"}, cluster.Status.Cephx.AllowedCiphers)
 
+	// Tests AuthLoadMonKeyringIntoDatabase() that loads mon key for dump-keys use.
+	assert.Equal(s.T(), "aes256k", string(cluster.Status.Cephx.Mon.KeyType))
+
 	assert.Equal(s.T(), "aes256k", string(cluster.Status.Cephx.Mgr.KeyType))
 }
 
