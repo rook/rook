@@ -65,6 +65,13 @@ runs:
       shell: bash --noprofile --norc -eo pipefail -x {0}
       run: tests/scripts/github-action-helper.sh check_ownerreferences
 
+      # regression test: https://github.com/rook/rook/issues/18282
+    - name: verify CephX key rotation
+      shell: bash --noprofile --norc -eo pipefail -x {0}
+      run: |
+        tests/scripts/github-action-helper.sh test_rotate_cephx_keys
+        tests/scripts/github-action-helper.sh wait_for_ceph_to_be_ready osd 1
+
     - name: collect common logs
       if: always()
       uses: ./.github/workflows/collect-logs

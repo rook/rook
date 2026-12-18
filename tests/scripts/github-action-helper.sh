@@ -563,7 +563,7 @@ function deploy_cluster() {
   elif [ "$1" = "encryption" ]; then
     sed -i "s|#deviceFilter:|deviceFilter: $(block_dev_basename)\n    config:\n      encryptedDevice: \"true\"|g" cluster-test.yaml
   elif [ "$1" = "lvm" ]; then
-    sed -i "s|#deviceFilter:|devices:\n      - name: \"/dev/test-rook-vg/test-rook-lv\"|g" cluster-test.yaml
+    sed -i "s|#deviceFilter:|config:\n      encryptedDevice: \"true\"\n    devices:\n      - name: \"/dev/test-rook-vg/test-rook-lv\"|g" cluster-test.yaml
   elif [ "$1" = "two_raw_disks" ]; then
     # use two real disks as raw OSDs; ROOK_DATA_DEV and ROOK_EXTRA_DEV are
     # basenames (e.g. sdb, sdc) exported by the job. An explicit devices list
