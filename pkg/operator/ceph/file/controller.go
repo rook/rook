@@ -32,6 +32,7 @@ import (
 	"github.com/rook/rook/pkg/operator/ceph/config"
 	"github.com/rook/rook/pkg/operator/ceph/config/keyring"
 	opcontroller "github.com/rook/rook/pkg/operator/ceph/controller"
+	"github.com/rook/rook/pkg/operator/ceph/file/mds"
 	"github.com/rook/rook/pkg/operator/ceph/reporting"
 	"github.com/rook/rook/pkg/operator/k8sutil"
 	"github.com/rook/rook/pkg/util/log"
@@ -502,16 +503,36 @@ func (r *ReconcileCephFilesystem) reconcile(request reconcile.Request) (reconcil
 
 // ownerOfCephFilesystemName returns the name of another CephFilesystem CR in the same namespace
 // that manages the filesystem with the same name in Ceph, or an empty string if there is none.
-// If multiple CRs refer to the same filesystem, the oldest one manages it.
+// If multiple CRs refer to the same filesystem, a CR that already has MDS deployments keeps
+// managing it. Otherwise the oldest one manages it.
 func (r *ReconcileCephFilesystem) ownerOfCephFilesystemName(cephFilesystem *cephv1.CephFilesystem) (string, error) {
 	fsList := &cephv1.CephFilesystemList{}
 	err := r.client.List(r.opManagerContext, fsList, client.InNamespace(cephFilesystem.Namespace))
 	if err != nil {
 		return "", errors.Wrap(err, "failed to list cephFilesystems")
 	}
+	// only look up the MDS deployments if there is another CR for the same filesystem
+	var fsHasMDS *bool
 	for i := range fsList.Items {
 		other := &fsList.Items[i]
 		if other.Name == cephFilesystem.Name || other.GetNameInCeph() != cephFilesystem.GetNameInCeph() {
+			continue
+		}
+		if fsHasMDS == nil {
+			hasMDS, err := r.hasMDSDeployments(cephFilesystem)
+			if err != nil {
+				return "", err
+			}
+			fsHasMDS = &hasMDS
+		}
+		otherHasMDS, err := r.hasMDSDeployments(other)
+		if err != nil {
+			return "", err
+		}
+		if otherHasMDS != *fsHasMDS {
+			if otherHasMDS {
+				return other.Name, nil
+			}
 			continue
 		}
 		otherTime, fsTime := other.CreationTimestamp, cephFilesystem.CreationTimestamp
@@ -520,6 +541,17 @@ func (r *ReconcileCephFilesystem) ownerOfCephFilesystemName(cephFilesystem *ceph
 		}
 	}
 	return "", nil
+}
+
+// hasMDSDeployments returns whether MDS deployments exist for the CephFilesystem CR, which is
+// only the case if the CR was reconciled as the owner of its filesystem in Ceph.
+func (r *ReconcileCephFilesystem) hasMDSDeployments(cephFilesystem *cephv1.CephFilesystem) (bool, error) {
+	selector := fmt.Sprintf("%s=%s,rook_file_system=%s", k8sutil.AppAttr, mds.AppName, cephFilesystem.Name)
+	deps, err := r.context.Clientset.AppsV1().Deployments(cephFilesystem.Namespace).List(r.opManagerContext, metav1.ListOptions{LabelSelector: selector})
+	if err != nil {
+		return false, errors.Wrapf(err, "failed to list mds deployments of cephFilesystem %q", cephFilesystem.Name)
+	}
+	return len(deps.Items) > 0, nil
 }
 
 func (r *ReconcileCephFilesystem) reconcileCreateFilesystem(cephFilesystem *cephv1.CephFilesystem) (reconcile.Result, error) {

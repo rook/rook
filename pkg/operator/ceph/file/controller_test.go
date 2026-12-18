@@ -747,17 +747,33 @@ func TestOwnerOfCephFilesystemName(t *testing.T) {
 	byName := newFS("by-name", "plain", time.Minute)
 	otherNamespace := newFS("elsewhere", "shared_fs", 4*time.Hour)
 	otherNamespace.Namespace = "other"
+	// a CR that already has MDS deployments keeps the filesystem
+	runningB := newFS("running-b", "running_fs", time.Hour)
+	runningA := newFS("running-a", "running_fs", time.Hour)
+	runningOlder := newFS("running-older", "running_fs", 2*time.Hour)
 
-	cl := fake.NewClientBuilder().WithScheme(s).WithRuntimeObjects(oldest, newer, sameAgeA, sameAgeB, plain, byName, otherNamespace).Build()
-	r := &ReconcileCephFilesystem{client: cl, opManagerContext: t.Context()}
+	clientset := test.New(t, 1)
+	mdsDeployment := &apps.Deployment{ObjectMeta: metav1.ObjectMeta{
+		Name:      "rook-ceph-mds-running-b-a",
+		Namespace: namespace,
+		Labels:    map[string]string{k8sutil.AppAttr: mds.AppName, "rook_file_system": "running-b"},
+	}}
+	_, err := clientset.AppsV1().Deployments(namespace).Create(t.Context(), mdsDeployment, metav1.CreateOptions{})
+	assert.NoError(t, err)
+
+	cl := fake.NewClientBuilder().WithScheme(s).WithRuntimeObjects(oldest, newer, sameAgeA, sameAgeB, plain, byName, otherNamespace, runningB, runningA, runningOlder).Build()
+	r := &ReconcileCephFilesystem{client: cl, context: &clusterd.Context{Clientset: clientset}, opManagerContext: t.Context()}
 
 	expectedOwners := map[*cephv1.CephFilesystem]string{
-		oldest:   "",
-		newer:    "oldest",
-		sameAgeA: "",
-		sameAgeB: "same-age-a",
-		plain:    "",
-		byName:   "plain",
+		oldest:       "",
+		newer:        "oldest",
+		sameAgeA:     "",
+		sameAgeB:     "same-age-a",
+		plain:        "",
+		byName:       "plain",
+		runningB:     "",
+		runningA:     "running-b",
+		runningOlder: "running-b",
 	}
 	for fs, expected := range expectedOwners {
 		// get the object as the controller does, the client truncates the timestamps to seconds

@@ -116,7 +116,7 @@ When `name` is set:
 * The MDS deployments, the MDS daemon names, and the [generated pool names](#generated-pool-names) are still derived from the name of the CephFilesystem resource.
 * Other resources such as a [CephFilesystemSubVolumeGroup](ceph-fs-subvolumegroup-crd.md) refer to the filesystem by the name of the CephFilesystem resource.
 
-A filesystem in Ceph can only be managed by one CephFilesystem resource. If more than one resource in a namespace refers to the same filesystem, whether by `name` or by the name of the resource, Rook reconciles only the oldest one and reports an error for the others.
+A filesystem in Ceph can only be managed by one CephFilesystem resource. If more than one resource in a namespace refers to the same filesystem, whether by `name` or by the name of the resource, Rook reconciles only one of them and reports an error for the others. This is the resource that already has MDS deployments, or else the oldest one.
 
 If a filesystem with this name already exists in Ceph, Rook takes over its management and applies the settings of the CephFilesystem resource to it. To let Rook manage the existing pools of such a filesystem, set their names in `metadataPool` and `dataPools` together with `preservePoolNames: true`. Setting `preserveFilesystemOnDelete: true` is recommended, so that the filesystem remains in Ceph if the CephFilesystem resource is deleted.
 
