@@ -286,11 +286,17 @@ func TestReconcileMonPDB(t *testing.T) {
 			// nolint:gosec // G115 no overflow expected in the test
 			assert.Equalf(t, tc.expectedMaxUnAvailable, int32(existingPDB.Spec.MaxUnavailable.IntValue()),
 				"[%s]: incorrect maxUnavailable count in pdb", tc.name)
+			require.NotNil(t, metav1.GetControllerOf(existingPDB), "[%s]: PDB has no controller owner reference", tc.name)
 
 			// reconcile mon PDB again to test update
 			quorumStatus, err = c.reconcileMonPDB()
 			assert.NoError(t, err)
 			assert.NotNil(t, quorumStatus)
+
+			// the update must not append a duplicate owner reference
+			err = c.context.Client.Get(t.Context(), types.NamespacedName{Name: monPDBName, Namespace: mockNamespace}, existingPDB)
+			require.NoError(t, err)
+			assert.Len(t, existingPDB.OwnerReferences, 1)
 
 			err = c.context.Client.Delete(t.Context(), existingPDB)
 			assert.NoError(t, err)
