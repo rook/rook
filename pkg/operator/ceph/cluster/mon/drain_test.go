@@ -286,16 +286,37 @@ func TestReconcileMonPDB(t *testing.T) {
 			// nolint:gosec // G115 no overflow expected in the test
 			assert.Equalf(t, tc.expectedMaxUnAvailable, int32(existingPDB.Spec.MaxUnavailable.IntValue()),
 				"[%s]: incorrect maxUnavailable count in pdb", tc.name)
+			require.NotNil(t, metav1.GetControllerOf(existingPDB), "[%s]: PDB has no controller owner reference", tc.name)
 
 			// reconcile mon PDB again to test update
 			quorumStatus, err = c.reconcileMonPDB()
 			assert.NoError(t, err)
 			assert.NotNil(t, quorumStatus)
 
+			// the update must not append a duplicate owner reference
+			err = c.context.Client.Get(t.Context(), types.NamespacedName{Name: monPDBName, Namespace: mockNamespace}, existingPDB)
+			require.NoError(t, err)
+			assert.Len(t, existingPDB.OwnerReferences, 1)
+
 			err = c.context.Client.Delete(t.Context(), existingPDB)
 			assert.NoError(t, err)
 		})
 	}
+}
+
+func TestDeleteMonPDB(t *testing.T) {
+	c := createFakeClusterWithExecutor(t, &cephv1.CephCluster{}, "v1.21.0", nil)
+	_, err := c.createOrUpdateMonPDB(1)
+	require.NoError(t, err)
+
+	pdbRequest := types.NamespacedName{Name: monPDBName, Namespace: mockNamespace}
+	pdb := &policyv1.PodDisruptionBudget{}
+	require.NoError(t, c.context.Client.Get(t.Context(), pdbRequest, pdb))
+
+	c.deleteMonPDB()
+
+	err = c.context.Client.Get(t.Context(), pdbRequest, pdb)
+	assert.True(t, kerrors.IsNotFound(err), "mon PDB should be deleted")
 }
 
 func TestGetMaxUnavailableMonPodCount(t *testing.T) {

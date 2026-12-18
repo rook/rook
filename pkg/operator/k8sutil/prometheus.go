@@ -30,6 +30,9 @@ import (
 )
 
 func getMonitoringClient(context *clusterd.Context) (*monitoringclient.Clientset, error) {
+	if context.KubeConfig == nil {
+		return nil, fmt.Errorf("no kube config to create the monitoring client")
+	}
 	client, err := monitoringclient.NewForConfig(context.KubeConfig)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get monitoring client. %v", err)
@@ -137,4 +140,18 @@ func CreateOrUpdateServiceMonitor(context *clusterd.Context, ctx context.Context
 		return nil, fmt.Errorf("failed to update servicemonitor. %v", err)
 	}
 	return sm, nil
+}
+
+// DeleteServiceMonitor deletes a ServiceMonitor. It returns nil if the object is
+// already gone.
+func DeleteServiceMonitor(context *clusterd.Context, ctx context.Context, namespace, name string) error {
+	client, err := getMonitoringClient(context)
+	if err != nil {
+		return fmt.Errorf("failed to get monitoring client. %v", err)
+	}
+	err = client.MonitoringV1().ServiceMonitors(namespace).Delete(ctx, name, metav1.DeleteOptions{})
+	if err != nil && !kerrors.IsNotFound(err) {
+		return fmt.Errorf("failed to delete servicemonitor %q in namespace %q. %v", name, namespace, err)
+	}
+	return nil
 }
