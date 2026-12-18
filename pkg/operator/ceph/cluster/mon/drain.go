@@ -97,6 +97,13 @@ func (c *Cluster) createOrUpdateMonPDB(maxUnavailable int32) (controllerutil.Ope
 			Selector:       selector,
 			MaxUnavailable: &intstr.IntOrString{IntVal: maxUnavailable},
 		}
+		// Set the owner reference on existing PDBs as well, so a PDB created by an
+		// older Rook version is garbage collected with the CephCluster.
+		if c.ownerInfo != nil && metav1.GetControllerOf(pdb) == nil {
+			if err := c.ownerInfo.SetControllerReference(pdb); err != nil {
+				return errors.Wrapf(err, "failed to set owner reference on mon pdb %q", pdb.Name)
+			}
+		}
 		return nil
 	}
 	return controllerutil.CreateOrUpdate(c.ClusterInfo.Context, c.context.Client, pdb, mutateFunc)
