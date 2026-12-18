@@ -304,6 +304,21 @@ func TestReconcileMonPDB(t *testing.T) {
 	}
 }
 
+func TestDeleteMonPDB(t *testing.T) {
+	c := createFakeClusterWithExecutor(t, &cephv1.CephCluster{}, "v1.21.0", nil)
+	_, err := c.createOrUpdateMonPDB(1)
+	require.NoError(t, err)
+
+	pdbRequest := types.NamespacedName{Name: monPDBName, Namespace: mockNamespace}
+	pdb := &policyv1.PodDisruptionBudget{}
+	require.NoError(t, c.context.Client.Get(t.Context(), pdbRequest, pdb))
+
+	c.deleteMonPDB()
+
+	err = c.context.Client.Get(t.Context(), pdbRequest, pdb)
+	assert.True(t, kerrors.IsNotFound(err), "mon PDB should be deleted")
+}
+
 func TestGetMaxUnavailableMonPodCount(t *testing.T) {
 	testCases := []struct {
 		name        string
