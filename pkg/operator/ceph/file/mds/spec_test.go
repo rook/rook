@@ -17,6 +17,8 @@ limitations under the License.
 package mds
 
 import (
+	"context"
+	"errors"
 	"testing"
 
 	"github.com/rook/rook/pkg/operator/ceph/config"
@@ -35,7 +37,10 @@ import (
 	v1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 func testDeploymentObject(t *testing.T, network cephv1.NetworkSpec) (*apps.Deployment, error) {
@@ -235,5 +240,43 @@ func TestMDSStartupProbe(t *testing.T) {
 	t.Run("disabled", func(t *testing.T) {
 		container := makeContainer(t, &cephv1.ProbeSpec{Disabled: true, Probe: &v1.Probe{TimeoutSeconds: 15}})
 		assert.Nil(t, container.StartupProbe)
+	})
+}
+
+func TestScaleMdsDeployment(t *testing.T) {
+	ctx := context.TODO()
+	deployment := &apps.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "rook-ceph-mds-myfs-a", Namespace: "ns"},
+		Spec:       apps.DeploymentSpec{Replicas: new(int32(1))},
+	}
+
+	t.Run("scale to 0", func(t *testing.T) {
+		clientset := fake.NewSimpleClientset(deployment.DeepCopy())
+		err := scaleMdsDeployment(ctx, &clusterd.Context{Clientset: clientset}, "ns", deployment, 0)
+		require.NoError(t, err)
+		d, err := clientset.AppsV1().Deployments("ns").Get(ctx, deployment.Name, metav1.GetOptions{})
+		require.NoError(t, err)
+		assert.Equal(t, int32(0), *d.Spec.Replicas)
+	})
+
+	t.Run("scale a missing deployment to 0", func(t *testing.T) {
+		clientset := fake.NewSimpleClientset()
+		err := scaleMdsDeployment(ctx, &clusterd.Context{Clientset: clientset}, "ns", deployment, 0)
+		assert.NoError(t, err)
+	})
+
+	t.Run("scale a missing deployment to 1", func(t *testing.T) {
+		clientset := fake.NewSimpleClientset()
+		err := scaleMdsDeployment(ctx, &clusterd.Context{Clientset: clientset}, "ns", deployment, 1)
+		assert.Error(t, err)
+	})
+
+	t.Run("get fails", func(t *testing.T) {
+		clientset := fake.NewSimpleClientset(deployment.DeepCopy())
+		clientset.PrependReactor("get", "deployments", func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, errors.New("connection refused")
+		})
+		err := scaleMdsDeployment(ctx, &clusterd.Context{Clientset: clientset}, "ns", deployment, 0)
+		assert.Error(t, err)
 	})
 }
