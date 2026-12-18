@@ -30,6 +30,7 @@ import (
 	"github.com/rook/rook/pkg/operator/ceph/reporting"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/events"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
@@ -49,7 +50,6 @@ import (
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 const (
@@ -196,13 +196,6 @@ func (r *ReconcileObjectZone) reconcile(request reconcile.Request) (reconcile.Re
 		return reconcile.Result{}, *cephObjectZone, errors.Wrap(err, "failed to populate cluster info")
 	}
 
-	// validate the zone settings
-	err = r.validateZoneCR(cephObjectZone)
-	if err != nil {
-		r.updateStatus(k8sutil.ObservedGenerationNotAvailable, request.NamespacedName, k8sutil.ReconcileFailedStatus)
-		return reconcile.Result{}, *cephObjectZone, errors.Wrapf(err, "invalid CephObjectZone CR %q", cephObjectZone.Name)
-	}
-
 	// Make sure an ObjectZoneGroup is present
 	realmName, reconcileResponse, err := r.getCephObjectZoneGroup(cephObjectZone)
 	if err != nil {
@@ -224,6 +217,13 @@ func (r *ReconcileObjectZone) reconcile(request reconcile.Request) (reconcile.Re
 	if !cephObjectZone.GetDeletionTimestamp().IsZero() {
 		res, err := r.deleteCephObjectZone(cephObjectZone, realmName)
 		return res, *cephObjectZone, err
+	}
+
+	// validate the zone settings (after deletion check so zones can be deleted even in mixed state)
+	err = r.validateZoneCR(cephObjectZone)
+	if err != nil {
+		r.updateStatus(k8sutil.ObservedGenerationNotAvailable, request.NamespacedName, k8sutil.ReconcileFailedStatus)
+		return reconcile.Result{}, *cephObjectZone, errors.Wrapf(err, "invalid CephObjectZone CR %q", cephObjectZone.Name)
 	}
 
 	// Start object reconciliation, updating status for this
@@ -425,6 +425,12 @@ func (r *ReconcileObjectZone) validateZoneCR(z *cephv1.CephObjectZone) error {
 	if z.Spec.ZoneGroup == "" {
 		return errors.New("missing zonegroup")
 	}
+
+	// Scan all pools to populate deviceClass cache before validation
+	if _, err := pool.ClusterUsesDeviceClasses(r.opManagerContext, r.client, r.clusterInfo); err != nil {
+		return errors.Wrap(err, "failed to scan device classes")
+	}
+
 	if err := pool.ValidatePoolSpec(r.context, r.clusterInfo, r.clusterSpec, &z.Spec.MetadataPool); err != nil {
 		return errors.Wrap(err, "invalid metadata pool spec")
 	}
