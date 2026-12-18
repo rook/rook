@@ -116,6 +116,12 @@ func predicateForNodeWatcher[T *corev1.Node](ctx context.Context, client client.
 				return false
 			}
 
+			// mark down the OSDs on an out-of-service node directly from the watch, so it does
+			// not depend on a CephCluster reconcile that may be blocked. This does not force a
+			// reconcile; fall through to the normal node-change logic to decide whether one is
+			// warranted (see tnf.go).
+			markDownTaintedNodeOSDs(ctx, context, client, objNew)
+
 			clientCluster := newClientCluster(client, objNew.GetNamespace(), context)
 			return clientCluster.onK8sNode(ctx, objNew, opNamespace)
 		},
