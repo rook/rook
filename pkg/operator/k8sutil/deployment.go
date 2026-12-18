@@ -93,7 +93,7 @@ func UpdateDeploymentAndWait(ctx context.Context, clusterContext *clusterd.Conte
 
 	// Let's verify the deployment can be stopped
 	if err := verifyCallback("stop"); err != nil {
-		return fmt.Errorf("failed to check if deployment %q can be updated. %v", modifiedDeployment.Name, err)
+		return fmt.Errorf("failed to check if deployment %q can be updated. %w", modifiedDeployment.Name, err) // must wrap error with %w here!
 	}
 
 	// Set hash annotation to the newly generated deployment

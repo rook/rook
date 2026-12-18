@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"time"
 
 	csiopv1 "github.com/ceph/ceph-csi-operator/api/v1"
 	"github.com/coreos/pkg/capnslog"
@@ -394,6 +395,14 @@ func (r *ReconcileCephCluster) reconcile(request reconcile.Request) (reconcile.R
 		if errors.Is(r.opManagerContext.Err(), context.Canceled) {
 			log.NamespacedInfo(request.Namespace, logger, "context cancelled, exiting reconcile")
 			return reconcile.Result{}, *cephCluster, nil
+		}
+		if errors.Is(err, mon.ErrMonQuorumWait) {
+			delay := cephCluster.Spec.HealthCheck.DaemonHealth.Monitor.Interval
+			if delay == nil {
+				delay = &metav1.Duration{Duration: 45 * time.Second}
+			}
+			log.NamespacedInfo(request.Namespace, logger, "waiting for mons to rejoin quorum, requeuing after %.0f seconds", delay.Duration.Seconds())
+			return reconcile.Result{RequeueAfter: delay.Duration + 3*time.Second}, *cephCluster, err
 		}
 
 		return reconcile.Result{}, *cephCluster, errors.Wrapf(err, "failed to reconcile cluster %q", cephCluster.Name)

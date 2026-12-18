@@ -584,7 +584,13 @@ func renderFloatingMonTemplate(name, templateData string, drbdParams map[string]
 	return buf.Bytes(), nil
 }
 
-// UpdateCephDeploymentAndWait verifies a deployment can be stopped or continued
+// ErrMonQuorumWait is the sentinel error wrapped by the error returned when a mon deployment
+// update is deferred because not all the other mons are in quorum.
+var ErrMonQuorumWait = errors.New("waiting for all the ceph monitors to be in quorum")
+
+// UpdateCephDeploymentAndWait verifies a deployment can be stopped or continued. If a mon
+// deployment update is deferred while waiting for the other mons to be in quorum, the returned
+// error wraps monQuorumWaitErr.
 func UpdateCephDeploymentAndWait(context *clusterd.Context, clusterInfo *client.ClusterInfo, deployment *apps.Deployment, daemonType, daemonName string, skipUpgradeChecks, continueUpgradeAfterChecksEvenIfNotHealthy bool) error {
 	callback := func(action string) error {
 		// At this point, we are in an upgrade
@@ -595,6 +601,16 @@ func UpdateCephDeploymentAndWait(context *clusterd.Context, clusterInfo *client.
 
 		log.NamespacedInfo(clusterInfo.Namespace, logger, "checking if we can %s the deployment %s", action, deployment.Name)
 		if action == "stop" {
+			// Updating a mon deployment restarts the mon pod. Wait to update it until all the
+			// other mons are in quorum, since restarting a mon while another mon is out of
+			// quorum could cause the quorum to be lost. The mon being updated is excluded from
+			// the check because restarting a mon that is already out of quorum cannot further
+			// reduce the quorum, and the update may be what allows the mon to rejoin.
+			if daemonType == config.MonType {
+				if err := allMonsInQuorum(context, clusterInfo, daemonName); err != nil {
+					return errors.Wrapf(err, "not updating the mon deployment %q", deployment.Name)
+				}
+			}
 			err := client.OkToStop(context, clusterInfo, deployment.Name, daemonType, daemonName)
 			if err != nil {
 				if continueUpgradeAfterChecksEvenIfNotHealthy {
@@ -619,6 +635,5 @@ func UpdateCephDeploymentAndWait(context *clusterd.Context, clusterInfo *client.
 		return nil
 	}
 
-	err := k8sutil.UpdateDeploymentAndWait(clusterInfo.Context, context, deployment, clusterInfo.Namespace, callback)
-	return err
+	return k8sutil.UpdateDeploymentAndWait(clusterInfo.Context, context, deployment, clusterInfo.Namespace, callback)
 }

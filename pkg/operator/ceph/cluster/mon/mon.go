@@ -1139,6 +1139,12 @@ func (c *Cluster) startDeployments(mons []*monConfig, requireAllInQuorum bool, m
 		schedule := c.mapping.Schedule[mons[i].DaemonName]
 		err := c.startMon(mons[i], schedule)
 		if err != nil {
+			// If the update was deferred while waiting for the other mons to be in quorum,
+			// abort the orchestration instead of continuing, so the reconcile is requeued and
+			// the update is retried once all the mons are back in quorum.
+			if errors.Is(err, ErrMonQuorumWait) {
+				return err
+			}
 			if c.isUpgrade {
 				// if we're upgrading, we don't want to risk the health of the cluster by continuing to upgrade
 				// and potentially cause more mons to fail. Therefore, we abort if the mon failed to start after upgrade.
@@ -1888,6 +1894,40 @@ func monFoundInQuorum(name string, monQuorumStatusResp cephclient.MonStatusRespo
 	return slices.Contains(monQuorumStatusResp.Quorum, monMapEntry.Rank)
 }
 
+// errMonsNotInQuorum is the base error for conditions where an operation that could impact the
+// health of the monitor quorum must wait because not all the monitors are in quorum. Callers that
+// need to react to this condition can test for it with errors.Is().
+var errMonsNotInQuorum = errors.New("not all ceph monitors are in quorum")
+
+// allMonsInQuorum returns nil if every monitor in the mon map is in quorum. If a monitor is out
+// of quorum, or if the quorum status cannot be retrieved to confirm that the quorum is healthy,
+// an error wrapping errMonsNotInQuorum is returned. The monitor named by exceptMon is not
+// checked: restarting a monitor that is already out of quorum cannot further reduce the quorum,
+// so it is safe to update that monitor's deployment, for example to repair the reason it is out
+// of quorum.
+func allMonsInQuorum(context *clusterd.Context, clusterInfo *cephclient.ClusterInfo, exceptMon string) error {
+	quorumStatus, err := cephclient.GetMonQuorumStatus(context, clusterInfo)
+	if err != nil {
+		// if the quorum status cannot be queried, the safety of proceeding is unknown
+		return errors.Wrap(errMonsNotInQuorum, err.Error())
+	}
+
+	var monsOutOfQuorum []string
+	for _, mon := range quorumStatus.MonMap.Mons {
+		if mon.Name == exceptMon {
+			continue
+		}
+		if !monInQuorum(mon, quorumStatus.Quorum) {
+			monsOutOfQuorum = append(monsOutOfQuorum, mon.Name)
+		}
+	}
+	if len(monsOutOfQuorum) > 0 {
+		return errors.Wrapf(errMonsNotInQuorum, "mons %v are not in quorum", monsOutOfQuorum)
+	}
+
+	return nil
+}
+
 func requiredDuringScheduling(spec *cephv1.ClusterSpec) bool {
 	return spec.Network.IsHost() || !spec.Mon.AllowMultiplePerNode
 }
@@ -1923,6 +1963,15 @@ func (c *Cluster) RotateMonCephxKeys(clusterObj *cephv1.CephCluster) (bool, erro
 	if !cephclient.Aes256kKeysSupported(c.ClusterInfo.CephVersion) { // mon key rotation requires aes256k support
 		log.NamespacedDebug(c.Namespace, logger, "cephx key rotation for mons in namespace %q is indicated, but ceph version %#v does not support mon key rotation", c.Namespace, c.ClusterInfo.CephVersion)
 		return false, nil
+	}
+
+	// The mon key is shared by all the mon daemons, and rotating it invalidates the key the
+	// running mons are using. Only rotate while all the mons are in quorum: if a mon is out of
+	// quorum, the rotated key would prevent it from rejoining, and restarting the remaining mons
+	// so they pick up the new key could cause the quorum to be lost. Returning an error here
+	// requeues the reconcile so the rotation is retried once the quorum is healthy again.
+	if err := allMonsInQuorum(c.context, c.ClusterInfo, ""); err != nil {
+		return false, errors.Wrapf(err, "not rotating the cephx keys for mon daemons in the namespace %q", c.ClusterInfo.Namespace)
 	}
 
 	log.NamespacedInfo(c.Namespace, logger, "cephx keys for mon daemons in the namespace %q will be rotated", c.ClusterInfo.Namespace)
