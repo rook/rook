@@ -37,7 +37,7 @@ python3 create-external-cluster-resources.py --rbd-data-pool-name <pool_name> --
 * `--rgw-zone-name`: (optional) Provides the name of the rgw-zone
 * `--rgw-zonegroup-name`: (optional) Provides the name of the rgw-zone-group
 * `--upgrade`: (optional) Upgrades the cephCSIKeyrings(For example: client.csi-cephfs-provisioner) and client.healthchecker ceph users with new permissions needed for the new cluster version and older permission will still be applied.
-* `--restricted-auth-permission`: (optional) Restrict cephCSIKeyrings auth permissions to specific pools, and cluster. Mandatory flags that need to be set are `--rbd-data-pool-name`, and `--k8s-cluster-name`. `--cephfs-filesystem-name` flag can also be passed in case of CephFS user restriction, so it can restrict users to particular CephFS filesystem.
+* `--restricted-auth-permission`: (optional) Restrict cephCSIKeyrings auth permissions to specific pools, and cluster. Mandatory flags that need to be set are `--rbd-data-pool-name`, and `--k8s-cluster-name`. `--cephfs-filesystem-name` flag can also be passed in case of CephFS user restriction, so it can restrict users to particular CephFS filesystem. The restriction limits what the keys reach. It is not a security boundary between consumer clusters: see [Security boundary](external-cluster.md#security-boundary).
 * `--v2-port-enable`: (optional, **deprecated**) v2 mon port (3300) is now selected by default. This flag is ignored.
 * `--v1-port-enable`: (optional) Use v1 mon port (6789) instead of the default v2 port (3300). Only required if your Ceph cluster does not support v2 (msgr2) protocol.
 * `--topology-pools`: (optional) Comma-separated list of topology-constrained rbd pools
@@ -94,9 +94,12 @@ python3 create-external-cluster-resources.py --config-file /config.ini
 
 ### Multi-tenancy
 
-To enable multi-tenancy, run the script with the `--restricted-auth-permission` flag and pass the mandatory flags with it,
-It will generate the secrets which you can use for creating new `Consumer cluster` deployment using the same `Provider cluster`(ceph cluster).
-So you would be running different isolated consumer clusters on top of single `Provider cluster`.
+To connect more than one consumer cluster to the same `Provider cluster`, run the script once for each consumer with the `--restricted-auth-permission` flag and pass the mandatory flags with it.
+It will generate the secrets which you can use for creating a new `Consumer cluster` deployment using the same `Provider cluster` (ceph cluster), with CSI users that are restricted to the given pools and cluster.
+
+!!! warning
+    The restricted users are not a security boundary, and the consumer clusters are not isolated from each other.
+    The `Provider cluster` and all of its consumer clusters are a single administrative domain: see [Security boundary](external-cluster.md#security-boundary).
 
 !!! note
     Restricting the csi-users per pool, and per cluster will require creating new csi-users and new secrets for that csi-users.

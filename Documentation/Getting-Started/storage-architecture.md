@@ -74,7 +74,7 @@ A ReadWriteMany volume can be mounted on multiple nodes for your application to 
 
 In the diagram above, the flow to create an application with access to an S3 bucket is:
 
-- The (orange) app creates an ObjectBucketClaim (OBC) to request a bucket
+- An ObjectBucketClaim (OBC) for the (orange) app requests a bucket
 - The Rook operator creates a Ceph RGW bucket (via the lib-bucket-provisioner)
 - The Rook operator creates a secret with the credentials for accessing the bucket and a configmap with bucket information
 - The app retrieves the credentials from the secret
