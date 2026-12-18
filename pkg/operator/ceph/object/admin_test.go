@@ -17,11 +17,16 @@ limitations under the License.
 package object
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/ceph/go-ceph/rgw/admin"
 	"github.com/coreos/pkg/capnslog"
 	"github.com/pkg/errors"
 	cephv1 "github.com/rook/rook/pkg/apis/ceph.rook.io/v1"
@@ -201,6 +206,55 @@ func TestExtractJSONLogsOutputOnlyUnderTrace(t *testing.T) {
 				assert.Contains(t, logBuf.String(), secretKey)
 			} else {
 				assert.NotContains(t, logBuf.String(), secretKey)
+			}
+		})
+	}
+}
+
+func TestAdminOpsHTTPClientLogsExchangeOnlyUnderTrace(t *testing.T) {
+	// the full exchange carries the request signature and, from user calls, the user's S3 secret
+	// key, so it is logged only at the TRACE level that ROOK_LOG_LEVEL=TRACE_INSECURE unlocks.
+	const (
+		accessKey     = "EXAMPLEADMINACCESSKEY"
+		userSecretKey = "EXAMPLEUSERSECRETKEY0000000000000000000001"
+	)
+	userInfo := `{"user_id": "my-user", "keys": [{"user": "my-user", "access_key": "EXAMPLEUSERACCESSKEY", "secret_key": "` + userSecretKey + `"}]}`
+	mockClient := &MockClient{
+		MockDo: func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader(userInfo)),
+			}, nil
+		},
+	}
+
+	for _, tc := range []struct {
+		level  capnslog.LogLevel
+		logged bool
+	}{
+		{level: capnslog.DEBUG, logged: false},
+		{level: capnslog.TRACE, logged: true},
+	} {
+		t.Run(tc.level.String(), func(t *testing.T) {
+			logBuf := captureLogsAtLevel(t, tc.level)
+
+			httpClient := AdminOpsHTTPClient(mockClient, logger)
+			if !tc.logged {
+				// the logging wrapper is not installed at all, so no change to the level of its
+				// log lines can expose the exchange below TRACE
+				assert.Same(t, mockClient, httpClient)
+			}
+			api, err := admin.New("http://rgw.example", accessKey, "EXAMPLEADMINSECRETKEY", httpClient)
+			require.NoError(t, err)
+			user, err := api.GetUser(context.TODO(), admin.User{ID: "my-user"})
+			require.NoError(t, err)
+			require.Equal(t, userSecretKey, user.Keys[0].SecretKey)
+
+			if tc.logged {
+				assert.Contains(t, logBuf.String(), "Authorization: AWS4-HMAC-SHA256 Credential="+accessKey)
+				assert.Contains(t, logBuf.String(), userSecretKey)
+			} else {
+				assert.Empty(t, logBuf.String())
 			}
 		})
 	}

@@ -36,6 +36,8 @@ func TestSetGlobalLogLevel(t *testing.T) {
 		{"WARNING is supported", "WARNING", capnslog.WARNING},
 		{"ERROR is supported", "ERROR", capnslog.ERROR},
 		{"TRACE will be turned into DEBUG", "TRACE", capnslog.DEBUG},
+		{"T will be turned into DEBUG", "T", capnslog.DEBUG},
+		{"5 will be turned into DEBUG", "5", capnslog.DEBUG},
 		{"TRACE_INSECURE will be turned into TRACE", "TRACE_INSECURE", capnslog.TRACE},
 		{"an invalid input will be turned into INFO", "INVALID", capnslog.INFO},
 	}
