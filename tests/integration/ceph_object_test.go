@@ -29,6 +29,7 @@ import (
 	bucketquota "github.com/rook/rook/tests/integration/object/bucket/quota"
 	bucketrelink "github.com/rook/rook/tests/integration/object/bucket/relink"
 	bucketrw "github.com/rook/rook/tests/integration/object/bucket/rw"
+	buckettags "github.com/rook/rook/tests/integration/object/bucket/tags"
 	"github.com/rook/rook/tests/integration/object/cosi"
 	"github.com/rook/rook/tests/integration/object/dependents"
 	"github.com/rook/rook/tests/integration/object/notification"
@@ -142,6 +143,7 @@ func runObjectE2ETest(t *testing.T, k8sh *utils.K8sHelper, installer *installer.
 	bucketpolicy.TestObjectBucketClaimPolicy(t, k8sh, sharedObjectStore)
 	bucketquota.TestObjectBucketClaimQuota(t, k8sh, sharedObjectStore)
 	bucketrw.TestObjectBucketClaimReadWrite(t, k8sh, sharedObjectStore)
+	buckettags.TestObjectBucketClaimTags(t, k8sh, sharedObjectStore)
 	userkeys.TestObjectStoreUserKeys(t, k8sh, sharedObjectStore)
 	topickafka.TestBucketTopicKafka(t, k8sh, sharedObjectStore)
 	useropmask.TestObjectStoreUserOpMask(t, k8sh, sharedObjectStore)

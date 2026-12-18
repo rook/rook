@@ -38,6 +38,7 @@ must not collide with std-lib package names (no `io`, no `http`).
 | `bucket/quota` | `object/bucket` | OBC maxObjects user quota + bucketMaxObjects/bucketMaxSize bucket quota |
 | `bucket/relink` | `object/bucket` | OBC refused an existing bucket owned by another user |
 | `bucket/rw` | `object/bucket` | OBC S3 read/write/delete + OBC-stays-Bound |
+| `bucket/tags` | `object/bucket` | OBC bucketTags management, and its refusal for an existing bucket |
 | `cosi` | `object/cosi` | CephCOSIDriver + COSI bucket provisioning |
 | `dependents` | `object` | CephObjectStore deletion blocked by dependents |
 | `notification` | `object/notification` | CephBucketNotification HTTP endpoint delivery |
