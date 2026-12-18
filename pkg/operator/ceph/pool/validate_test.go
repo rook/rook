@@ -206,6 +206,94 @@ func TestValidatePool(t *testing.T) {
 		assert.Error(t, err)
 		assert.EqualError(t, err, "failure and subfailure domain cannot be identical")
 	})
+
+	stretchClusterSpec := &cephv1.ClusterSpec{
+		Mon: cephv1.MonSpec{
+			StretchCluster: &cephv1.StretchClusterSpec{
+				Zones: []cephv1.MonZoneSpec{
+					{Name: "zone-b", Arbiter: false},
+					{Name: "zone-c", Arbiter: false},
+					{Name: "zone-a", Arbiter: true},
+				},
+			},
+		},
+	}
+
+	t.Run("stretch cluster rejects non-size-4 replicated pool", func(t *testing.T) {
+		p := cephv1.CephBlockPool{ObjectMeta: metav1.ObjectMeta{Name: "mypool", Namespace: clusterInfo.Namespace}}
+		p.Spec.Replicated.Size = 3
+		err := validatePool(context, clusterInfo, stretchClusterSpec, &p)
+		assert.Error(t, err)
+		assert.EqualError(t, err, "pools in a stretch cluster must have replication size 4")
+	})
+
+	t.Run("stretch cluster rejects EC pool", func(t *testing.T) {
+		p := cephv1.CephBlockPool{ObjectMeta: metav1.ObjectMeta{Name: "mypool", Namespace: clusterInfo.Namespace}}
+		p.Spec.ErasureCoded.CodingChunks = 1
+		p.Spec.ErasureCoded.DataChunks = 2
+		err := validatePool(context, clusterInfo, stretchClusterSpec, &p)
+		assert.Error(t, err)
+		assert.EqualError(t, err, "erasure coded pools are not supported in stretch clusters")
+	})
+
+	t.Run("stretch cluster allows size-4 replicated pool", func(t *testing.T) {
+		p := cephv1.CephBlockPool{ObjectMeta: metav1.ObjectMeta{Name: "mypool", Namespace: clusterInfo.Namespace}}
+		p.Spec.Replicated.Size = 4
+		err := validatePool(context, clusterInfo, stretchClusterSpec, &p)
+		assert.NoError(t, err)
+	})
+
+	t.Run("zone-local pool with valid zone allows replica size 1", func(t *testing.T) {
+		p := cephv1.CephBlockPool{ObjectMeta: metav1.ObjectMeta{Name: "mypool", Namespace: clusterInfo.Namespace}}
+		p.Spec.Replicated.Size = 1
+		p.Spec.Replicated.RequireSafeReplicaSize = false
+		p.Spec.Zone = "zone-b"
+		err := validatePool(context, clusterInfo, stretchClusterSpec, &p)
+		assert.NoError(t, err)
+	})
+
+	t.Run("zone-local pool with valid zone allows replica size 2", func(t *testing.T) {
+		p := cephv1.CephBlockPool{ObjectMeta: metav1.ObjectMeta{Name: "mypool", Namespace: clusterInfo.Namespace}}
+		p.Spec.Replicated.Size = 2
+		p.Spec.Zone = "zone-c"
+		err := validatePool(context, clusterInfo, stretchClusterSpec, &p)
+		assert.NoError(t, err)
+	})
+
+	t.Run("zone-local pool with valid zone allows replica size 3", func(t *testing.T) {
+		p := cephv1.CephBlockPool{ObjectMeta: metav1.ObjectMeta{Name: "mypool", Namespace: clusterInfo.Namespace}}
+		p.Spec.Replicated.Size = 3
+		p.Spec.Zone = "zone-b"
+		err := validatePool(context, clusterInfo, stretchClusterSpec, &p)
+		assert.NoError(t, err)
+	})
+
+	t.Run("zone-local EC pool with valid zone succeeds", func(t *testing.T) {
+		p := cephv1.CephBlockPool{ObjectMeta: metav1.ObjectMeta{Name: "mypool", Namespace: clusterInfo.Namespace}}
+		p.Spec.ErasureCoded.CodingChunks = 1
+		p.Spec.ErasureCoded.DataChunks = 2
+		p.Spec.Zone = "zone-c"
+		err := validatePool(context, clusterInfo, stretchClusterSpec, &p)
+		assert.NoError(t, err)
+	})
+
+	t.Run("zone-local pool with arbiter zone fails", func(t *testing.T) {
+		p := cephv1.CephBlockPool{ObjectMeta: metav1.ObjectMeta{Name: "mypool", Namespace: clusterInfo.Namespace}}
+		p.Spec.Replicated.Size = 2
+		p.Spec.Zone = "zone-a"
+		err := validatePool(context, clusterInfo, stretchClusterSpec, &p)
+		assert.Error(t, err)
+		assert.Contains(t, err.Error(), "not a valid non-arbiter data zone")
+	})
+
+	t.Run("zone-local pool with nonexistent zone fails", func(t *testing.T) {
+		p := cephv1.CephBlockPool{ObjectMeta: metav1.ObjectMeta{Name: "mypool", Namespace: clusterInfo.Namespace}}
+		p.Spec.Replicated.Size = 2
+		p.Spec.Zone = "zone-x"
+		err := validatePool(context, clusterInfo, stretchClusterSpec, &p)
+		assert.Error(t, err)
+		assert.Contains(t, err.Error(), "not a valid non-arbiter data zone")
+	})
 }
 
 func TestValidateCrushProperties(t *testing.T) {
