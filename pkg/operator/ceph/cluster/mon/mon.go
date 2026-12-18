@@ -961,10 +961,6 @@ func (c *Cluster) assignMons(mons []*monConfig, monsToSkipReconcile sets.Set[str
 		defer c.removeCanaryDeployments(monCanaryLabelSelector)
 	}
 
-	var monSchedulingWait sync.WaitGroup
-	var resultLock sync.Mutex
-	failedMonSchedule := false
-
 	// ensure that all monitors have either (1) a node assignment that will be
 	// enforced using a node selector, or (2) configuration permits k8s to handle
 	// scheduling for the monitor.
@@ -978,12 +974,8 @@ func (c *Cluster) assignMons(mons []*monConfig, monsToSkipReconcile sets.Set[str
 		if c.ClusterInfo.Context.Err() != nil {
 			return c.ClusterInfo.Context.Err()
 		}
-		// scheduling for this monitor has already been completed. Guard the read
-		// with resultLock since previously-spawned goroutines write to the map
-		// concurrently below.
-		resultLock.Lock()
+		// scheduling for this monitor has already been completed.
 		_, alreadyScheduled := c.mapping.Schedule[mon.DaemonName]
-		resultLock.Unlock()
 		if alreadyScheduled {
 			log.NamespacedDebug(c.Namespace, logger, "mon %s already scheduled", mon.DaemonName)
 			continue
@@ -1003,66 +995,45 @@ func (c *Cluster) assignMons(mons []*monConfig, monsToSkipReconcile sets.Set[str
 			return errors.Wrap(err, "failed to schedule monitor")
 		}
 
-		// start waiting for the deployment
-		monSchedulingWait.Add(1)
+		// Wait synchronously for this monitor's canary to schedule before
+		// creating the next one. This prevents the race condition where multiple
+		// PVCs can be bound to the same availability zone when using
+		// WaitForFirstConsumer storage classes.
+		result, err := waitForMonitorScheduling(c, deployment)
+		if err != nil {
+			log.NamespacedError(c.Namespace, logger, "failed to schedule mon %q. %v", mon.DaemonName, err)
+			return errors.Wrap(err, "failed to schedule mons")
+		}
 
-		go func(deployment *apps.Deployment, mon *monConfig) {
-			// signal that the mon is done scheduling
-			defer monSchedulingWait.Done()
+		nodeChoice := result.Node
+		if nodeChoice == nil {
+			log.NamespacedError(c.Namespace, logger, "failed to schedule monitor %q", mon.DaemonName)
+			return errors.New("failed to schedule mons")
+		}
 
-			result, err := waitForMonitorScheduling(c, deployment)
+		// store nil in the node mapping to indicate that an explicit node
+		// placement is not being made. otherwise, the node choice will map
+		// directly to a node selector on the monitor pod.
+		var schedule *controller.MonScheduleInfo
+		if c.spec.Network.IsHost() || c.monVolumeClaimTemplate(mon) == nil {
+			log.NamespacedInfo(c.Namespace, logger, "mon %s assigned to node %s", mon.DaemonName, nodeChoice.Name)
+			schedule, err = getNodeInfoFromNode(*nodeChoice)
 			if err != nil {
-				log.NamespacedError(c.Namespace, logger, "failed to schedule mon %q. %v", mon.DaemonName, err)
-				resultLock.Lock()
-				failedMonSchedule = true
-				resultLock.Unlock()
-				return
+				log.NamespacedError(c.Namespace, logger, "failed to get node info for node %q. %v", nodeChoice.Name, err)
+				return errors.Wrap(err, "failed to get node info")
 			}
-
-			nodeChoice := result.Node
-			if nodeChoice == nil {
-				log.NamespacedError(c.Namespace, logger, "failed to schedule monitor %q", mon.DaemonName)
-				resultLock.Lock()
-				failedMonSchedule = true
-				resultLock.Unlock()
-				return
+		} else {
+			log.NamespacedInfo(c.Namespace, logger, "mon %q placement using native scheduler", mon.DaemonName)
+		}
+		if c.spec.ZonesRequired() {
+			if schedule == nil {
+				schedule = &controller.MonScheduleInfo{}
 			}
+			log.NamespacedInfo(c.Namespace, logger, "mon %q is assigned to zone %q", mon.DaemonName, mon.Zone)
+			schedule.Zone = mon.Zone
+		}
 
-			// store nil in the node mapping to indicate that an explicit node
-			// placement is not being made. otherwise, the node choice will map
-			// directly to a node selector on the monitor pod.
-			var schedule *controller.MonScheduleInfo
-			if c.spec.Network.IsHost() || c.monVolumeClaimTemplate(mon) == nil {
-				log.NamespacedInfo(c.Namespace, logger, "mon %s assigned to node %s", mon.DaemonName, nodeChoice.Name)
-				schedule, err = getNodeInfoFromNode(*nodeChoice)
-				if err != nil {
-					log.NamespacedError(c.Namespace, logger, "failed to get node info for node %q. %v", nodeChoice.Name, err)
-					resultLock.Lock()
-					failedMonSchedule = true
-					resultLock.Unlock()
-					return
-				}
-			} else {
-				log.NamespacedInfo(c.Namespace, logger, "mon %q placement using native scheduler", mon.DaemonName)
-			}
-			if c.spec.ZonesRequired() {
-				if schedule == nil {
-					schedule = &controller.MonScheduleInfo{}
-				}
-				log.NamespacedInfo(c.Namespace, logger, "mon %q is assigned to zone %q", mon.DaemonName, mon.Zone)
-				schedule.Zone = mon.Zone
-			}
-
-			// protect against multiple goroutines updating the status at the same time
-			resultLock.Lock()
-			c.mapping.Schedule[mon.DaemonName] = schedule
-			resultLock.Unlock()
-		}(deployment, mon)
-	}
-
-	monSchedulingWait.Wait()
-	if failedMonSchedule {
-		return errors.New("failed to schedule mons")
+		c.mapping.Schedule[mon.DaemonName] = schedule
 	}
 
 	log.NamespacedDebug(c.Namespace, logger, "mons have been scheduled")
