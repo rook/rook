@@ -94,6 +94,15 @@ func createCephObjectStore(t *testing.T, helper *clients.TestClient, k8sh *utils
 		logger.Infof("Object store %q created successfully", storeName)
 	})
 
+	if swiftAndKeystone {
+		t.Run("verify keystone password in the mon config database", func(t *testing.T) {
+			who := "client.rgw." + strings.ReplaceAll(storeName, "-", ".") + ".a"
+			stored, err := k8sh.ExecToolboxWithRetry(3, namespace, "ceph", []string{"config", "get", who, "rgw_keystone_admin_password"})
+			require.NoError(t, err)
+			assert.True(t, strings.TrimSpace(stored) == testuserdata["rook-user"]["password"], "the stored password differs from the Secret's")
+		})
+	}
+
 	ctx := t.Context()
 
 	// Check object store status
