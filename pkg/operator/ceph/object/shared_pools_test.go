@@ -1261,6 +1261,31 @@ func Test_adjustZoneDefaultPools(t *testing.T) {
 			wantChanged: true,
 			wantErr:     false,
 		},
+		{
+			name: "ceph v21 vector_pool is namespaced on shared metadata pool",
+			args: args{
+				beforeJSON: `{
+    "id": "f539c2c0-e1ed-4c42-9294-41742352eeae",
+    "name": "test",
+    "vector_pool": "test.rgw.meta:vector",
+    "placement_pools": [],
+    "realm_id": "29e28253-be54-4581-90dd-206020d2fcdd"
+}`,
+				spec: cephv1.ObjectSharedPoolsSpec{
+					MetadataPoolName: "meta",
+					DataPoolName:     "data",
+				},
+			},
+			wantJSON: `{
+    "id": "f539c2c0-e1ed-4c42-9294-41742352eeae",
+    "name": "test",
+    "vector_pool": "meta:test.meta.vector",
+    "placement_pools": [],
+    "realm_id": "29e28253-be54-4581-90dd-206020d2fcdd"
+}`,
+			wantChanged: true,
+			wantErr:     false,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1287,6 +1312,11 @@ func Test_adjustZoneDefaultPools(t *testing.T) {
 			assert.JSONEq(t, tt.wantJSON, string(bytes))
 		})
 	}
+}
+
+func TestZoneJsonPoolKeys(t *testing.T) {
+	keys := ZoneJsonPoolKeys()
+	assert.True(t, keys.Has("vector_pool"), "ZoneJsonPoolKeys should include vector_pool")
 }
 
 func Test_adjustZonePlacementPools(t *testing.T) {
