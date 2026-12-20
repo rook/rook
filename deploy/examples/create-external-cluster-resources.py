@@ -1799,9 +1799,6 @@ class RadosJSON:
                     and self._arg_parser.rgw_zonegroup_name != ""
                     and self._arg_parser.rgw_zone_name != ""
                 ):
-                    # keep each step's error separate: overwriting one err with
-                    # the next step's result let a failed realm, zonegroup or
-                    # zone check still export RGW_ENDPOINT without the keys
                     for rgw_multisite_config_name, rgw_multisite_config in (
                         (self._arg_parser.rgw_realm_name, "realm"),
                         (self._arg_parser.rgw_zonegroup_name, "zonegroup"),
@@ -1832,8 +1829,6 @@ class RadosJSON:
                         info_cap_supported,
                         user_err,
                     ) = self.create_rgw_admin_ops_user()
-                    # the user's error must not be overwritten by the endpoint
-                    # check: a failed user creation exports no RGW_ENDPOINT
                     err = self.validate_rgw_endpoint(info_cap_supported)
                     if self._arg_parser.rgw_tls_cert_path:
                         self.out_map["RGW_TLS_CERT"] = (
