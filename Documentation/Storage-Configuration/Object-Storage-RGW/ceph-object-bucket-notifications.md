@@ -129,6 +129,12 @@ stringData:
 20. `userSecretRef` (optional) A [SecretKeySelector](https://pkg.go.dev/k8s.io/api/core/v1#SecretKeySelector) to set the Kafka endpoint username
 21. `passwordSecretRef` (optional) A [SecretKeySelector](https://pkg.go.dev/k8s.io/api/core/v1#SecretKeySelector) to set the Kafka endpoint password
 
+!!! note
+    The name of a CephBucketTopic is also the name of its topic in the object store.
+    Of the CephBucketTopics in different namespaces that have the same name and object store, only one is reconciled: the one in the object store's namespace, otherwise the oldest.
+    The others report `ReconcileFailed`, have no `ARN`, and cannot be used by a CephBucketNotification.
+    Use a name that is unique for the object store.
+
 ### CephBucketNotification Custom Resource
 
 ```yaml
