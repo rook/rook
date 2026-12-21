@@ -64,45 +64,63 @@ func dmsetupVersion(context *clusterd.Context) error {
 	return nil
 }
 
+// kmsDetailsFromEnv returns the KMS connection details that the operator passes to the pod as env
+// variables, and the IBM Key Protect or KMIP client credentials, which it passes as an env variable
+// or, for KMIP, as files in kmipDir.
+func kmsDetailsFromEnv(kmipDir string) (connectionDetails, credentials map[string]string, err error) {
+	connectionDetails = kms.ConfigEnvsToMapString()
+	kmsSpec := v1.KeyManagementServiceSpec{ConnectionDetails: connectionDetails}
+	credentials = map[string]string{}
+
+	// The ibm key protect library does not read any environment variables, so we must pass the
+	// service api key (coming from the secret mounted as an environment variable) to the client
+	if kmsSpec.IsIBMKeyProtectKMS() {
+		ibmServiceApiKey := os.Getenv(kms.IbmKeyProtectServiceApiKey)
+		if ibmServiceApiKey == "" {
+			return nil, nil, errors.Errorf("ibm key protect %q environment variable is not set", kms.IbmKeyProtectServiceApiKey)
+		}
+		// ConfigEnvsToMapString() collects every IBM_ env variable, the service api key included
+		delete(connectionDetails, kms.IbmKeyProtectServiceApiKey)
+		credentials[kms.IbmKeyProtectServiceApiKey] = ibmServiceApiKey
+	}
+
+	if kmsSpec.IsKMIPKMS() {
+		// the following files will be mounted to the osd pod.
+		var byteValue []byte
+		byteValue, err = os.ReadFile(path.Join(kmipDir, kms.KmipCACertFileName))
+		if err != nil {
+			return nil, nil, errors.Wrapf(err, "failed to read file %q", kms.KmipCACertFileName)
+		}
+		credentials[kms.KmipCACert] = string(byteValue)
+
+		byteValue, err = os.ReadFile(path.Join(kmipDir, kms.KmipClientCertFileName))
+		if err != nil {
+			return nil, nil, errors.Wrapf(err, "failed to read file %q", kms.KmipClientCertFileName)
+		}
+		credentials[kms.KmipClientCert] = string(byteValue)
+
+		byteValue, err = os.ReadFile(path.Join(kmipDir, kms.KmipClientKeyFileName))
+		if err != nil {
+			return nil, nil, errors.Wrapf(err, "failed to read file %q", kms.KmipClientKeyFileName)
+		}
+		credentials[kms.KmipClientKey] = string(byteValue)
+	}
+
+	return connectionDetails, credentials, nil
+}
+
 func setKEKinEnv(context *clusterd.Context, clusterInfo *cephclient.ClusterInfo) error {
 	// KMS details are passed by the Operator as env variables in the pod
 	// The token if any is mounted in the provisioner pod as an env variable so the secrets lib will
 	// pick it up
-	clusterSpec := &v1.ClusterSpec{Security: v1.ClusterSecuritySpec{KeyManagementService: v1.KeyManagementServiceSpec{ConnectionDetails: kms.ConfigEnvsToMapString()}}}
-
-	// The ibm key protect library does not read any environment variables, so we must set the
-	// service api key (coming from the secret mounted as an environment variable) in the KMS
-	// connection details. These details are used to build the client connection
-	if clusterSpec.Security.KeyManagementService.IsIBMKeyProtectKMS() {
-		ibmServiceApiKey := os.Getenv(kms.IbmKeyProtectServiceApiKey)
-		if ibmServiceApiKey == "" {
-			return errors.Errorf("ibm key protect %q environment variable is not set", kms.IbmKeyProtectServiceApiKey)
-		}
-		clusterSpec.Security.KeyManagementService.ConnectionDetails[kms.IbmKeyProtectServiceApiKey] = ibmServiceApiKey
+	connectionDetails, credentials, err := kmsDetailsFromEnv(kms.EtcKmipDir)
+	if err != nil {
+		return err
 	}
-
-	if clusterSpec.Security.KeyManagementService.IsKMIPKMS() {
-		// the following files will be mounted to the osd pod.
-		byteValue, err := os.ReadFile(path.Join(kms.EtcKmipDir, kms.KmipCACertFileName))
-		if err != nil {
-			return errors.Wrapf(err, "failed to read file %q", kms.KmipCACertFileName)
-		}
-		clusterSpec.Security.KeyManagementService.ConnectionDetails[kms.KmipCACert] = string(byteValue)
-
-		byteValue, err = os.ReadFile(path.Join(kms.EtcKmipDir, kms.KmipClientCertFileName))
-		if err != nil {
-			return errors.Wrapf(err, "failed to read file %q", kms.KmipClientCertFileName)
-		}
-		clusterSpec.Security.KeyManagementService.ConnectionDetails[kms.KmipClientCert] = string(byteValue)
-
-		byteValue, err = os.ReadFile(path.Join(kms.EtcKmipDir, kms.KmipClientKeyFileName))
-		if err != nil {
-			return errors.Wrapf(err, "failed to read file %q", kms.KmipClientKeyFileName)
-		}
-		clusterSpec.Security.KeyManagementService.ConnectionDetails[kms.KmipClientKey] = string(byteValue)
-	}
+	clusterSpec := &v1.ClusterSpec{Security: v1.ClusterSecuritySpec{KeyManagementService: v1.KeyManagementServiceSpec{ConnectionDetails: connectionDetails}}}
 
 	kmsConfig := kms.NewConfig(context, clusterSpec, clusterInfo)
+	kmsConfig.Credentials = credentials
 
 	// Fetch the KEK
 	kek, err := kmsConfig.GetSecret(os.Getenv(oposd.PVCNameEnvVarName))
