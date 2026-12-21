@@ -106,6 +106,13 @@ So you would be running different isolated consumer clusters on top of single `P
 python3 create-external-cluster-resources.py --cephfs-filesystem-name <filesystem-name> --rbd-data-pool-name <pool_name> --k8s-cluster-name <k8s-cluster-name> --restricted-auth-permission true --format <bash> --rgw-endpoint <rgw_endpoint> --namespace <rook-ceph>
 ```
 
+The script creates the restricted CephFS CSI users for one filesystem: the one named by `--cephfs-filesystem-name`,
+or, without it, the only filesystem or the one holding `--cephfs-data-pool-name`. Their mds and osd caps and their
+mon read grant name that filesystem, and the provisioner's mds cap is `allow rws` rather than `allow *`.
+When the script finds that a user already exists, it returns the user's key and leaves its caps as they are.
+CephFS network fencing with these users needs Ceph-CSI v3.18 or newer on the `Consumer cluster`:
+older releases evict CephFS clients with MDS admin commands, which these caps do not allow.
+
 ### RGW Multisite
 
 Pass the `--rgw-realm-name`, `--rgw-zonegroup-name` and `--rgw-zone-name` flags to create the admin ops user in a master zone, zonegroup and realm.
