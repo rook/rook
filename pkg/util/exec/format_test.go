@@ -130,10 +130,36 @@ func TestFormatCommand(t *testing.T) {
 			"radosgw-admin --secret-key=_REDACTED-23-bytes_",
 			FormatCommand("radosgw-admin", "--secret-key=pass phrase with spaces"))
 	})
+
+	t.Run("cephfs mirror peer token is redacted", func(t *testing.T) {
+		// the vector ImportFSMirrorBootstrapPeer has run once FinalizeCephCommandArgs
+		// has appended its flags
+		got := FormatCommand("ceph",
+			"fs", "snapshot", "mirror", "peer_bootstrap", "import", "myfs", fakePeerToken,
+			"--connect-timeout=15",
+			"--cluster=rook-ceph",
+			"--conf=/var/lib/rook/rook-ceph/rook-ceph.config",
+			"--name=client.admin",
+			"--keyring=/var/lib/rook/rook-ceph/client.admin.keyring",
+			"--format", "plain",
+		)
+
+		assert.Equal(t, "ceph fs snapshot mirror peer_bootstrap import myfs _REDACTED-34-bytes_ "+
+			"--connect-timeout=15 "+
+			"--cluster=rook-ceph "+
+			"--conf=/var/lib/rook/rook-ceph/rook-ceph.config "+
+			"--name=client.admin "+
+			"--keyring=/var/lib/rook/rook-ceph/client.admin.keyring "+
+			"--format plain", got)
+	})
 }
 
 // fakeSecretKey is an obviously-fake stand-in for an RGW user's secret key.
 const fakeSecretKey = "EXAMPLEUSERSECRETKEY0000000000000000000001"
+
+// fakePeerToken is an obviously-fake stand-in for a cephfs mirror peer bootstrap
+// token, which is base64 and so may end in padding.
+const fakePeerToken = "EXAMPLEPEERTOKEN0000000000000001=="
 
 func Test_redactArgs(t *testing.T) {
 	tests := []struct {
@@ -242,6 +268,87 @@ func Test_redactArgs(t *testing.T) {
 			[]string{"--secret", fakeSecretKey, "--secret-key=" + fakeSecretKey},
 			[]string{"--secret", "_REDACTED-42-bytes_", "--secret-key=_REDACTED-42-bytes_"},
 		},
+		{
+			"cephfs mirror peer token",
+			[]string{"fs", "snapshot", "mirror", "peer_bootstrap", "import", "myfs", fakePeerToken, "--connect-timeout=15"},
+			[]string{"fs", "snapshot", "mirror", "peer_bootstrap", "import", "myfs", "_REDACTED-34-bytes_", "--connect-timeout=15"},
+		},
+		{
+			// a bare timeout wrapper in front of the command
+			"cephfs mirror peer token behind a wrapper",
+			[]string{"timeout", "15", "ceph", "fs", "snapshot", "mirror", "peer_bootstrap", "import", "myfs", fakePeerToken},
+			[]string{"timeout", "15", "ceph", "fs", "snapshot", "mirror", "peer_bootstrap", "import", "myfs", "_REDACTED-34-bytes_"},
+		},
+		{
+			// the shape FinalizeCephCommandArgs gives it when every ceph command is run
+			// in the toolbox
+			"cephfs mirror peer token in a kubectl exec",
+			[]string{
+				"exec", "-i", "rook-ceph-tools", "-n", "rook-ceph", "--", "timeout", "15", "ceph",
+				"fs", "snapshot", "mirror", "peer_bootstrap", "import", "myfs", fakePeerToken, "--connect-timeout=15",
+			},
+			[]string{
+				"exec", "-i", "rook-ceph-tools", "-n", "rook-ceph", "--", "timeout", "15", "ceph",
+				"fs", "snapshot", "mirror", "peer_bootstrap", "import", "myfs", "_REDACTED-34-bytes_", "--connect-timeout=15",
+			},
+		},
+		{
+			// the command takes the argument as the token whatever it looks like
+			"dash-led cephfs mirror peer token is redacted",
+			[]string{"fs", "snapshot", "mirror", "peer_bootstrap", "import", "myfs", "-" + fakePeerToken},
+			[]string{"fs", "snapshot", "mirror", "peer_bootstrap", "import", "myfs", "_REDACTED-35-bytes_"},
+		},
+		{
+			// the token is reported by its own length, not rewritten as a flag value
+			"cephfs mirror peer token shaped like a secret flag",
+			[]string{"fs", "snapshot", "mirror", "peer_bootstrap", "import", "myfs", "--secret=abc"},
+			[]string{"fs", "snapshot", "mirror", "peer_bootstrap", "import", "myfs", "_REDACTED-12-bytes_"},
+		},
+		{
+			// a token spelled exactly like a secret flag is not read as one, so the
+			// argument after it is not taken for that flag's value
+			"cephfs mirror peer token spelled as a bare secret flag",
+			[]string{"fs", "snapshot", "mirror", "peer_bootstrap", "import", "myfs", "--secret", "--connect-timeout=15"},
+			[]string{"fs", "snapshot", "mirror", "peer_bootstrap", "import", "myfs", "_REDACTED-8-bytes_", "--connect-timeout=15"},
+		},
+		{
+			"empty cephfs mirror peer token is kept",
+			[]string{"fs", "snapshot", "mirror", "peer_bootstrap", "import", "myfs", "", "--connect-timeout=15"},
+			[]string{"fs", "snapshot", "mirror", "peer_bootstrap", "import", "myfs", "", "--connect-timeout=15"},
+		},
+		{
+			"cephfs mirror peer import with no token is not an index out of range",
+			[]string{"fs", "snapshot", "mirror", "peer_bootstrap", "import", "myfs"},
+			[]string{"fs", "snapshot", "mirror", "peer_bootstrap", "import", "myfs"},
+		},
+		{
+			"cephfs mirror peer import with no filesystem is not an index out of range",
+			[]string{"fs", "snapshot", "mirror", "peer_bootstrap", "import"},
+			[]string{"fs", "snapshot", "mirror", "peer_bootstrap", "import"},
+		},
+		{
+			"a partial command is not matched",
+			[]string{"fs", "snapshot", "mirror", "peer_bootstrap"},
+			[]string{"fs", "snapshot", "mirror", "peer_bootstrap"},
+		},
+		{
+			// the arguments are the filesystem, the client and the site name
+			"cephfs mirror peer bootstrap create is kept",
+			[]string{"fs", "snapshot", "mirror", "peer_bootstrap", "create", "myfs", "client.mirror", "my-site"},
+			[]string{"fs", "snapshot", "mirror", "peer_bootstrap", "create", "myfs", "client.mirror", "my-site"},
+		},
+		{
+			// Rook hands the RBD command a path to a file holding the token, not the
+			// token itself
+			"rbd mirror peer token path is kept",
+			[]string{"mirror", "pool", "peer", "bootstrap", "import", "replicapool", "/tmp/rbd-mirror-token3141592653", "--direction", "rx-tx"},
+			[]string{"mirror", "pool", "peer", "bootstrap", "import", "replicapool", "/tmp/rbd-mirror-token3141592653", "--direction", "rx-tx"},
+		},
+		{
+			"secret flag and cephfs mirror peer token together",
+			[]string{"fs", "snapshot", "mirror", "peer_bootstrap", "import", "myfs", fakePeerToken, "--secret", fakeSecretKey},
+			[]string{"fs", "snapshot", "mirror", "peer_bootstrap", "import", "myfs", "_REDACTED-34-bytes_", "--secret", "_REDACTED-42-bytes_"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -253,6 +360,13 @@ func Test_redactArgs(t *testing.T) {
 func Test_redactArgsLeavesTheCallersVectorAlone(t *testing.T) {
 	arg := []string{"user", "create", "--secret", fakeSecretKey, "--secret-key=" + fakeSecretKey}
 	want := []string{"user", "create", "--secret", fakeSecretKey, "--secret-key=" + fakeSecretKey}
+
+	redactArgs(arg)
+
+	assert.Equal(t, want, arg)
+
+	arg = []string{"fs", "snapshot", "mirror", "peer_bootstrap", "import", "myfs", fakePeerToken}
+	want = []string{"fs", "snapshot", "mirror", "peer_bootstrap", "import", "myfs", fakePeerToken}
 
 	redactArgs(arg)
 
@@ -288,4 +402,22 @@ func TestLogCommandRedactsSecretsFromCreateUser(t *testing.T) {
 	assert.Contains(t, logged, "Running command: echo user create")
 	assert.Contains(t, logged, "--secret _REDACTED-42-bytes_")
 	assert.Contains(t, logged, "--access-key "+accessKey)
+}
+
+// TestLogCommandRedactsTheCephFSMirrorPeerToken does the same for the argv that
+// ImportFSMirrorBootstrapPeer builds, through the combined-output call it makes.
+func TestLogCommandRedactsTheCephFSMirrorPeerToken(t *testing.T) {
+	logBuf := captureLogsAtLevel(t, capnslog.DEBUG)
+
+	out, err := (&CommandExecutor{}).ExecuteCommandWithCombinedOutput("echo",
+		"fs", "snapshot", "mirror", "peer_bootstrap", "import", "myfs", fakePeerToken, "--connect-timeout=15")
+	require.NoError(t, err)
+
+	// the process really was given the token
+	assert.Contains(t, out, "import myfs "+fakePeerToken)
+
+	logged := logBuf.String()
+	assert.NotContains(t, logged, fakePeerToken)
+	assert.Contains(t, logged,
+		"Running command: echo fs snapshot mirror peer_bootstrap import myfs _REDACTED-34-bytes_ --connect-timeout=15")
 }

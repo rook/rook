@@ -78,7 +78,7 @@ func (e *RemotePodCommandExecutor) ExecWithOptions(ctx context.Context, options 
 	const tty = false
 
 	logger.Debugf("ExecWithOptions %+v", options.redactedForLogging())
-	logger.Tracef("ExecWithOptions %+v", options) // only trace(insecure) logged because Command carries the secret flag value verbatim
+	logger.Tracef("ExecWithOptions %+v", options) // only trace(insecure) logged because Command carries any secret verbatim
 
 	req := e.ClientSet.CoreV1().RESTClient().Post().
 		Resource("pods").
@@ -184,9 +184,9 @@ func sanitizeRequestError(u *url.URL, err error) error {
 
 // redactQueryArgv renders u with its "command" parameters put through
 // redactArgs. Those parameters are the argv in order, so the same redaction
-// serves here as in a log line: only a secret flag's value is replaced, and the
-// command that failed stays readable. The rest of the request - host, namespace,
-// pod, container - is left alone, since diagnosing a failed exec needs all of it.
+// serves here as in a log line: only a secret is replaced, and the command that
+// failed stays readable. The rest of the request - host, namespace, pod,
+// container - is left alone, since diagnosing a failed exec needs all of it.
 func redactQueryArgv(u *url.URL) string {
 	query := u.Query()
 	command, ok := query[commandQueryParam]
