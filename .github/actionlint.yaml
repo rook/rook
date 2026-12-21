@@ -10,9 +10,12 @@ paths:
       - ".*"
   # gh aw compile generates these from their .md sources using syntax GitHub
   # accepts but actionlint does not know yet: the concurrency `queue` key, the
-  # `job.workflow_ref` context property, and the `copilot-requests` permission.
+  # job `cache-mode` key, the `job.workflow_ref` and `job.workflow_sha` context
+  # properties, and the `copilot-requests` permission.
   ".github/workflows/*.lock.yml":
     ignore:
       - 'unexpected key "queue" for "concurrency" section'
+      - 'unexpected key "cache-mode" for "job" section'
       - 'property "workflow_ref" is not defined'
+      - 'property "workflow_sha" is not defined'
       - 'unknown permission scope "copilot-requests"'
