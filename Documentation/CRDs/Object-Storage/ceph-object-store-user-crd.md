@@ -42,6 +42,16 @@ spec:
 ### Metadata
 
 * `name`: The name of the object store user to create, which will be reflected in the secret and other resource names.
+    The name is also the ID of the RGW user, so among CephObjectStoreUsers with the same name for the same object store
+    only one is reconciled: the one in the cluster namespace, or else the oldest, with ties going to the namespace that
+    sorts first. The others leave the RGW user alone, even when they are deleted, and name the one that is reconciled in
+    `status.info.nameInUseBy` and in an Event, with the status phase `ReconcileFailed`. A resource that stops being
+    reconciled keeps its Secret, which is no longer updated. When the reconciled resource changes without being deleted,
+    because a resource with the same name is created in the cluster namespace, the reconciled one changes `store` or
+    `clusterNamespace`, or the object store's `allowUsersInNamespaces` changes, the new one adopts the existing RGW user,
+    keeping its first key pair unless the new one sets `keys`. Of two resources created in the same second, the one
+    reconciled first can lose the name to the other. Object stores that share a realm share their RGW users, and this
+    rule does not look across object stores.
 * `namespace`: The namespace of the Rook cluster where the object store user is created.
 
 ### Spec
