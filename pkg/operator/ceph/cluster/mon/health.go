@@ -393,6 +393,14 @@ func (c *Cluster) checkHealth(ctx context.Context) error {
 		}
 	}
 
+	if allMonsInQuorum && c.spec.RequireMsgr2() {
+		if name := c.monToMoveOffMsgr1(quorumStatus); name != "" {
+			log.NamespacedInfo(c.Namespace, logger, "failing over mon %q to move it off msgr1", name)
+			c.failMon(len(c.ClusterInfo.InternalMonitors), desiredMonCount, name)
+			return nil
+		}
+	}
+
 	// failover any mons present in the mon fail over list
 	for _, mon := range c.ClusterInfo.InternalMonitors {
 		if _, ok := c.monsToFailover[mon.Name]; ok {
@@ -1094,4 +1102,22 @@ func (c *Cluster) evictMonIfMultipleOnSameNode() error {
 	}
 
 	return nil
+}
+
+// monToMoveOffMsgr1 returns a Rook-managed mon that still advertises msgr1, as mons created before
+// msgr2 was required keep doing until they are failed over. The caller ensures all mons are in quorum.
+func (c *Cluster) monToMoveOffMsgr1(status cephclient.MonStatusResponse) string {
+	if len(status.Quorum) < 3 {
+		return ""
+	}
+	for _, mon := range status.MonMap.Mons {
+		if _, ok := c.ClusterInfo.InternalMonitors[mon.Name]; ok && advertisesMsgr1(mon) {
+			return mon.Name
+		}
+	}
+	return ""
+}
+
+func advertisesMsgr1(mon cephclient.MonMapEntry) bool {
+	return slices.ContainsFunc(mon.PublicAddrs.Addrvec, func(a cephclient.AddrvecEntry) bool { return a.Type == "v1" })
 }
