@@ -933,17 +933,9 @@ func (p *Provisioner) setAdminOpsAPIClient() error {
 		return errors.Wrapf(err, "failed to retrieve admin ops endpoint")
 	}
 
-	// If DEBUG level is set we will mutate the HTTP client for printing request and response
-	if logger.LevelAt(capnslog.DEBUG) {
-		p.adminOpsClient, err = admin.New(s3endpoint, accessKey, secretKey, object.NewDebugHTTPClient(httpClient, logger))
-		if err != nil {
-			return errors.Wrap(err, "failed to build admin ops API connection")
-		}
-	} else {
-		p.adminOpsClient, err = admin.New(s3endpoint, accessKey, secretKey, httpClient)
-		if err != nil {
-			return errors.Wrap(err, "failed to build admin ops API connection")
-		}
+	p.adminOpsClient, err = admin.New(s3endpoint, accessKey, secretKey, object.AdminOpsHTTPClient(httpClient, logger))
+	if err != nil {
+		return errors.Wrap(err, "failed to build admin ops API connection")
 	}
 
 	return nil
