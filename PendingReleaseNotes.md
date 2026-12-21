@@ -33,3 +33,8 @@ Notes for the v1.22.0 release, including breaking changes and new features.
   This prevents pools from getting stuck at 1 PG when the autoscaler is blocked.
 - `CephFilesystem` gained `spec.name`, which sets the name of the filesystem in Ceph when it differs from the name of
   the resource, for example to manage an existing filesystem with an underscore in its name.
+- Encrypted host-based OSDs (`encryptedDevice: "true"`) keep their keys in the KMS set in `security.kms`, as PVC-based
+  OSDs do, with Ceph v20 or later. New ones, replacements included, use `ceph-volume raw` mode and need a valid and
+  reachable KMS; existing OSDs are not changed. Partitions found with `useAllDevices` or listed in `devices` are
+  now used for encrypted OSDs. See the
+  [KMS guide](Documentation/Storage-Configuration/Advanced/key-management-system.md) for exceptions and key recovery.

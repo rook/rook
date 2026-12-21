@@ -61,8 +61,8 @@ const (
 
 // startCryptCloseJob creates (or replaces) the privileged Job, pinned to the OSD's node, that closes
 // the OSD's host dm-crypt mappings. The operator pod cannot run host device-mapper operations itself.
-func (c *Cluster) startCryptCloseJob(osdID int, nodeName string) error {
-	job := c.makeCryptCloseJob(osdID, nodeName)
+func (c *Cluster) startCryptCloseJob(osdID int, osdUUID, nodeName string) error {
+	job := c.makeCryptCloseJob(osdID, osdUUID, nodeName)
 
 	// deleteIfFound=true: replace any existing Job (even an active one) so a re-pinned Job always wins.
 	if err := k8sutil.RunReplaceableJob(c.clusterInfo.Context, c.context.Clientset, job, true); err != nil {
@@ -96,8 +96,8 @@ func (c *Cluster) deleteCryptCloseJob(osdID int) error {
 	return k8sutil.DeleteBatchJob(c.clusterInfo.Context, c.context.Clientset, c.clusterInfo.Namespace, cryptCloseJobName(osdID), false)
 }
 
-func (c *Cluster) makeCryptCloseJob(osdID int, nodeName string) *batch.Job {
-	podSpec := c.cryptCloseJobPodTemplateSpec(osdID)
+func (c *Cluster) makeCryptCloseJob(osdID int, osdUUID, nodeName string) *batch.Job {
+	podSpec := c.cryptCloseJobPodTemplateSpec(osdID, osdUUID)
 	podSpec.Spec.NodeSelector = map[string]string{k8sutil.LabelHostname(): nodeName}
 
 	labels := controller.AppLabels(cryptCloseJobAppName, c.clusterInfo.Namespace)
@@ -130,7 +130,7 @@ func (c *Cluster) makeCryptCloseJob(osdID int, nodeName string) *batch.Job {
 	return job
 }
 
-func (c *Cluster) cryptCloseJobContainer(osdID int) v1.Container {
+func (c *Cluster) cryptCloseJobContainer(osdID int, osdUUID string) v1.Container {
 	envVars := []v1.EnvVar{
 		{Name: "ROOK_LOG_LEVEL", Value: "DEBUG"},
 		// device-mapper operations from cryptsetup hang on udev sync in a container; disable it as
@@ -138,6 +138,10 @@ func (c *Cluster) cryptCloseJobContainer(osdID int) v1.Container {
 		{Name: "DM_DISABLE_UDEV", Value: "1"},
 	}
 
+	args := []string{"ceph", "osd", "close-encrypted-devices", "--osd-id", strconv.Itoa(osdID), "--cluster-fsid", c.clusterInfo.FSID}
+	if osdUUID != "" {
+		args = append(args, "--osd-fsid", osdUUID)
+	}
 	return v1.Container{
 		Name: cryptCloseContainerName,
 		// The rook image carries the rook binary as well as ceph-volume and cryptsetup (it is built on
@@ -150,18 +154,18 @@ func (c *Cluster) cryptCloseJobContainer(osdID int) v1.Container {
 			{Name: "run-udev", MountPath: "/run/udev"},
 		},
 		Env:  envVars,
-		Args: []string{"ceph", "osd", "close-encrypted-devices", "--osd-id", strconv.Itoa(osdID)},
+		Args: args,
 	}
 }
 
-func (c *Cluster) cryptCloseJobPodTemplateSpec(osdID int) v1.PodTemplateSpec {
+func (c *Cluster) cryptCloseJobPodTemplateSpec(osdID int, osdUUID string) v1.PodTemplateSpec {
 	volumes := []v1.Volume{
 		{Name: "devices", VolumeSource: v1.VolumeSource{HostPath: &v1.HostPathVolumeSource{Path: "/dev"}}},
 		{Name: "run-udev", VolumeSource: v1.VolumeSource{HostPath: &v1.HostPathVolumeSource{Path: "/run/udev"}}},
 	}
 
 	podSpec := v1.PodSpec{
-		Containers:         []v1.Container{c.cryptCloseJobContainer(osdID)},
+		Containers:         []v1.Container{c.cryptCloseJobContainer(osdID, osdUUID)},
 		Volumes:            volumes,
 		RestartPolicy:      v1.RestartPolicyOnFailure,
 		PriorityClassName:  cephv1.GetOSDPriorityClassName(c.spec.PriorityClassNames),

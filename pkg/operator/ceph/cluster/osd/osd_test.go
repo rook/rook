@@ -1488,6 +1488,12 @@ func TestPerDeviceClassForOSD(t *testing.T) {
 			want:    "",
 		},
 		{
+			name:    "encrypted raw host OSD matches the disk named in its mapper",
+			osd:     OSDInfo{BlockPath: "/dev/mapper/ceph-9d1b4c0e-6f7a-4f53-9a8e-1f2b3c4d5e6f-vdb-block-dmcrypt"},
+			devices: []cephv1.Device{{Name: "/dev/vdb", Config: map[string]string{"deviceClass": "fast"}}},
+			want:    "fast",
+		},
+		{
 			name:    "no match returns empty",
 			osd:     OSDInfo{BlockPath: "/dev/vdc"},
 			devices: []cephv1.Device{{Name: "vdb", Config: map[string]string{"deviceClass": "fast"}}},
