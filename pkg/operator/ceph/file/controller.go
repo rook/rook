@@ -33,6 +33,7 @@ import (
 	"github.com/rook/rook/pkg/operator/ceph/config/keyring"
 	opcontroller "github.com/rook/rook/pkg/operator/ceph/controller"
 	"github.com/rook/rook/pkg/operator/ceph/file/mds"
+	"github.com/rook/rook/pkg/operator/ceph/pool"
 	"github.com/rook/rook/pkg/operator/ceph/reporting"
 	"github.com/rook/rook/pkg/operator/k8sutil"
 	"github.com/rook/rook/pkg/util/log"
@@ -370,8 +371,14 @@ func (r *ReconcileCephFilesystem) reconcile(request reconcile.Request) (reconcil
 			opcontroller.ErrorCephUpgradingRequeue(desiredCephVersion, runningCephVersion)
 	}
 
+	// Scan all pools to check if cluster uses device classes
+	usesDeviceClass, err := pool.ClusterUsesDeviceClasses(r.opManagerContext, r.client, r.clusterInfo)
+	if err != nil {
+		return reconcile.Result{}, *cephFilesystem, errors.Wrap(err, "failed to scan device classes")
+	}
+
 	// validate the filesystem settings
-	if err := validateFilesystem(r.context, r.clusterInfo, r.cephClusterSpec, cephFilesystem); err != nil {
+	if err := validateFilesystem(r.context, r.clusterInfo, r.cephClusterSpec, cephFilesystem, usesDeviceClass); err != nil {
 		if strings.Contains(err.Error(), opcontroller.UninitializedCephConfigError) {
 			log.NamedInfo(request.NamespacedName, logger, opcontroller.OperatorNotInitializedMessage)
 			return opcontroller.WaitForRequeueIfOperatorNotInitialized, *cephFilesystem, nil

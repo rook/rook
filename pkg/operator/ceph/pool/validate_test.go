@@ -18,6 +18,7 @@ limitations under the License.
 package pool
 
 import (
+	"context"
 	"testing"
 
 	"github.com/pkg/errors"
@@ -27,6 +28,8 @@ import (
 	exectest "github.com/rook/rook/pkg/util/exec/test"
 	"github.com/stretchr/testify/assert"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/scheme"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
 func TestValidatePool(t *testing.T) {
@@ -36,7 +39,7 @@ func TestValidatePool(t *testing.T) {
 
 	t.Run("not specifying replication or EC settings is invalid", func(t *testing.T) {
 		p := cephv1.CephBlockPool{ObjectMeta: metav1.ObjectMeta{Name: "mypool", Namespace: clusterInfo.Namespace}}
-		err := validatePool(context, clusterInfo, clusterSpec, &p)
+		err := validatePool(context, clusterInfo, clusterSpec, &p, false)
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "either of erasurecoded or replicated fields should be set")
 	})
@@ -44,14 +47,14 @@ func TestValidatePool(t *testing.T) {
 	t.Run("must specify name", func(t *testing.T) {
 		p := cephv1.CephBlockPool{ObjectMeta: metav1.ObjectMeta{Namespace: clusterInfo.Namespace}}
 		p.Spec.Replicated.Size = 3
-		err := validatePool(context, clusterInfo, clusterSpec, &p)
+		err := validatePool(context, clusterInfo, clusterSpec, &p, false)
 		assert.Error(t, err)
 	})
 
 	t.Run("must specify namespace", func(t *testing.T) {
 		p := cephv1.CephBlockPool{ObjectMeta: metav1.ObjectMeta{Name: "mypool"}}
 		p.Spec.Replicated.Size = 3
-		err := validatePool(context, clusterInfo, clusterSpec, &p)
+		err := validatePool(context, clusterInfo, clusterSpec, &p, false)
 		assert.Error(t, err)
 	})
 
@@ -61,7 +64,7 @@ func TestValidatePool(t *testing.T) {
 		p.Spec.Replicated.RequireSafeReplicaSize = false
 		p.Spec.ErasureCoded.CodingChunks = 2
 		p.Spec.ErasureCoded.DataChunks = 3
-		err := validatePool(context, clusterInfo, clusterSpec, &p)
+		err := validatePool(context, clusterInfo, clusterSpec, &p, false)
 		assert.Error(t, err)
 	})
 
@@ -69,7 +72,7 @@ func TestValidatePool(t *testing.T) {
 		p := cephv1.CephBlockPool{ObjectMeta: metav1.ObjectMeta{Name: "mypool", Namespace: clusterInfo.Namespace}}
 		p.Spec.Replicated.Size = 1
 		p.Spec.Replicated.RequireSafeReplicaSize = false
-		err := validatePool(context, clusterInfo, clusterSpec, &p)
+		err := validatePool(context, clusterInfo, clusterSpec, &p, false)
 		assert.NoError(t, err)
 	})
 
@@ -77,7 +80,7 @@ func TestValidatePool(t *testing.T) {
 		p := cephv1.CephBlockPool{ObjectMeta: metav1.ObjectMeta{Name: "mypool", Namespace: clusterInfo.Namespace}}
 		p.Spec.Replicated.Size = 1
 		p.Spec.Replicated.RequireSafeReplicaSize = true
-		err := validatePool(context, clusterInfo, clusterSpec, &p)
+		err := validatePool(context, clusterInfo, clusterSpec, &p, false)
 		assert.Error(t, err)
 	})
 
@@ -85,7 +88,7 @@ func TestValidatePool(t *testing.T) {
 		p := cephv1.CephBlockPool{ObjectMeta: metav1.ObjectMeta{Name: "mypool", Namespace: clusterInfo.Namespace}}
 		p.Spec.ErasureCoded.CodingChunks = 1
 		p.Spec.ErasureCoded.DataChunks = 2
-		err := validatePool(context, clusterInfo, clusterSpec, &p)
+		err := validatePool(context, clusterInfo, clusterSpec, &p, false)
 		assert.NoError(t, err)
 	})
 
@@ -94,7 +97,7 @@ func TestValidatePool(t *testing.T) {
 		p.Spec.Replicated.Size = 1
 		p.Spec.Replicated.RequireSafeReplicaSize = false
 		p.Spec.Parameters = map[string]string{"compression_mode": "foo"}
-		err := validatePool(context, clusterInfo, clusterSpec, &p)
+		err := validatePool(context, clusterInfo, clusterSpec, &p, false)
 		assert.Error(t, err)
 		assert.EqualError(t, err, "failed to validate pool spec unknown compression mode \"foo\"")
 		assert.Equal(t, "foo", p.Spec.Parameters["compression_mode"])
@@ -105,7 +108,7 @@ func TestValidatePool(t *testing.T) {
 		p.Spec.Replicated.Size = 1
 		p.Spec.Replicated.RequireSafeReplicaSize = false
 		p.Spec.Parameters = map[string]string{"compression_mode": "aggressive"}
-		err := validatePool(context, clusterInfo, clusterSpec, &p)
+		err := validatePool(context, clusterInfo, clusterSpec, &p, false)
 		assert.NoError(t, err)
 	})
 
@@ -113,7 +116,7 @@ func TestValidatePool(t *testing.T) {
 		p := cephv1.CephBlockPool{ObjectMeta: metav1.ObjectMeta{Name: "mypool", Namespace: clusterInfo.Namespace}}
 		p.Spec.Replicated.Size = 1
 		p.Spec.Replicated.ReplicasPerFailureDomain = 2
-		err := validatePool(context, clusterInfo, clusterSpec, &p)
+		err := validatePool(context, clusterInfo, clusterSpec, &p, false)
 		assert.Error(t, err)
 	})
 
@@ -121,7 +124,7 @@ func TestValidatePool(t *testing.T) {
 		p := cephv1.CephBlockPool{ObjectMeta: metav1.ObjectMeta{Name: "mypool", Namespace: clusterInfo.Namespace}}
 		p.Spec.Replicated.Size = 2
 		p.Spec.Replicated.ReplicasPerFailureDomain = 2
-		err := validatePool(context, clusterInfo, clusterSpec, &p)
+		err := validatePool(context, clusterInfo, clusterSpec, &p, false)
 		assert.Error(t, err)
 	})
 
@@ -129,7 +132,7 @@ func TestValidatePool(t *testing.T) {
 		p := cephv1.CephBlockPool{ObjectMeta: metav1.ObjectMeta{Name: "mypool", Namespace: clusterInfo.Namespace}}
 		p.Spec.Replicated.Size = 4
 		p.Spec.Replicated.ReplicasPerFailureDomain = 3
-		err := validatePool(context, clusterInfo, clusterSpec, &p)
+		err := validatePool(context, clusterInfo, clusterSpec, &p, false)
 		assert.Error(t, err)
 	})
 
@@ -137,14 +140,14 @@ func TestValidatePool(t *testing.T) {
 		p := cephv1.CephBlockPool{ObjectMeta: metav1.ObjectMeta{Name: "mypool", Namespace: clusterInfo.Namespace}}
 		p.Spec.Replicated.Size = 4
 		p.Spec.Replicated.ReplicasPerFailureDomain = 5
-		err := validatePool(context, clusterInfo, clusterSpec, &p)
+		err := validatePool(context, clusterInfo, clusterSpec, &p, false)
 		assert.Error(t, err)
 	})
 
 	t.Run("failure the sub domain does not exist", func(t *testing.T) {
 		p := cephv1.CephBlockPool{ObjectMeta: metav1.ObjectMeta{Name: "mypool", Namespace: clusterInfo.Namespace}}
 		p.Spec.Replicated.SubFailureDomain = "dummy"
-		err := validatePool(context, clusterInfo, clusterSpec, &p)
+		err := validatePool(context, clusterInfo, clusterSpec, &p, false)
 		assert.Error(t, err)
 	})
 
@@ -153,7 +156,7 @@ func TestValidatePool(t *testing.T) {
 		p.Spec.ErasureCoded.CodingChunks = 1
 		p.Spec.ErasureCoded.DataChunks = 2
 		p.Spec.CompressionMode = "passive"
-		err := validatePool(context, clusterInfo, clusterSpec, &p)
+		err := validatePool(context, clusterInfo, clusterSpec, &p, false)
 		assert.NoError(t, err)
 	})
 
@@ -162,7 +165,7 @@ func TestValidatePool(t *testing.T) {
 		p.Spec.Replicated.Size = 3
 		p.Spec.Mirroring.Enabled = true
 		p.Spec.Mirroring.Mode = "foo"
-		err := validatePool(context, clusterInfo, clusterSpec, &p)
+		err := validatePool(context, clusterInfo, clusterSpec, &p, false)
 		assert.Error(t, err)
 		assert.EqualError(t, err, "unrecognized mirroring mode \"foo\". only 'image and 'pool' are supported")
 	})
@@ -172,7 +175,7 @@ func TestValidatePool(t *testing.T) {
 		p.Spec.Replicated.Size = 3
 		p.Spec.Mirroring.Enabled = true
 		p.Spec.Mirroring.Mode = "pool"
-		err := validatePool(context, clusterInfo, clusterSpec, &p)
+		err := validatePool(context, clusterInfo, clusterSpec, &p, false)
 		assert.NoError(t, err)
 	})
 
@@ -182,7 +185,7 @@ func TestValidatePool(t *testing.T) {
 		p.Spec.Mirroring.Enabled = true
 		p.Spec.Mirroring.Mode = "pool"
 		p.Spec.Mirroring.SnapshotSchedules = []cephv1.SnapshotScheduleSpec{{StartTime: "14:00:00-05:00"}}
-		err := validatePool(context, clusterInfo, clusterSpec, &p)
+		err := validatePool(context, clusterInfo, clusterSpec, &p, false)
 		assert.Error(t, err)
 		assert.EqualError(t, err, "schedule interval cannot be empty if start time is specified")
 	})
@@ -193,7 +196,7 @@ func TestValidatePool(t *testing.T) {
 		p.Spec.Mirroring.Enabled = true
 		p.Spec.Mirroring.Mode = "pool"
 		p.Spec.Mirroring.SnapshotSchedules = []cephv1.SnapshotScheduleSpec{{Interval: "24h"}}
-		err := validatePool(context, clusterInfo, clusterSpec, &p)
+		err := validatePool(context, clusterInfo, clusterSpec, &p, false)
 		assert.NoError(t, err)
 	})
 
@@ -202,9 +205,123 @@ func TestValidatePool(t *testing.T) {
 		p.Spec.Replicated.Size = 3
 		p.Spec.FailureDomain = "host"
 		p.Spec.Replicated.SubFailureDomain = "host"
-		err := validatePool(context, clusterInfo, clusterSpec, &p)
+		err := validatePool(context, clusterInfo, clusterSpec, &p, false)
 		assert.Error(t, err)
 		assert.EqualError(t, err, "failure and subfailure domain cannot be identical")
+	})
+
+	t.Run("fail when deviceClass not set and cluster uses device classes", func(t *testing.T) {
+		p := cephv1.CephBlockPool{ObjectMeta: metav1.ObjectMeta{Name: "mypool", Namespace: "myns"}}
+		p.Spec.Replicated.Size = 3
+		err := validatePool(context, clusterInfo, clusterSpec, &p, true)
+		assert.Error(t, err)
+		assert.Contains(t, err.Error(), "pool must specify a deviceClass")
+	})
+
+	t.Run("succeed when deviceClass not set and cluster does not use device classes", func(t *testing.T) {
+		p := cephv1.CephBlockPool{ObjectMeta: metav1.ObjectMeta{Name: "mypool", Namespace: "myns"}}
+		p.Spec.Replicated.Size = 3
+		err := validatePool(context, clusterInfo, clusterSpec, &p, false)
+		assert.NoError(t, err)
+	})
+
+	t.Run("succeed when deviceClass is set and cluster uses device classes", func(t *testing.T) {
+		p := cephv1.CephBlockPool{ObjectMeta: metav1.ObjectMeta{Name: "mypool", Namespace: "myns"}}
+		p.Spec.Replicated.Size = 3
+		p.Spec.DeviceClass = "ssd"
+		err := validatePool(context, clusterInfo, clusterSpec, &p, true)
+		assert.NoError(t, err)
+	})
+
+	t.Run("succeed when cluster does not use device classes", func(t *testing.T) {
+		p := cephv1.CephBlockPool{ObjectMeta: metav1.ObjectMeta{Name: "mypool", Namespace: "myns"}}
+		p.Spec.Replicated.Size = 3
+		err := validatePool(context, clusterInfo, clusterSpec, &p, false)
+		assert.NoError(t, err)
+	})
+}
+
+func TestScanClusterDeviceClasses(t *testing.T) {
+	t.Run("returns true when CephBlockPool has deviceClass", func(t *testing.T) {
+		blockPool := cephv1.CephBlockPool{}
+		blockPool.Spec.DeviceClass = "ssd"
+		blockPools := []cephv1.CephBlockPool{blockPool}
+
+		hasDeviceClass := ScanClusterDeviceClasses(blockPools, nil, nil, nil)
+		assert.True(t, hasDeviceClass)
+	})
+
+	t.Run("returns true when CephFilesystem datapool has deviceClass", func(t *testing.T) {
+		dataPool := cephv1.NamedPoolSpec{}
+		dataPool.DeviceClass = "ssd"
+		fs := cephv1.CephFilesystem{}
+		fs.Spec.DataPools = []cephv1.NamedPoolSpec{dataPool}
+		fileSystems := []cephv1.CephFilesystem{fs}
+
+		hasDeviceClass := ScanClusterDeviceClasses(nil, fileSystems, nil, nil)
+		assert.True(t, hasDeviceClass)
+	})
+
+	t.Run("returns true when CephObjectStore datapool has deviceClass", func(t *testing.T) {
+		store := cephv1.CephObjectStore{}
+		store.Spec.DataPool.DeviceClass = "ssd"
+		objectStores := []cephv1.CephObjectStore{store}
+
+		hasDeviceClass := ScanClusterDeviceClasses(nil, nil, objectStores, nil)
+		assert.True(t, hasDeviceClass)
+	})
+
+	t.Run("returns false when no pools have deviceClass", func(t *testing.T) {
+		blockPool := cephv1.CephBlockPool{}
+		blockPool.Spec.DeviceClass = ""
+		blockPools := []cephv1.CephBlockPool{blockPool}
+
+		hasDeviceClass := ScanClusterDeviceClasses(blockPools, nil, nil, nil)
+		assert.False(t, hasDeviceClass)
+	})
+
+	t.Run("returns true when multiple pool types have deviceClass", func(t *testing.T) {
+		blockPool := cephv1.CephBlockPool{}
+		blockPool.Spec.DeviceClass = ""
+		blockPools := []cephv1.CephBlockPool{blockPool}
+
+		dataPool := cephv1.NamedPoolSpec{}
+		dataPool.DeviceClass = "ssd"
+		fs := cephv1.CephFilesystem{}
+		fs.Spec.DataPools = []cephv1.NamedPoolSpec{dataPool}
+		fileSystems := []cephv1.CephFilesystem{fs}
+
+		hasDeviceClass := ScanClusterDeviceClasses(blockPools, fileSystems, nil, nil)
+		assert.True(t, hasDeviceClass)
+	})
+
+	t.Run("early exit when first CephBlockPool has deviceClass", func(t *testing.T) {
+		blockPool1 := cephv1.CephBlockPool{}
+		blockPool1.Spec.DeviceClass = "ssd"
+		blockPool2 := cephv1.CephBlockPool{}
+		blockPool2.Spec.DeviceClass = "hdd"
+		blockPools := []cephv1.CephBlockPool{blockPool1, blockPool2}
+
+		hasDeviceClass := ScanClusterDeviceClasses(blockPools, nil, nil, nil)
+		assert.True(t, hasDeviceClass)
+	})
+
+	t.Run("returns true when metadataPool has deviceClass", func(t *testing.T) {
+		store := cephv1.CephObjectStore{}
+		store.Spec.MetadataPool.DeviceClass = "ssd"
+		objectStores := []cephv1.CephObjectStore{store}
+
+		hasDeviceClass := ScanClusterDeviceClasses(nil, nil, objectStores, nil)
+		assert.True(t, hasDeviceClass)
+	})
+
+	t.Run("returns true when CephObjectZone has deviceClass", func(t *testing.T) {
+		zone := cephv1.CephObjectZone{}
+		zone.Spec.DataPool.DeviceClass = "ssd"
+		objectZones := []cephv1.CephObjectZone{zone}
+
+		hasDeviceClass := ScanClusterDeviceClasses(nil, nil, nil, objectZones)
+		assert.True(t, hasDeviceClass)
 	})
 }
 
@@ -231,29 +348,29 @@ func TestValidateCrushProperties(t *testing.T) {
 	}
 	clusterSpec := &cephv1.ClusterSpec{}
 
-	err := validatePool(context, clusterInfo, clusterSpec, p)
+	err := validatePool(context, clusterInfo, clusterSpec, p, false)
 	assert.Nil(t, err)
 
 	// fail with a failure domain that doesn't exist
 	p.Spec.FailureDomain = "doesntexist"
-	err = validatePool(context, clusterInfo, clusterSpec, p)
+	err = validatePool(context, clusterInfo, clusterSpec, p, false)
 	assert.NotNil(t, err)
 
 	// fail with a crush root that doesn't exist
 	p.Spec.FailureDomain = "osd"
 	p.Spec.CrushRoot = "bad"
-	err = validatePool(context, clusterInfo, clusterSpec, p)
+	err = validatePool(context, clusterInfo, clusterSpec, p, false)
 	assert.NotNil(t, err)
 
 	// fail with a crush root that does exist
 	p.Spec.CrushRoot = "good"
-	err = validatePool(context, clusterInfo, clusterSpec, p)
+	err = validatePool(context, clusterInfo, clusterSpec, p, false)
 	assert.Nil(t, err)
 
 	// Success replica size is 4 and replicasPerFailureDomain is 2
 	p.Spec.Replicated.Size = 4
 	p.Spec.Replicated.ReplicasPerFailureDomain = 2
-	err = validatePool(context, clusterInfo, clusterSpec, p)
+	err = validatePool(context, clusterInfo, clusterSpec, p, false)
 	assert.NoError(t, err)
 }
 
@@ -328,4 +445,40 @@ func TestValidateDeviceClasses(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestClusterUsesDeviceClasses(t *testing.T) {
+	assert.NoError(t, cephv1.AddToScheme(scheme.Scheme))
+
+	t.Run("successfully lists all pool types and returns result", func(t *testing.T) {
+		blockPool := cephv1.CephBlockPool{ObjectMeta: metav1.ObjectMeta{Namespace: "test-ns"}}
+		blockPool.Spec.DeviceClass = "ssd"
+		blockPoolList := &cephv1.CephBlockPoolList{Items: []cephv1.CephBlockPool{blockPool}}
+		fileSystemList := &cephv1.CephFilesystemList{Items: []cephv1.CephFilesystem{}}
+		objectStoreList := &cephv1.CephObjectStoreList{Items: []cephv1.CephObjectStore{}}
+		objectZoneList := &cephv1.CephObjectZoneList{Items: []cephv1.CephObjectZone{}}
+
+		fakeClient := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithLists(blockPoolList, fileSystemList, objectStoreList, objectZoneList).Build()
+		clusterInfo := cephclient.AdminTestClusterInfo("mycluster")
+		clusterInfo.Namespace = "test-ns"
+
+		usesDeviceClass, err := ClusterUsesDeviceClasses(context.Background(), fakeClient, clusterInfo)
+		assert.NoError(t, err)
+		assert.True(t, usesDeviceClass)
+	})
+
+	t.Run("returns no error when Lists succeed with empty results", func(t *testing.T) {
+		blockPoolList := &cephv1.CephBlockPoolList{Items: []cephv1.CephBlockPool{}}
+		fileSystemList := &cephv1.CephFilesystemList{Items: []cephv1.CephFilesystem{}}
+		objectStoreList := &cephv1.CephObjectStoreList{Items: []cephv1.CephObjectStore{}}
+		objectZoneList := &cephv1.CephObjectZoneList{Items: []cephv1.CephObjectZone{}}
+
+		fakeClient := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithLists(blockPoolList, fileSystemList, objectStoreList, objectZoneList).Build()
+		clusterInfo := cephclient.AdminTestClusterInfo("mycluster")
+		clusterInfo.Namespace = "test-ns-empty"
+
+		usesDeviceClass, err := ClusterUsesDeviceClasses(context.Background(), fakeClient, clusterInfo)
+		assert.NoError(t, err)
+		assert.False(t, usesDeviceClass)
+	})
 }

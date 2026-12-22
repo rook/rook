@@ -18,15 +18,102 @@ limitations under the License.
 package pool
 
 import (
+	"context"
+
 	"github.com/pkg/errors"
 	cephv1 "github.com/rook/rook/pkg/apis/ceph.rook.io/v1"
 	"github.com/rook/rook/pkg/clusterd"
 	cephclient "github.com/rook/rook/pkg/daemon/ceph/client"
 	"github.com/rook/rook/pkg/util/log"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
+// poolUsesDeviceClass checks if a pool spec uses deviceClass (either directly or via hybrid storage)
+func poolUsesDeviceClass(spec *cephv1.PoolSpec) bool {
+	if spec.DeviceClass != "" {
+		return true
+	}
+	if spec.Replicated.HybridStorage != nil && (spec.Replicated.HybridStorage.PrimaryDeviceClass != "" || spec.Replicated.HybridStorage.SecondaryDeviceClass != "") {
+		return true
+	}
+	return false
+}
+
+// ScanClusterDeviceClasses scans all pool CRs to check if any use deviceClass.
+// Returns true if any pool in any resource uses a deviceClass.
+func ScanClusterDeviceClasses(blockPools []cephv1.CephBlockPool,
+	fileSystems []cephv1.CephFilesystem, objectStores []cephv1.CephObjectStore, objectZones []cephv1.CephObjectZone,
+) bool {
+	// Check CephBlockPool CRs
+	for _, pool := range blockPools {
+		if poolUsesDeviceClass(&pool.Spec.PoolSpec) {
+			return true
+		}
+	}
+
+	// Check CephFilesystem metadata and data pools
+	for _, fs := range fileSystems {
+		if poolUsesDeviceClass(&fs.Spec.MetadataPool.PoolSpec) {
+			return true
+		}
+		for _, dataPool := range fs.Spec.DataPools {
+			if poolUsesDeviceClass(&dataPool.PoolSpec) {
+				return true
+			}
+		}
+	}
+
+	// Check CephObjectStore metadata and data pools
+	for _, store := range objectStores {
+		if poolUsesDeviceClass(&store.Spec.MetadataPool) {
+			return true
+		}
+		if poolUsesDeviceClass(&store.Spec.DataPool) {
+			return true
+		}
+	}
+
+	// Check CephObjectZone metadata and data pools
+	for _, zone := range objectZones {
+		if poolUsesDeviceClass(&zone.Spec.MetadataPool) {
+			return true
+		}
+		if poolUsesDeviceClass(&zone.Spec.DataPool) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// ClusterUsesDeviceClasses scans all pool CRs and returns whether the cluster uses device classes.
+// It lists all pool types and checks if any specify a deviceClass.
+func ClusterUsesDeviceClasses(ctx context.Context, c client.Client, clusterInfo *cephclient.ClusterInfo) (bool, error) {
+	blockPoolList := &cephv1.CephBlockPoolList{}
+	fileSystemList := &cephv1.CephFilesystemList{}
+	objectStoreList := &cephv1.CephObjectStoreList{}
+	objectZoneList := &cephv1.CephObjectZoneList{}
+
+	namespaceOpt := client.InNamespace(clusterInfo.Namespace)
+	if err := c.List(ctx, blockPoolList, namespaceOpt); err != nil {
+		return false, errors.Wrap(err, "failed to list block pools")
+	}
+	if err := c.List(ctx, fileSystemList, namespaceOpt); err != nil {
+		return false, errors.Wrap(err, "failed to list filesystems")
+	}
+	if err := c.List(ctx, objectStoreList, namespaceOpt); err != nil {
+		return false, errors.Wrap(err, "failed to list object stores")
+	}
+	if err := c.List(ctx, objectZoneList, namespaceOpt); err != nil {
+		return false, errors.Wrap(err, "failed to list object zones")
+	}
+
+	result := ScanClusterDeviceClasses(blockPoolList.Items, fileSystemList.Items, objectStoreList.Items, objectZoneList.Items)
+	return result, nil
+}
+
 // validatePool validates the pool arguments
-func validatePool(context *clusterd.Context, clusterInfo *cephclient.ClusterInfo, clusterSpec *cephv1.ClusterSpec, p *cephv1.CephBlockPool) error {
+func validatePool(context *clusterd.Context, clusterInfo *cephclient.ClusterInfo, clusterSpec *cephv1.ClusterSpec, p *cephv1.CephBlockPool, usesDeviceClass bool) error {
 	if p.Name == "" {
 		return errors.New("missing name")
 	}
@@ -38,14 +125,14 @@ func validatePool(context *clusterd.Context, clusterInfo *cephclient.ClusterInfo
 		return err
 	}
 
-	if err := ValidatePoolSpec(context, clusterInfo, clusterSpec, &p.Spec.PoolSpec); err != nil {
+	if err := ValidatePoolSpec(context, clusterInfo, clusterSpec, &p.Spec.PoolSpec, usesDeviceClass); err != nil {
 		return err
 	}
 	return nil
 }
 
 // ValidatePoolSpec validates the Ceph block pool spec CR
-func ValidatePoolSpec(context *clusterd.Context, clusterInfo *cephclient.ClusterInfo, clusterSpec *cephv1.ClusterSpec, p *cephv1.PoolSpec) error {
+func ValidatePoolSpec(context *clusterd.Context, clusterInfo *cephclient.ClusterInfo, clusterSpec *cephv1.ClusterSpec, p *cephv1.PoolSpec, usesDeviceClass bool) error {
 	if p.IsHybridStoragePool() {
 		err := validateDeviceClasses(context, clusterInfo, p)
 		if err != nil {
@@ -179,6 +266,14 @@ func ValidatePoolSpec(context *clusterd.Context, clusterInfo *cephclient.Cluster
 
 	if !p.Mirroring.Enabled && p.Mirroring.SnapshotSchedulesEnabled() {
 		log.NamespacedWarning(clusterInfo.Namespace, logger, "mirroring must be enabled to configure snapshot scheduling")
+	}
+
+	// Require deviceClass on all pools if the cluster uses device classes
+	// Hybrid storage pools are exempt since they define device classes in hybridStorage
+	if p.DeviceClass == "" && !p.IsHybridStoragePool() {
+		if usesDeviceClass {
+			return errors.New("pool must specify a deviceClass since the cluster is using device classes; omitting deviceClass causes overlapping CRUSH roots")
+		}
 	}
 
 	return nil

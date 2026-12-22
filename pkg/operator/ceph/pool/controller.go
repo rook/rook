@@ -303,8 +303,14 @@ func (r *ReconcileCephBlockPool) reconcile(request reconcile.Request) (reconcile
 		return reconcile.Result{}, *cephBlockPool, nil
 	}
 
+	// Scan all pools to check if cluster uses device classes
+	usesDeviceClass, err := ClusterUsesDeviceClasses(r.opManagerContext, r.client, clusterInfo)
+	if err != nil {
+		return opcontroller.ImmediateRetryResult, *cephBlockPool, errors.Wrap(err, "failed to scan device classes")
+	}
+
 	// validate the pool settings
-	if err := validatePool(r.context, clusterInfo, &cephCluster.Spec, cephBlockPool); err != nil {
+	if err := validatePool(r.context, clusterInfo, &cephCluster.Spec, cephBlockPool, usesDeviceClass); err != nil {
 		if strings.Contains(err.Error(), opcontroller.UninitializedCephConfigError) {
 			log.NamedInfo(request.NamespacedName, logger, opcontroller.OperatorNotInitializedMessage)
 			return opcontroller.WaitForRequeueIfOperatorNotInitialized, *cephBlockPool, nil
