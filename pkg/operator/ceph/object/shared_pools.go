@@ -114,15 +114,17 @@ func adjustZonePlacementPools(nsName types.NamespacedName, zone map[string]any, 
 		if err != nil {
 			return nil, fmt.Errorf("unable to get pool placement name for zone %s: %w", name, err)
 		}
-		if _, inSpec := fromSpec[placementID]; !inSpec && placementID != defaultPlacementCephConfigName {
-			// remove placement if it is not in spec
-			idxToRemove[i] = struct{}{}
-			continue
-		}
-
 		fromZone, err := parseZonePlacementPoolVal(pObj)
 		if err != nil {
 			return nil, fmt.Errorf("unable to parse pool placement %q for zone %q: %w", placementID, name, err)
+		}
+		if _, inSpec := fromSpec[placementID]; !inSpec && placementID != defaultPlacementCephConfigName {
+			// Only remove a placement not in spec if its pools no longer exist;
+			// keeping in-use placements preserves read access to existing buckets.
+			if !fromZone.poolsExist(existingPools) {
+				idxToRemove[i] = struct{}{}
+			}
+			continue
 		}
 		update, updateNeeded, err := getPlacementUpdate(placementID, fromZone, fromZone.poolsExist(existingPools), fromSpec, getDefaultPlacementName(spec))
 		if err != nil {
