@@ -14471,6 +14471,22 @@ string
 </tr>
 <tr>
 <td>
+<code>zone</code><br/>
+<em>
+string
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>Zone specifies that this pool is local to the given zone in a stretch cluster.
+A zone-local pool stores data only within the specified zone, allowing replica sizes
+other than 4 (e.g., 1, 2, 3) and erasure coded pools.
+The zone name must match one of the non-arbiter zones defined in the stretch cluster spec.
+This field is only valid when the cluster is configured as a stretch cluster.</p>
+</td>
+</tr>
+<tr>
+<td>
 <code>deviceClass</code><br/>
 <em>
 string
