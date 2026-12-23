@@ -17,6 +17,7 @@ package client
 
 import (
 	"encoding/json"
+	"os"
 	"syscall"
 
 	"github.com/pkg/errors"
@@ -50,6 +51,41 @@ func AuthGetKey(context *clusterd.Context, clusterInfo *ClusterInfo, name string
 	}
 
 	return parseAuthKey(buf)
+}
+
+// AuthLoadMonKeyringIntoDatabase loads the mon keyring into Ceph's auth database so that the mon
+// key and its key type are reported by `ceph auth dump-keys`. Do this pseudo-atomically using a
+// temp file to avoid risk of logging the mon key.
+// Opinion: Unit testing this function isn't worth it because e2e behavior is much more impactful
+// to its function. Thus, this is tested in e2e only.
+func AuthLoadMonKeyringIntoDatabase(context *clusterd.Context, clusterInfo *ClusterInfo) error {
+	logger.Infof("loading the mon keyring into Ceph's auth database")
+
+	// os.CreateTemp() creates the file with owner-only permissions, important because the file
+	// contains sensitive key material
+	keyringFile, err := os.CreateTemp("", "rook-mon-keyring-")
+	if err != nil {
+		return errors.Wrap(err, "failed to create a temp file for the mon keyring")
+	}
+	defer os.Remove(keyringFile.Name())
+	if err := keyringFile.Close(); err != nil {
+		return errors.Wrap(err, "failed to close the mon keyring temp file")
+	}
+
+	// `--out-file` has Ceph write the keyring directly to the temp file, and keyring format (not
+	// JSON) is required so the file can be imported by `ceph auth import`
+	args := []string{"auth", "get", "mon.", "--out-file", keyringFile.Name()}
+	cmd := NewCephCommand(context, clusterInfo, args)
+	cmd.JsonOutput = false
+	if _, err := cmd.Run(); err != nil {
+		return errors.Wrap(err, "failed to get the mon keyring")
+	}
+
+	args = []string{"auth", "import", "-i", keyringFile.Name()}
+	if _, err := NewCephCommand(context, clusterInfo, args).Run(); err != nil {
+		return errors.Wrap(err, "failed to import the mon keyring into Ceph's auth database")
+	}
+	return nil
 }
 
 // AuthGetOrCreateKey gets or creates the key for the given user.
@@ -237,6 +273,7 @@ type AuthDumpKeysOutput struct {
 type AuthDumpKeysEntityType string
 
 const (
+	AuthDumpKeysEntityTypeMon    AuthDumpKeysEntityType = "mon"    // the key shared by all mon daemons
 	AuthDumpKeysEntityTypeMgr    AuthDumpKeysEntityType = "mgr"    // one of the 4 core entity types
 	AuthDumpKeysEntityTypeOsd    AuthDumpKeysEntityType = "osd"    // one of the 4 core entity types
 	AuthDumpKeysEntityTypeMds    AuthDumpKeysEntityType = "mds"    // one of the 4 core entity types
@@ -245,7 +282,9 @@ const (
 
 // AuthDumpKeys dumps all CephX keys and returns detailed info about them.
 // This is used to determine the key type associated with each CephX key.
-// Note: the mon key is not included in this output.
+// Note: the mon key generated at cluster bootstrap is not stored in Ceph's auth database, so the
+// mon key is only included in this output by Ceph versions that support AES256K keys, and only
+// after the mon key has been rotated through the auth database.
 func AuthDumpKeys(context *clusterd.Context, clusterInfo *ClusterInfo) (AuthDumpKeysOutput, error) {
 	authArgs := []string{"auth", "dump-keys"}
 	output, err := NewCephCommand(context, clusterInfo, authArgs).Run()
