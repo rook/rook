@@ -8848,6 +8848,21 @@ string
 </tr>
 <tr>
 <td>
+<code>sslReloadIntervalSeconds</code><br/>
+<em>
+int32
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>The interval in seconds at which the RGW beast frontend reloads the SSL certificate and private key from disk.
+Setting this to <code>0</code> disables certificate hot-reloading.
+If not specified, the Ceph default is used (currently disabled).
+This option requires Ceph Squid v19.2.4+ or Tentacle v20.2.6+.</p>
+</td>
+</tr>
+<tr>
+<td>
 <code>caBundleRef</code><br/>
 <em>
 string
