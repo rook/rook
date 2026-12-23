@@ -35,6 +35,10 @@ CLUSTER_ID_CEPHFS=$NAMESPACE
 # FUNCTIONS #
 #############
 
+# Manifests and patches are built with jq from --arg values, and Secrets and ConfigMaps take their
+# values through --from-literal, so that an imported value is always a single string and cannot
+# add fields or objects to what the script creates.
+
 function checkEnvVars() {
   if [ -z "$NAMESPACE" ]; then
     echo "Please populate the environment variable NAMESPACE"
@@ -68,6 +72,10 @@ function checkEnvVars() {
     echo "Providing both ROOK_EXTERNAL_ADMIN_SECRET and ROOK_EXTERNAL_USER_SECRET is not supported, choose one only."
     exit 1
   fi
+  if ! command -v jq &>/dev/null; then
+    echo "Please install jq, which this script uses to build the resources it creates"
+    exit 1
+  fi
   if [ -n "$KUBECONTEXT" ]; then
     echo "Using $KUBECONTEXT as the context value for kubectl commands"
     KUBECTL="kubectl --context=$KUBECONTEXT"
@@ -77,46 +85,49 @@ function checkEnvVars() {
 }
 
 function createClusterNamespace() {
-  if ! $KUBECTL get namespace "$NAMESPACE" &>/dev/null; then
-    $KUBECTL \
-      create \
-      namespace \
-      "$NAMESPACE"
+  if ! $KUBECTL get "namespace/$NAMESPACE" &>/dev/null; then
+    jq -n --arg name "$NAMESPACE" '{apiVersion: "v1", kind: "Namespace", metadata: {name: $name}}' |
+      $KUBECTL create -f -
   else
     echo "cluster namespace $NAMESPACE already exists"
   fi
 }
 
 function createRadosNamespaceCR() {
-  if ! $KUBECTL -n "$NAMESPACE" get CephBlockPoolRadosNamespace $RADOS_NAMESPACE &>/dev/null; then
-    cat <<eof | $KUBECTL create -f -
-apiVersion: ceph.rook.io/v1
-kind: CephBlockPoolRadosNamespace
-metadata:
-  name: $RADOS_NAMESPACE
-  namespace: $NAMESPACE # namespace:cluster
-spec:
-  # blockPoolName is the name of the CephBlockPool CR where the namespace will be created.
-  blockPoolName: $RBD_POOL_NAME
-eof
+  if ! $KUBECTL -n "$NAMESPACE" get "CephBlockPoolRadosNamespace/$RADOS_NAMESPACE" &>/dev/null; then
+    jq -n \
+      --arg name "$RADOS_NAMESPACE" \
+      --arg namespace "$NAMESPACE" \
+      --arg blockPoolName "$RBD_POOL_NAME" \
+      '{
+        apiVersion: "ceph.rook.io/v1",
+        kind: "CephBlockPoolRadosNamespace",
+        metadata: {name: $name, namespace: $namespace},
+        spec: {
+          # blockPoolName is the name of the CephBlockPool CR where the namespace will be created.
+          blockPoolName: $blockPoolName
+        }
+      }' | $KUBECTL create -f -
   else
     echo "radosnamespace $RADOS_NAMESPACE already exists"
   fi
 }
 
 function createSubvolumeGroupCR() {
-  if ! $KUBECTL -n "$NAMESPACE" get CephFilesystemSubVolumeGroup $SUBVOLUME_GROUP &>/dev/null; then
-    cat <<eof | $KUBECTL create -f -
----
-apiVersion: ceph.rook.io/v1
-kind: CephFilesystemSubVolumeGroup
-metadata:
-  name: $SUBVOLUME_GROUP
-  namespace: $NAMESPACE # namespace:cluster
-spec:
-  # filesystemName is the metadata name of the CephFilesystem CR where the subvolume group will be created
-  filesystemName: $CEPHFS_FS_NAME
-eof
+  if ! $KUBECTL -n "$NAMESPACE" get "CephFilesystemSubVolumeGroup/$SUBVOLUME_GROUP" &>/dev/null; then
+    jq -n \
+      --arg name "$SUBVOLUME_GROUP" \
+      --arg namespace "$NAMESPACE" \
+      --arg filesystemName "$CEPHFS_FS_NAME" \
+      '{
+        apiVersion: "ceph.rook.io/v1",
+        kind: "CephFilesystemSubVolumeGroup",
+        metadata: {name: $name, namespace: $namespace},
+        spec: {
+          # filesystemName is the metadata name of the CephFilesystem CR where the subvolume group will be created
+          filesystemName: $filesystemName
+        }
+      }' | $KUBECTL create -f -
   else
     echo "subvolumegroup $SUBVOLUME_GROUP already exists"
   fi
@@ -125,13 +136,16 @@ eof
 function importClusterID() {
   if [ -n "$RADOS_NAMESPACE" ]; then
     createRadosNamespaceCR
-    timeout 20 sh -c "until [ \$($KUBECTL -n $NAMESPACE get CephBlockPoolRadosNamespace/$RADOS_NAMESPACE -o jsonpath='{.status.phase}' | grep -c 'Ready') -eq 1 ]; do echo 'waiting for radosNamespace to get created' && sleep 1; done"
+    # The inner shell receives the kubectl command as arguments, so it never parses a resource name.
+    timeout 20 sh -c 'until [ "$("$@" -o jsonpath="{.status.phase}")" = Ready ]; do echo "waiting for radosNamespace to get created" && sleep 1; done' \
+      _ $KUBECTL -n "$NAMESPACE" get "CephBlockPoolRadosNamespace/$RADOS_NAMESPACE"
     CLUSTER_ID_RBD=$($KUBECTL -n "$NAMESPACE" get cephblockpoolradosnamespace.ceph.rook.io/"$RADOS_NAMESPACE" -o jsonpath='{.status.info.clusterID}')
     RBD_STORAGE_CLASS_NAME=ceph-rbd-$RADOS_NAMESPACE
   fi
   if [ -n "$SUBVOLUME_GROUP" ]; then
     createSubvolumeGroupCR
-    timeout 20 sh -c "until [ \$($KUBECTL -n $NAMESPACE get CephFilesystemSubVolumeGroup/$SUBVOLUME_GROUP -o jsonpath='{.status.phase}' | grep -c 'Ready') -eq 1 ]; do echo 'waiting for subVolumeGroup to get created' && sleep 1; done"
+    timeout 20 sh -c 'until [ "$("$@" -o jsonpath="{.status.phase}")" = Ready ]; do echo "waiting for subVolumeGroup to get created" && sleep 1; done' \
+      _ $KUBECTL -n "$NAMESPACE" get "CephFilesystemSubVolumeGroup/$SUBVOLUME_GROUP"
     CLUSTER_ID_CEPHFS=$($KUBECTL -n "$NAMESPACE" get cephfilesystemsubvolumegroup.ceph.rook.io/"$SUBVOLUME_GROUP" -o jsonpath='{.status.info.clusterID}')
     CEPHFS_STORAGE_CLASS_NAME=cephfs-$SUBVOLUME_GROUP
   fi
@@ -158,7 +172,7 @@ function importSecret() {
       patch \
       secret \
       "$MON_SECRET_NAME" \
-      -p "{\"stringData\":{\"$MON_SECRET_CEPH_USERNAME_KEYNAME\":\"$userID\"}}"
+      -p "$(jq -n --arg key "$MON_SECRET_CEPH_USERNAME_KEYNAME" --arg userID "$userID" '{stringData: {($key): $userID}}')"
   fi
 }
 
@@ -220,7 +234,7 @@ function importCsiRBDNodeSecret() {
       patch \
       secret \
       "rook-$CSI_RBD_NODE_SECRET_NAME" \
-      -p "{\"stringData\":{\"userID\":\"$userID\",\"userKey\":\"$CSI_RBD_NODE_SECRET\"}}"
+      -p "$(jq -n --arg userID "$userID" --arg userKey "$CSI_RBD_NODE_SECRET" '{stringData: {userID: $userID, userKey: $userKey}}')"
   fi
   $KUBECTL -n "$NAMESPACE" annotate secret "rook-$CSI_RBD_NODE_SECRET_NAME" --overwrite csi.rook.io/RBDNodeSecret="true"
 }
@@ -242,7 +256,7 @@ function importCsiRBDProvisionerSecret() {
       patch \
       secret \
       "rook-$CSI_RBD_PROVISIONER_SECRET_NAME" \
-      -p "{\"stringData\":{\"userID\":\"$userID\",\"userKey\":\"$CSI_RBD_PROVISIONER_SECRET\"}}"
+      -p "$(jq -n --arg userID "$userID" --arg userKey "$CSI_RBD_PROVISIONER_SECRET" '{stringData: {userID: $userID, userKey: $userKey}}')"
   fi
   $KUBECTL -n "$NAMESPACE" annotate secret "rook-$CSI_RBD_PROVISIONER_SECRET_NAME" --overwrite csi.rook.io/RBDProvisionerSecret="true"
 }
@@ -264,7 +278,7 @@ function importCsiCephFSNodeSecret() {
       patch \
       secret \
       "rook-$CSI_CEPHFS_NODE_SECRET_NAME" \
-      -p "{\"stringData\":{\"userID\":\"$userID\",\"userKey\":\"$CSI_CEPHFS_NODE_SECRET\"}}"
+      -p "$(jq -n --arg userID "$userID" --arg userKey "$CSI_CEPHFS_NODE_SECRET" '{stringData: {userID: $userID, userKey: $userKey}}')"
     fi
 }
 
@@ -285,7 +299,7 @@ function importCsiCephFSProvisionerSecret() {
       patch \
       secret \
       "rook-$CSI_CEPHFS_PROVISIONER_SECRET_NAME" \
-      -p "{\"stringData\":{\"userID\":\"$userID\",\"userKey\":\"$CSI_CEPHFS_PROVISIONER_SECRET\"}}"
+      -p "$(jq -n --arg userID "$userID" --arg userKey "$CSI_CEPHFS_PROVISIONER_SECRET" '{stringData: {userID: $userID, userKey: $userKey}}')"
   fi
   $KUBECTL -n "$NAMESPACE" annotate secret "rook-$CSI_CEPHFS_PROVISIONER_SECRET_NAME" --overwrite csi.rook.io/CephFSProvisionerSecret="true"
 }
@@ -306,159 +320,184 @@ function importRGWAdminOpsUser() {
 }
 
 function createECRBDStorageClass() {
-  if ! $KUBECTL -n "$NAMESPACE" get storageclass $RBD_STORAGE_CLASS_NAME &>/dev/null; then
-    cat <<eof | $KUBECTL create -f -
-apiVersion: storage.k8s.io/v1
-kind: StorageClass
-metadata:
-  name: $RBD_STORAGE_CLASS_NAME
-provisioner: $RBD_PROVISIONER
-parameters:
-  clusterID: $CLUSTER_ID_RBD
-  pool: $RBD_METADATA_EC_POOL_NAME
-  dataPool: $RBD_POOL_NAME
-  imageFormat: "2"
-  imageFeatures: $ROOK_RBD_FEATURES
-  csi.storage.k8s.io/provisioner-secret-name: "rook-$CSI_RBD_PROVISIONER_SECRET_NAME"
-  csi.storage.k8s.io/provisioner-secret-namespace: $NAMESPACE
-  csi.storage.k8s.io/controller-expand-secret-name:  "rook-$CSI_RBD_PROVISIONER_SECRET_NAME"
-  csi.storage.k8s.io/controller-expand-secret-namespace: $NAMESPACE
-  csi.storage.k8s.io/controller-publish-secret-name: "rook-$CSI_RBD_PROVISIONER_SECRET_NAME"
-  csi.storage.k8s.io/controller-publish-secret-namespace: $NAMESPACE
-  csi.storage.k8s.io/node-stage-secret-name: "rook-$CSI_RBD_NODE_SECRET_NAME"
-  csi.storage.k8s.io/node-stage-secret-namespace: $NAMESPACE
-  csi.storage.k8s.io/controller-modify-secret-name: "rook-$CSI_RBD_PROVISIONER_SECRET_NAME"
-  csi.storage.k8s.io/controller-modify-secret-namespace: $NAMESPACE
-  csi.storage.k8s.io/node-publish-secret-name: "rook-$CSI_RBD_NODE_SECRET_NAME"
-  csi.storage.k8s.io/node-publish-secret-namespace: $NAMESPACE
-  csi.storage.k8s.io/fstype: ext4
-allowVolumeExpansion: true
-reclaimPolicy: Delete
-eof
+  if ! $KUBECTL -n "$NAMESPACE" get storageclass "$RBD_STORAGE_CLASS_NAME" &>/dev/null; then
+    jq -n \
+      --arg name "$RBD_STORAGE_CLASS_NAME" \
+      --arg provisioner "$RBD_PROVISIONER" \
+      --arg clusterID "$CLUSTER_ID_RBD" \
+      --arg pool "$RBD_METADATA_EC_POOL_NAME" \
+      --arg dataPool "$RBD_POOL_NAME" \
+      --arg imageFeatures "$ROOK_RBD_FEATURES" \
+      --arg provisionerSecret "rook-$CSI_RBD_PROVISIONER_SECRET_NAME" \
+      --arg nodeSecret "rook-$CSI_RBD_NODE_SECRET_NAME" \
+      --arg namespace "$NAMESPACE" \
+      '{
+        apiVersion: "storage.k8s.io/v1",
+        kind: "StorageClass",
+        metadata: {name: $name},
+        provisioner: $provisioner,
+        parameters: {
+          clusterID: $clusterID,
+          pool: $pool,
+          dataPool: $dataPool,
+          imageFormat: "2",
+          imageFeatures: $imageFeatures,
+          "csi.storage.k8s.io/provisioner-secret-name": $provisionerSecret,
+          "csi.storage.k8s.io/provisioner-secret-namespace": $namespace,
+          "csi.storage.k8s.io/controller-expand-secret-name": $provisionerSecret,
+          "csi.storage.k8s.io/controller-expand-secret-namespace": $namespace,
+          "csi.storage.k8s.io/controller-publish-secret-name": $provisionerSecret,
+          "csi.storage.k8s.io/controller-publish-secret-namespace": $namespace,
+          "csi.storage.k8s.io/node-stage-secret-name": $nodeSecret,
+          "csi.storage.k8s.io/node-stage-secret-namespace": $namespace,
+          "csi.storage.k8s.io/controller-modify-secret-name": $provisionerSecret,
+          "csi.storage.k8s.io/controller-modify-secret-namespace": $namespace,
+          "csi.storage.k8s.io/node-publish-secret-name": $nodeSecret,
+          "csi.storage.k8s.io/node-publish-secret-namespace": $namespace,
+          "csi.storage.k8s.io/fstype": "ext4"
+        },
+        allowVolumeExpansion: true,
+        reclaimPolicy: "Delete"
+      }' | $KUBECTL create -f -
   else
     echo "storageclass $RBD_STORAGE_CLASS_NAME already exists"
   fi
 }
 
 function createRBDStorageClass() {
-  if ! $KUBECTL -n "$NAMESPACE" get storageclass $RBD_STORAGE_CLASS_NAME &>/dev/null; then
-    cat <<eof | $KUBECTL create -f -
-apiVersion: storage.k8s.io/v1
-kind: StorageClass
-metadata:
-  name: $RBD_STORAGE_CLASS_NAME
-provisioner: $RBD_PROVISIONER
-parameters:
-  clusterID: $CLUSTER_ID_RBD
-  pool: $RBD_POOL_NAME
-  imageFormat: "2"
-  imageFeatures: $ROOK_RBD_FEATURES
-  csi.storage.k8s.io/provisioner-secret-name: "rook-$CSI_RBD_PROVISIONER_SECRET_NAME"
-  csi.storage.k8s.io/provisioner-secret-namespace: $NAMESPACE
-  csi.storage.k8s.io/controller-expand-secret-name:  "rook-$CSI_RBD_PROVISIONER_SECRET_NAME"
-  csi.storage.k8s.io/controller-expand-secret-namespace: $NAMESPACE
-  csi.storage.k8s.io/controller-publish-secret-name: "rook-$CSI_RBD_PROVISIONER_SECRET_NAME"
-  csi.storage.k8s.io/controller-publish-secret-namespace: $NAMESPACE
-  csi.storage.k8s.io/node-stage-secret-name: "rook-$CSI_RBD_NODE_SECRET_NAME"
-  csi.storage.k8s.io/node-stage-secret-namespace: $NAMESPACE
-  csi.storage.k8s.io/controller-modify-secret-name: "rook-$CSI_RBD_PROVISIONER_SECRET_NAME"
-  csi.storage.k8s.io/controller-modify-secret-namespace: $NAMESPACE
-  csi.storage.k8s.io/node-publish-secret-name: "rook-$CSI_RBD_NODE_SECRET_NAME"
-  csi.storage.k8s.io/node-publish-secret-namespace: $NAMESPACE
-  csi.storage.k8s.io/fstype: ext4
-allowVolumeExpansion: true
-reclaimPolicy: Delete
-eof
+  if ! $KUBECTL -n "$NAMESPACE" get storageclass "$RBD_STORAGE_CLASS_NAME" &>/dev/null; then
+    jq -n \
+      --arg name "$RBD_STORAGE_CLASS_NAME" \
+      --arg provisioner "$RBD_PROVISIONER" \
+      --arg clusterID "$CLUSTER_ID_RBD" \
+      --arg pool "$RBD_POOL_NAME" \
+      --arg imageFeatures "$ROOK_RBD_FEATURES" \
+      --arg provisionerSecret "rook-$CSI_RBD_PROVISIONER_SECRET_NAME" \
+      --arg nodeSecret "rook-$CSI_RBD_NODE_SECRET_NAME" \
+      --arg namespace "$NAMESPACE" \
+      '{
+        apiVersion: "storage.k8s.io/v1",
+        kind: "StorageClass",
+        metadata: {name: $name},
+        provisioner: $provisioner,
+        parameters: {
+          clusterID: $clusterID,
+          pool: $pool,
+          imageFormat: "2",
+          imageFeatures: $imageFeatures,
+          "csi.storage.k8s.io/provisioner-secret-name": $provisionerSecret,
+          "csi.storage.k8s.io/provisioner-secret-namespace": $namespace,
+          "csi.storage.k8s.io/controller-expand-secret-name": $provisionerSecret,
+          "csi.storage.k8s.io/controller-expand-secret-namespace": $namespace,
+          "csi.storage.k8s.io/controller-publish-secret-name": $provisionerSecret,
+          "csi.storage.k8s.io/controller-publish-secret-namespace": $namespace,
+          "csi.storage.k8s.io/node-stage-secret-name": $nodeSecret,
+          "csi.storage.k8s.io/node-stage-secret-namespace": $namespace,
+          "csi.storage.k8s.io/controller-modify-secret-name": $provisionerSecret,
+          "csi.storage.k8s.io/controller-modify-secret-namespace": $namespace,
+          "csi.storage.k8s.io/node-publish-secret-name": $nodeSecret,
+          "csi.storage.k8s.io/node-publish-secret-namespace": $namespace,
+          "csi.storage.k8s.io/fstype": "ext4"
+        },
+        allowVolumeExpansion: true,
+        reclaimPolicy: "Delete"
+      }' | $KUBECTL create -f -
   else
     echo "storageclass $RBD_STORAGE_CLASS_NAME already exists"
   fi
 }
 
-function getTopologyTemplate() {
-  topology=$(
-    cat <<-END
-     {"poolName":"$1",
-      "domainSegments":[
-        {"domainLabel":"$2","value":"$3"}]},
-END
-  )
-}
-
 function createTopology() {
-  TOPOLOGY=""
+  TOPOLOGY="[]"
   declare -a topology_failure_domain_values_array=()
   declare -a topology_pools_array=()
-  topology_pools=("$(echo "$TOPOLOGY_POOLS" | tr "," "\n")")
-  for i in ${topology_pools[0]}; do topology_pools_array+=("$i"); done
-  topology_failure_domain_values=("$(echo "$TOPOLOGY_FAILURE_DOMAIN_VALUES" | tr "," "\n")")
-  for i in ${topology_failure_domain_values[0]}; do topology_failure_domain_values_array+=("$i"); done
+  IFS=, read -r -a topology_pools_array <<<"$TOPOLOGY_POOLS"
+  IFS=, read -r -a topology_failure_domain_values_array <<<"$TOPOLOGY_FAILURE_DOMAIN_VALUES"
   for ((i = 0; i < ${#topology_failure_domain_values_array[@]}; i++)); do
-    getTopologyTemplate "${topology_pools_array[$i]}" "$TOPOLOGY_FAILURE_DOMAIN_LABEL" "${topology_failure_domain_values_array[$i]}"
-    TOPOLOGY="$TOPOLOGY"$'\n'"$topology"
-    topology=""
+    TOPOLOGY=$(jq -c \
+      --arg poolName "${topology_pools_array[$i]}" \
+      --arg domainLabel "$TOPOLOGY_FAILURE_DOMAIN_LABEL" \
+      --arg value "${topology_failure_domain_values_array[$i]}" \
+      '. + [{poolName: $poolName, domainSegments: [{domainLabel: $domainLabel, value: $value}]}]' <<<"$TOPOLOGY")
   done
 }
 
 function createRBDTopologyStorageClass() {
-  if ! kubectl -n "$NAMESPACE" get storageclass $RBD_TOPOLOGY_STORAGE_CLASS_NAME &>/dev/null; then
-    cat <<eof | kubectl create -f -
-apiVersion: storage.k8s.io/v1
-kind: StorageClass
-metadata:
-  name: $RBD_TOPOLOGY_STORAGE_CLASS_NAME
-provisioner: $RBD_PROVISIONER
-parameters:
-  clusterID: $CLUSTER_ID_RBD
-  imageFormat: "2"
-  imageFeatures: $ROOK_RBD_FEATURES
-  topologyConstrainedPools: |
-    [$TOPOLOGY
-    ]
-  csi.storage.k8s.io/provisioner-secret-name: "rook-$CSI_RBD_PROVISIONER_SECRET_NAME"
-  csi.storage.k8s.io/provisioner-secret-namespace: $NAMESPACE
-  csi.storage.k8s.io/controller-expand-secret-name:  "rook-$CSI_RBD_PROVISIONER_SECRET_NAME"
-  csi.storage.k8s.io/controller-expand-secret-namespace: $NAMESPACE
-  csi.storage.k8s.io/controller-publish-secret-name: "rook-$CSI_RBD_PROVISIONER_SECRET_NAME"
-  csi.storage.k8s.io/controller-publish-secret-namespace: $NAMESPACE
-  csi.storage.k8s.io/node-stage-secret-name: "rook-$CSI_RBD_NODE_SECRET_NAME"
-  csi.storage.k8s.io/node-stage-secret-namespace: $NAMESPACE
-  csi.storage.k8s.io/controller-modify-secret-name: "rook-$CSI_RBD_PROVISIONER_SECRET_NAME"
-  csi.storage.k8s.io/controller-modify-secret-namespace: $NAMESPACE
-  csi.storage.k8s.io/node-publish-secret-name: "rook-$CSI_RBD_NODE_SECRET_NAME"
-  csi.storage.k8s.io/node-publish-secret-namespace: $NAMESPACE
-  csi.storage.k8s.io/fstype: ext4
-allowVolumeExpansion: true
-reclaimPolicy: Delete
-volumeBindingMode: WaitForFirstConsumer
-eof
+  if ! $KUBECTL -n "$NAMESPACE" get storageclass "$RBD_TOPOLOGY_STORAGE_CLASS_NAME" &>/dev/null; then
+    jq -n \
+      --arg name "$RBD_TOPOLOGY_STORAGE_CLASS_NAME" \
+      --arg provisioner "$RBD_PROVISIONER" \
+      --arg clusterID "$CLUSTER_ID_RBD" \
+      --arg imageFeatures "$ROOK_RBD_FEATURES" \
+      --arg topologyConstrainedPools "$TOPOLOGY" \
+      --arg provisionerSecret "rook-$CSI_RBD_PROVISIONER_SECRET_NAME" \
+      --arg nodeSecret "rook-$CSI_RBD_NODE_SECRET_NAME" \
+      --arg namespace "$NAMESPACE" \
+      '{
+        apiVersion: "storage.k8s.io/v1",
+        kind: "StorageClass",
+        metadata: {name: $name},
+        provisioner: $provisioner,
+        parameters: {
+          clusterID: $clusterID,
+          imageFormat: "2",
+          imageFeatures: $imageFeatures,
+          topologyConstrainedPools: $topologyConstrainedPools,
+          "csi.storage.k8s.io/provisioner-secret-name": $provisionerSecret,
+          "csi.storage.k8s.io/provisioner-secret-namespace": $namespace,
+          "csi.storage.k8s.io/controller-expand-secret-name": $provisionerSecret,
+          "csi.storage.k8s.io/controller-expand-secret-namespace": $namespace,
+          "csi.storage.k8s.io/controller-publish-secret-name": $provisionerSecret,
+          "csi.storage.k8s.io/controller-publish-secret-namespace": $namespace,
+          "csi.storage.k8s.io/node-stage-secret-name": $nodeSecret,
+          "csi.storage.k8s.io/node-stage-secret-namespace": $namespace,
+          "csi.storage.k8s.io/controller-modify-secret-name": $provisionerSecret,
+          "csi.storage.k8s.io/controller-modify-secret-namespace": $namespace,
+          "csi.storage.k8s.io/node-publish-secret-name": $nodeSecret,
+          "csi.storage.k8s.io/node-publish-secret-namespace": $namespace,
+          "csi.storage.k8s.io/fstype": "ext4"
+        },
+        allowVolumeExpansion: true,
+        reclaimPolicy: "Delete",
+        volumeBindingMode: "WaitForFirstConsumer"
+      }' | $KUBECTL create -f -
   else
     echo "storageclass $RBD_TOPOLOGY_STORAGE_CLASS_NAME already exists"
   fi
 }
 
 function createCephFSStorageClass() {
-  if ! $KUBECTL -n "$NAMESPACE" get storageclass $CEPHFS_STORAGE_CLASS_NAME &>/dev/null; then
-    cat <<eof | $KUBECTL create -f -
-apiVersion: storage.k8s.io/v1
-kind: StorageClass
-metadata:
-  name: $CEPHFS_STORAGE_CLASS_NAME
-provisioner: $CEPHFS_PROVISIONER
-parameters:
-  clusterID: $CLUSTER_ID_CEPHFS
-  fsName: $CEPHFS_FS_NAME
-  pool: $CEPHFS_POOL_NAME
-  csi.storage.k8s.io/provisioner-secret-name: "rook-$CSI_CEPHFS_PROVISIONER_SECRET_NAME"
-  csi.storage.k8s.io/provisioner-secret-namespace: $NAMESPACE
-  csi.storage.k8s.io/controller-expand-secret-name: "rook-$CSI_CEPHFS_PROVISIONER_SECRET_NAME"
-  csi.storage.k8s.io/controller-expand-secret-namespace: $NAMESPACE
-  csi.storage.k8s.io/controller-publish-secret-name: "rook-$CSI_CEPHFS_PROVISIONER_SECRET_NAME"
-  csi.storage.k8s.io/controller-publish-secret-namespace: $NAMESPACE
-  csi.storage.k8s.io/node-stage-secret-name: "rook-$CSI_CEPHFS_NODE_SECRET_NAME"
-  csi.storage.k8s.io/node-stage-secret-namespace: $NAMESPACE
-allowVolumeExpansion: true
-reclaimPolicy: Delete
-eof
+  if ! $KUBECTL -n "$NAMESPACE" get storageclass "$CEPHFS_STORAGE_CLASS_NAME" &>/dev/null; then
+    jq -n \
+      --arg name "$CEPHFS_STORAGE_CLASS_NAME" \
+      --arg provisioner "$CEPHFS_PROVISIONER" \
+      --arg clusterID "$CLUSTER_ID_CEPHFS" \
+      --arg fsName "$CEPHFS_FS_NAME" \
+      --arg pool "$CEPHFS_POOL_NAME" \
+      --arg provisionerSecret "rook-$CSI_CEPHFS_PROVISIONER_SECRET_NAME" \
+      --arg nodeSecret "rook-$CSI_CEPHFS_NODE_SECRET_NAME" \
+      --arg namespace "$NAMESPACE" \
+      '{
+        apiVersion: "storage.k8s.io/v1",
+        kind: "StorageClass",
+        metadata: {name: $name},
+        provisioner: $provisioner,
+        parameters: {
+          clusterID: $clusterID,
+          fsName: $fsName,
+          pool: $pool,
+          "csi.storage.k8s.io/provisioner-secret-name": $provisionerSecret,
+          "csi.storage.k8s.io/provisioner-secret-namespace": $namespace,
+          "csi.storage.k8s.io/controller-expand-secret-name": $provisionerSecret,
+          "csi.storage.k8s.io/controller-expand-secret-namespace": $namespace,
+          "csi.storage.k8s.io/controller-publish-secret-name": $provisionerSecret,
+          "csi.storage.k8s.io/controller-publish-secret-namespace": $namespace,
+          "csi.storage.k8s.io/node-stage-secret-name": $nodeSecret,
+          "csi.storage.k8s.io/node-stage-secret-namespace": $namespace
+        },
+        allowVolumeExpansion: true,
+        reclaimPolicy: "Delete"
+      }' | $KUBECTL create -f -
   else
     echo "storageclass $CEPHFS_STORAGE_CLASS_NAME already exists"
   fi
