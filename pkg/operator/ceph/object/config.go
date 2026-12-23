@@ -228,7 +228,7 @@ func mapKeystoneSecretToConfig(cfg map[string]string, secret *v1.Secret) (map[st
 	cfg["rgw_keystone_admin_domain"] = data["OS_PROJECT_DOMAIN_NAME"]
 	cfg["rgw_keystone_admin_project"] = data["OS_PROJECT_NAME"]
 	cfg["rgw_keystone_admin_user"] = data["OS_USERNAME"]
-	cfg["rgw_keystone_admin_password"] = data["OS_PASSWORD"]
+	// setKeystonePasswordOption decides whether the mon config store gets OS_PASSWORD.
 
 	return cfg, nil
 }
@@ -317,6 +317,9 @@ func (c *clusterConfig) generateMonConfigOptions(rgwConfig *rgwConfig) (map[stri
 		}
 		configOptions[flag] = string(secretVal)
 	}
+
+	// Last, because the store's own settings decide whether Rook stores the keystone admin password.
+	c.setKeystonePasswordOption(rgwConfig, configOptions)
 
 	return configOptions, nil
 }
