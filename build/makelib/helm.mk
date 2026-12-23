@@ -55,14 +55,14 @@ define helm.chart
 # helm.dependency.update recipe deletes and re-fetches them mid-build, so a
 # stale archive captured at parse time would leave make failing on a missing
 # prerequisite.
-$(HELM_OUTPUT_DIR)/$(1)-$(VERSION).tgz: $(HELM) $(HELM_OUTPUT_DIR) helm.dependency.update.$(1) $(shell find $(HELM_CHARTS_DIR)/$(1) -type f ! -name '*.tgz')
+$(HELM_OUTPUT_DIR)/$(1)-$(shell echo "$(VERSION)" | sed 's/^v//' | sed 's/\./-/3').tgz: $(HELM) $(HELM_OUTPUT_DIR) helm.dependency.update.$(1) $(shell find $(HELM_CHARTS_DIR)/$(1) -type f ! -name '*.tgz')
 	@echo === helm package $(1)
 	@rm -rf $(OUTPUT_DIR)/$(1)
 	@cp -aL $(HELM_CHARTS_DIR)/$(1) $(OUTPUT_DIR)
 	@$(SED_IN_PLACE) 's|master|$(VERSION)|g' $(OUTPUT_DIR)/$(1)/values.yaml
 	@$(HELM) lint $(abspath $(OUTPUT_DIR)/$(1)) --set image.tag=$(VERSION)
-	@$(HELM) package --version $(VERSION) --app-version $(VERSION) -d $(HELM_OUTPUT_DIR) $(abspath $(OUTPUT_DIR)/$(1))
-$(HELM_INDEX): $(HELM_OUTPUT_DIR)/$(1)-$(VERSION).tgz
+	@$(HELM) package --version $(shell echo "$(VERSION)" | sed 's/^v//' | sed 's/\./-/3') --app-version $(VERSION) -d $(HELM_OUTPUT_DIR) $(abspath $(OUTPUT_DIR)/$(1))
+$(HELM_INDEX): $(HELM_OUTPUT_DIR)/$(1)-$(shell echo "$(VERSION)" | sed 's/^v//' | sed 's/\./-/3').tgz
 endef
 $(foreach p,$(HELM_CHARTS),$(eval $(call helm.chart,$(p))))
 
