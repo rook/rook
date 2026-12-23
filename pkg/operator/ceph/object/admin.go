@@ -398,12 +398,18 @@ func CommitConfigChanges(c *Context) error {
 	}
 	// DO NOT MODIFY THE MESSAGE BELOW. It is checked in integration tests.
 	log.NamedInfo(nsName, logger, "committing changes to RGW configuration period for CephObjectStore %q", nsName)
+	return commitPeriod(c)
+}
+
+// commitPeriod commits the staged RGW configuration period whether or not it changed. Ceph has no
+// unchanged-period check: the commit always bumps the period epoch and notifies the realm, so every
+// gateway in it reloads its configuration, zone included.
+func commitPeriod(c *Context) error {
 	// don't expect json output since we don't intend to use the output from the command
-	_, err = runAdminCommand(c, false, "period", "update", "--commit")
+	_, err := runAdminCommand(c, false, "period", "update", "--commit")
 	if err != nil {
 		return errorOrIsNotFound(err, "failed to commit RGW configuration period changes")
 	}
-
 	return nil
 }
 

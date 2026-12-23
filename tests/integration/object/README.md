@@ -51,7 +51,7 @@ must not collide with std-lib package names (no `io`, no `http`).
 | `user/storageclass` | `object/user` | user defaultStorageClass, verified on a bucket the user creates |
 | `zone` | `object/zone` | CephObjectZone deletion blocked by its object stores, on its own and then with the rest of the chain at once |
 | `zonegroup` | `object/zonegroup` | CephObjectZoneGroup deletion blocked by its zones, one at a time and all at once |
-| `zonepools` | `object` | zone.json pool fields covered by Rook's shared-pool mapping |
+| `zonepools` | `object` | zone.json pool fields covered by Rook's shared-pool mapping, and dedup_pool kept off every pool holding other zone data |
 
 Shared utilities live under `util/`:
 

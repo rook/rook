@@ -2,6 +2,7 @@ package object
 
 import (
 	"encoding/json"
+	"maps"
 	"reflect"
 	"testing"
 	"time"
@@ -1261,6 +1262,392 @@ func Test_adjustZoneDefaultPools(t *testing.T) {
 			wantChanged: true,
 			wantErr:     false,
 		},
+		{
+			// a dedup run deletes the whole pool dedup_pool names, so it must not go to the shared pool
+			name: "fresh zone: dedup_pool stays on RGW's own dedup pool",
+			args: args{
+				beforeJSON: `{
+    "id": "f539c2c0-e1ed-4c42-9294-41742352eeae",
+    "name": "test",
+    "domain_root": "test.rgw.meta:root",
+    "control_pool": "test.rgw.control",
+    "dedup_pool": "test.rgw.dedup",
+    "log_pool": "test.rgw.log",
+    "placement_pools": [],
+    "realm_id": "29e28253-be54-4581-90dd-206020d2fcdd"
+}`,
+				spec: cephv1.ObjectSharedPoolsSpec{
+					MetadataPoolName: "meta-pool",
+					DataPoolName:     "data-pool",
+				},
+				existingPools: []string{"meta-pool", "data-pool"},
+			},
+			wantJSON: `{
+    "id": "f539c2c0-e1ed-4c42-9294-41742352eeae",
+    "name": "test",
+    "domain_root": "meta-pool:test.meta.root",
+    "control_pool": "meta-pool:test.control",
+    "dedup_pool": "test.rgw.dedup",
+    "log_pool": "meta-pool:test.log",
+    "placement_pools": [],
+    "realm_id": "29e28253-be54-4581-90dd-206020d2fcdd"
+}`,
+			wantChanged: true,
+			wantErr:     false,
+		},
+		{
+			name: "dedup_pool mapped into the shared metadata pool is reset to RGW's own dedup pool",
+			args: args{
+				beforeJSON: `{
+    "id": "f539c2c0-e1ed-4c42-9294-41742352eeae",
+    "name": "test",
+    "domain_root": "meta-pool:test.meta.root",
+    "control_pool": "meta-pool:test.control",
+    "dedup_pool": "meta-pool:test.dedup",
+    "log_pool": "meta-pool:test.log",
+    "placement_pools": [],
+    "realm_id": "29e28253-be54-4581-90dd-206020d2fcdd"
+}`,
+				spec: cephv1.ObjectSharedPoolsSpec{
+					MetadataPoolName: "meta-pool",
+					DataPoolName:     "data-pool",
+				},
+				existingPools: []string{"meta-pool", "data-pool"},
+			},
+			wantJSON: `{
+    "id": "f539c2c0-e1ed-4c42-9294-41742352eeae",
+    "name": "test",
+    "domain_root": "meta-pool:test.meta.root",
+    "control_pool": "meta-pool:test.control",
+    "dedup_pool": "test.rgw.dedup",
+    "log_pool": "meta-pool:test.log",
+    "placement_pools": [],
+    "realm_id": "29e28253-be54-4581-90dd-206020d2fcdd"
+}`,
+			wantChanged: true,
+			wantErr:     false,
+		},
+		{
+			name: "dedup_pool in any namespace of the shared metadata pool is reset",
+			args: args{
+				beforeJSON: `{
+    "id": "f539c2c0-e1ed-4c42-9294-41742352eeae",
+    "name": "test",
+    "domain_root": "test.rgw.meta:root",
+    "dedup_pool": "meta-pool:custom",
+    "placement_pools": [],
+    "realm_id": "29e28253-be54-4581-90dd-206020d2fcdd"
+}`,
+				spec: cephv1.ObjectSharedPoolsSpec{
+					MetadataPoolName: "meta-pool",
+					DataPoolName:     "data-pool",
+				},
+				existingPools: []string{"meta-pool", "data-pool", "test.rgw.meta"},
+			},
+			wantJSON: `{
+    "id": "f539c2c0-e1ed-4c42-9294-41742352eeae",
+    "name": "test",
+    "domain_root": "test.rgw.meta:root",
+    "dedup_pool": "test.rgw.dedup",
+    "placement_pools": [],
+    "realm_id": "29e28253-be54-4581-90dd-206020d2fcdd"
+}`,
+			wantChanged: true,
+			wantErr:     false,
+		},
+		{
+			// the system pools stay on p1-meta when the default placement moves, so a dedup run
+			// would still delete them with it
+			name: "dedup_pool on the pool of the zone's other system pools is reset after the default placement moves",
+			args: args{
+				beforeJSON: `{
+    "id": "f539c2c0-e1ed-4c42-9294-41742352eeae",
+    "name": "test",
+    "domain_root": "p1-meta:test.meta.root",
+    "control_pool": "p1-meta:test.control",
+    "dedup_pool": "p1-meta:test.dedup",
+    "log_pool": "p1-meta:test.log",
+    "placement_pools": [],
+    "realm_id": "29e28253-be54-4581-90dd-206020d2fcdd"
+}`,
+				spec: cephv1.ObjectSharedPoolsSpec{
+					PoolPlacements: []cephv1.PoolPlacementSpec{
+						{Name: "p1", MetadataPoolName: "p1-meta", DataPoolName: "p1-data"},
+						{Name: "p2", Default: true, MetadataPoolName: "p2-meta", DataPoolName: "p2-data"},
+					},
+				},
+				existingPools: []string{"p1-meta", "p1-data", "p2-meta", "p2-data"},
+			},
+			wantJSON: `{
+    "id": "f539c2c0-e1ed-4c42-9294-41742352eeae",
+    "name": "test",
+    "domain_root": "p1-meta:test.meta.root",
+    "control_pool": "p1-meta:test.control",
+    "dedup_pool": "test.rgw.dedup",
+    "log_pool": "p1-meta:test.log",
+    "placement_pools": [],
+    "realm_id": "29e28253-be54-4581-90dd-206020d2fcdd"
+}`,
+			wantChanged: true,
+			wantErr:     false,
+		},
+		{
+			name: "dedup_pool on a non-default placement's metadata pool is reset",
+			args: args{
+				beforeJSON: `{
+    "id": "f539c2c0-e1ed-4c42-9294-41742352eeae",
+    "name": "test",
+    "domain_root": "meta-pool:test.meta.root",
+    "dedup_pool": "fast-meta:custom",
+    "placement_pools": [],
+    "realm_id": "29e28253-be54-4581-90dd-206020d2fcdd"
+}`,
+				spec: cephv1.ObjectSharedPoolsSpec{
+					MetadataPoolName: "meta-pool",
+					DataPoolName:     "data-pool",
+					PoolPlacements: []cephv1.PoolPlacementSpec{
+						{Name: "fast", MetadataPoolName: "fast-meta", DataPoolName: "fast-data"},
+					},
+				},
+				existingPools: []string{"meta-pool", "data-pool", "fast-meta", "fast-data"},
+			},
+			wantJSON: `{
+    "id": "f539c2c0-e1ed-4c42-9294-41742352eeae",
+    "name": "test",
+    "domain_root": "meta-pool:test.meta.root",
+    "dedup_pool": "test.rgw.dedup",
+    "placement_pools": [],
+    "realm_id": "29e28253-be54-4581-90dd-206020d2fcdd"
+}`,
+			wantChanged: true,
+			wantErr:     false,
+		},
+		{
+			name: "dedup_pool on the shared data pool is reset",
+			args: args{
+				beforeJSON: `{
+    "id": "f539c2c0-e1ed-4c42-9294-41742352eeae",
+    "name": "test",
+    "domain_root": "meta-pool:test.meta.root",
+    "dedup_pool": "data-pool",
+    "placement_pools": [],
+    "realm_id": "29e28253-be54-4581-90dd-206020d2fcdd"
+}`,
+				spec: cephv1.ObjectSharedPoolsSpec{
+					MetadataPoolName: "meta-pool",
+					DataPoolName:     "data-pool",
+				},
+				existingPools: []string{"meta-pool", "data-pool"},
+			},
+			wantJSON: `{
+    "id": "f539c2c0-e1ed-4c42-9294-41742352eeae",
+    "name": "test",
+    "domain_root": "meta-pool:test.meta.root",
+    "dedup_pool": "test.rgw.dedup",
+    "placement_pools": [],
+    "realm_id": "29e28253-be54-4581-90dd-206020d2fcdd"
+}`,
+			wantChanged: true,
+			wantErr:     false,
+		},
+		{
+			name: "dedup_pool on a pool only the zone's placement index pool references is reset",
+			args: args{
+				beforeJSON: `{
+    "id": "f539c2c0-e1ed-4c42-9294-41742352eeae",
+    "name": "test",
+    "domain_root": "meta-pool:test.meta.root",
+    "dedup_pool": "legacy-index:custom",
+    "placement_pools": [
+        {
+            "key": "legacy",
+            "val": {
+                "index_pool": "legacy-index:test.index",
+                "data_extra_pool": "legacy-extra:test.non-ec",
+                "storage_classes": {
+                    "STANDARD": {"data_pool": "legacy-data:test.data"}
+                },
+                "inline_data": true
+            }
+        }
+    ],
+    "realm_id": "29e28253-be54-4581-90dd-206020d2fcdd"
+}`,
+				spec: cephv1.ObjectSharedPoolsSpec{
+					MetadataPoolName: "meta-pool",
+					DataPoolName:     "data-pool",
+				},
+				existingPools: []string{"meta-pool", "data-pool", "legacy-index", "legacy-extra", "legacy-data"},
+			},
+			wantJSON: `{
+    "id": "f539c2c0-e1ed-4c42-9294-41742352eeae",
+    "name": "test",
+    "domain_root": "meta-pool:test.meta.root",
+    "dedup_pool": "test.rgw.dedup",
+    "placement_pools": [
+        {
+            "key": "legacy",
+            "val": {
+                "index_pool": "legacy-index:test.index",
+                "data_extra_pool": "legacy-extra:test.non-ec",
+                "storage_classes": {
+                    "STANDARD": {"data_pool": "legacy-data:test.data"}
+                },
+                "inline_data": true
+            }
+        }
+    ],
+    "realm_id": "29e28253-be54-4581-90dd-206020d2fcdd"
+}`,
+			wantChanged: true,
+			wantErr:     false,
+		},
+		{
+			// malformed placement entries are skipped rather than failing the reconcile
+			name: "dedup_pool on a pool only a zone placement storage class references is reset",
+			args: args{
+				beforeJSON: `{
+    "id": "f539c2c0-e1ed-4c42-9294-41742352eeae",
+    "name": "test",
+    "domain_root": "meta-pool:test.meta.root",
+    "dedup_pool": "legacy-data",
+    "placement_pools": [
+        "not-an-object",
+        {"key": "no-val"},
+        {"key": "bad-classes", "val": {"index_pool": "x:y", "storage_classes": "not-an-object"}},
+        {
+            "key": "legacy",
+            "val": {
+                "storage_classes": {
+                    "STANDARD": {"data_pool": "legacy-data:test.data"}
+                }
+            }
+        }
+    ],
+    "realm_id": "29e28253-be54-4581-90dd-206020d2fcdd"
+}`,
+				spec: cephv1.ObjectSharedPoolsSpec{
+					MetadataPoolName: "meta-pool",
+					DataPoolName:     "data-pool",
+				},
+				existingPools: []string{"meta-pool", "data-pool", "legacy-data"},
+			},
+			wantJSON: `{
+    "id": "f539c2c0-e1ed-4c42-9294-41742352eeae",
+    "name": "test",
+    "domain_root": "meta-pool:test.meta.root",
+    "dedup_pool": "test.rgw.dedup",
+    "placement_pools": [
+        "not-an-object",
+        {"key": "no-val"},
+        {"key": "bad-classes", "val": {"index_pool": "x:y", "storage_classes": "not-an-object"}},
+        {
+            "key": "legacy",
+            "val": {
+                "storage_classes": {
+                    "STANDARD": {"data_pool": "legacy-data:test.data"}
+                }
+            }
+        }
+    ],
+    "realm_id": "29e28253-be54-4581-90dd-206020d2fcdd"
+}`,
+			wantChanged: true,
+			wantErr:     false,
+		},
+		{
+			// the namespace earlier releases wrote, on a pool rook no longer knows about, such as a
+			// metadata pool a migrated zone's system pools never moved to
+			name: "dedup_pool in the <zone>.dedup namespace of an unknown pool is reset",
+			args: args{
+				beforeJSON: `{
+    "id": "f539c2c0-e1ed-4c42-9294-41742352eeae",
+    "name": "test",
+    "domain_root": "test.rgw.meta:root",
+    "dedup_pool": "some-other-pool:test.dedup",
+    "placement_pools": [],
+    "realm_id": "29e28253-be54-4581-90dd-206020d2fcdd"
+}`,
+				spec: cephv1.ObjectSharedPoolsSpec{
+					MetadataPoolName: "meta-pool",
+					DataPoolName:     "data-pool",
+				},
+				existingPools: []string{"meta-pool", "data-pool", "test.rgw.meta", "some-other-pool"},
+			},
+			wantJSON: `{
+    "id": "f539c2c0-e1ed-4c42-9294-41742352eeae",
+    "name": "test",
+    "domain_root": "test.rgw.meta:root",
+    "dedup_pool": "test.rgw.dedup",
+    "placement_pools": [],
+    "realm_id": "29e28253-be54-4581-90dd-206020d2fcdd"
+}`,
+			wantChanged: true,
+			wantErr:     false,
+		},
+		{
+			// the system pools are left as they are when no default metadata pool is set, but the
+			// dedup_pool still is not
+			name: "dedup_pool on a shared pool is reset when the spec sets no default metadata pool",
+			args: args{
+				beforeJSON: `{
+    "id": "f539c2c0-e1ed-4c42-9294-41742352eeae",
+    "name": "test",
+    "domain_root": "DomainRoot",
+    "dedup_pool": "meta:custom",
+    "placement_pools": [],
+    "realm_id": "29e28253-be54-4581-90dd-206020d2fcdd"
+}`,
+				spec: cephv1.ObjectSharedPoolsSpec{
+					PoolPlacements: []cephv1.PoolPlacementSpec{
+						{Name: "non-default", MetadataPoolName: "meta", DataPoolName: "data"},
+					},
+				},
+				existingPools: []string{"meta", "data"},
+			},
+			wantJSON: `{
+    "id": "f539c2c0-e1ed-4c42-9294-41742352eeae",
+    "name": "test",
+    "domain_root": "DomainRoot",
+    "dedup_pool": "test.rgw.dedup",
+    "placement_pools": [],
+    "realm_id": "29e28253-be54-4581-90dd-206020d2fcdd"
+}`,
+			wantChanged: true,
+			wantErr:     false,
+		},
+		{
+			name: "dedup_pool overridden to a pool of its own is left alone",
+			args: args{
+				beforeJSON: `{
+    "id": "f539c2c0-e1ed-4c42-9294-41742352eeae",
+    "name": "test",
+    "domain_root": "meta-pool:test.meta.root",
+    "control_pool": "meta-pool:test.control",
+    "dedup_pool": "my-dedup:test",
+    "log_pool": "meta-pool:test.log",
+    "placement_pools": [],
+    "realm_id": "29e28253-be54-4581-90dd-206020d2fcdd"
+}`,
+				spec: cephv1.ObjectSharedPoolsSpec{
+					MetadataPoolName: "meta-pool",
+					DataPoolName:     "data-pool",
+				},
+				existingPools: []string{"meta-pool", "data-pool"},
+			},
+			wantJSON: `{
+    "id": "f539c2c0-e1ed-4c42-9294-41742352eeae",
+    "name": "test",
+    "domain_root": "meta-pool:test.meta.root",
+    "control_pool": "meta-pool:test.control",
+    "dedup_pool": "my-dedup:test",
+    "log_pool": "meta-pool:test.log",
+    "placement_pools": [],
+    "realm_id": "29e28253-be54-4581-90dd-206020d2fcdd"
+}`,
+			wantChanged: false,
+			wantErr:     false,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1285,8 +1672,58 @@ func Test_adjustZoneDefaultPools(t *testing.T) {
 			bytes, err := json.Marshal(&changedZone)
 			assert.NoError(t, err)
 			assert.JSONEq(t, tt.wantJSON, string(bytes))
+
+			// the next reconcile must converge rather than rewrite the zone again
+			reconciledAgain, err := adjustZoneDefaultPools(testNsName, changedZone, tt.args.spec, sets.New(tt.args.existingPools...))
+			assert.NoError(t, err)
+			assert.Equal(t, changedZone, reconciledAgain)
 		})
 	}
+}
+
+func Test_sharedPoolNames(t *testing.T) {
+	spec := cephv1.ObjectSharedPoolsSpec{
+		MetadataPoolName: "meta",
+		PoolPlacements: []cephv1.PoolPlacementSpec{
+			{
+				Name:              "p1",
+				MetadataPoolName:  "p1-meta",
+				DataPoolName:      "p1-data",
+				DataNonECPoolName: "p1-data-non-ec",
+				StorageClasses:    []cephv1.PlacementStorageClassSpec{{Name: "sc", DataPoolName: "sc-data"}},
+			},
+			{Name: "p2", MetadataPoolName: "p2-meta", DataPoolName: "p2-data"},
+		},
+	}
+
+	t.Run("yields every named pool with where the spec names it", func(t *testing.T) {
+		got := maps.Collect(sharedPoolNames(spec))
+		assert.Equal(t, map[string]string{
+			"meta":           "",
+			"p1-meta":        " for placement p1",
+			"p1-data":        " for placement p1",
+			"p1-data-non-ec": " for placement p1",
+			"sc-data":        " for StorageClass sc",
+			"p2-meta":        " for placement p2",
+			"p2-data":        " for placement p2",
+		}, got)
+	})
+
+	t.Run("stops when the caller stops", func(t *testing.T) {
+		var got []string
+		for pool := range sharedPoolNames(spec) {
+			got = append(got, pool)
+			if pool == "p1-data" {
+				break
+			}
+		}
+		assert.Equal(t, []string{"meta", "p1-meta", "p1-data"}, got)
+	})
+}
+
+func TestZoneJsonPoolKeysKnowsDedupPoolWithoutSharingIt(t *testing.T) {
+	assert.Contains(t, ZoneJsonPoolKeys(), zoneDedupPoolField)
+	assert.NotContains(t, zonePoolNSSuffix, zoneDedupPoolField)
 }
 
 func Test_adjustZonePlacementPools(t *testing.T) {
