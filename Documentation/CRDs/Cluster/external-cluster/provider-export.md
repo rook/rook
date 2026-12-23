@@ -27,7 +27,7 @@ python3 create-external-cluster-resources.py --rbd-data-pool-name <pool_name> --
 * `--k8s-cluster-name`: (optional) Kubernetes cluster name
 * `--output`: (optional) Output will be stored into the provided file
 * `--dry-run`: (optional) Prints the executed commands without running them
-* `--run-as-user`: (optional) Provides a user name to check the cluster's health status, must be prefixed by `client`.
+* `--run-as-user`: (optional) Provides a user name to check the cluster's health status, must be prefixed by `client`. A name that starts with `client.healthchecker-` always gets the caps of a restricted export, described under `--restricted-auth-permission`.
 * `--cephfs-metadata-pool-name`: (optional) Provides the name of the cephfs metadata pool
 * `--cephfs-filesystem-name`: (optional) The name of the filesystem, used for creating CephFS StorageClass
 * `--cephfs-data-pool-name`: (optional) Provides the name of the CephFS data pool, used for creating CephFS StorageClass
@@ -37,7 +37,7 @@ python3 create-external-cluster-resources.py --rbd-data-pool-name <pool_name> --
 * `--rgw-zone-name`: (optional) Provides the name of the rgw-zone
 * `--rgw-zonegroup-name`: (optional) Provides the name of the rgw-zone-group
 * `--upgrade`: (optional) Upgrades the cephCSIKeyrings(For example: client.csi-cephfs-provisioner) and client.healthchecker ceph users with new permissions needed for the new cluster version and older permission will still be applied.
-* `--restricted-auth-permission`: (optional) Restrict cephCSIKeyrings auth permissions to specific pools, and cluster. Mandatory flags that need to be set are `--rbd-data-pool-name`, and `--k8s-cluster-name`. `--cephfs-filesystem-name` flag can also be passed in case of CephFS user restriction, so it can restrict users to particular CephFS filesystem.
+* `--restricted-auth-permission`: (optional) Restrict cephCSIKeyrings auth permissions to specific pools, and cluster. Mandatory flags that need to be set are `--rbd-data-pool-name`, and `--k8s-cluster-name`. `--cephfs-filesystem-name` flag can also be passed in case of CephFS user restriction, so it can restrict users to particular CephFS filesystem. The consumer cluster also gets its own `client.healthchecker-<k8s-cluster-name>` user, or the `--run-as-user` user, which can read the cluster status but not the data in any pool. If that user already exists, it must have exactly these caps, or the script stops.
 * `--v2-port-enable`: (optional, **deprecated**) v2 mon port (3300) is now selected by default. This flag is ignored.
 * `--v1-port-enable`: (optional) Use v1 mon port (6789) instead of the default v2 port (3300). Only required if your Ceph cluster does not support v2 (msgr2) protocol.
 * `--topology-pools`: (optional) Comma-separated list of topology-constrained rbd pools
@@ -101,6 +101,15 @@ So you would be running different isolated consumer clusters on top of single `P
 !!! note
     Restricting the csi-users per pool, and per cluster will require creating new csi-users and new secrets for that csi-users.
     So apply these secrets only to new `Consumer cluster` deployment while using the same `Provider cluster`.
+
+!!! note
+    A consumer cluster imported from a restricted export of an earlier Rook release uses the shared `client.healthchecker` user,
+    which can read the data in every pool of the `Provider cluster`.
+    To move it to its own user, run the script again with the same flags, run the import script again,
+    and restart the Rook operator, and the toolbox if in use, of the `Consumer cluster`.
+    If the export named a user with `--run-as-user`, drop that flag, or first give that user exactly the new caps with `ceph auth caps`.
+    The key it held stays valid until `client.healthchecker` and any rotated `client.healthchecker.<generation>` users
+    that `ceph auth ls` lists are removed with `ceph auth rm`, which can be done once no consumer cluster uses them.
 
 ```console
 python3 create-external-cluster-resources.py --cephfs-filesystem-name <filesystem-name> --rbd-data-pool-name <pool_name> --k8s-cluster-name <k8s-cluster-name> --restricted-auth-permission true --format <bash> --rgw-endpoint <rgw_endpoint> --namespace <rook-ceph>

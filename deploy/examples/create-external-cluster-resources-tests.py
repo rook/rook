@@ -12,6 +12,7 @@ limitations under the License.
 """
 
 import unittest
+from unittest import mock
 
 # This package is available since python 3.x and this is the unit test so backward compatibility will not be an issue.
 import importlib
@@ -177,6 +178,150 @@ class TestRadosJSON(unittest.TestCase):
         self.rjObj.cluster = ext.DummyRados.Rados()
         self.rjObj._arg_parser.rgw_pool_prefix = "default"
         self.rjObj.main()
+
+    status_caps = {
+        "mon": "allow r, allow command quorum_status, allow command version",
+        "mgr": "allow command config",
+    }
+
+    def restricted_rados_json(self, extra_args=()):
+        rjObj = ext.RadosJSON(
+            [
+                "--rbd-data-pool-name=abc",
+                "--rados-namespace=rn1",
+                "--cephfs-filesystem-name=myfs",
+                "--k8s-cluster-name=tenanta",
+                "--restricted-auth-permission=true",
+                "--format=json",
+                *extra_args,
+            ]
+        )
+        rjObj.cluster = ext.DummyRados.Rados()
+        return rjObj
+
+    def test_shared_healthchecker(self):
+        self.assertEqual(
+            self.rjObj.get_default_healthchecker_user(), "client.healthchecker"
+        )
+        caps, entity = self.rjObj.get_caps_and_entity("client.healthchecker", 1)
+        self.assertEqual(entity, "client.healthchecker.1")
+        self.assertEqual(caps["mds"], "allow *")
+        self.assertIn("profile rbd-read-only", caps["osd"])
+
+    def test_restricted_healthchecker(self):
+        self.rjObj = self.restricted_rados_json()
+        self.rjObj.run_as_user = self.rjObj.get_default_healthchecker_user()
+        caps, entity = self.rjObj.get_caps_and_entity("client.healthchecker", 0)
+        self.assertEqual(entity, "client.healthchecker-tenanta")
+        self.assertEqual(caps, self.status_caps)
+        _, entity = self.rjObj.get_caps_and_entity("client.healthchecker", 2)
+        self.assertEqual(entity, "client.healthchecker-tenanta.2")
+
+    def test_restricted_healthchecker_run_as_user(self):
+        self.rjObj = self.restricted_rados_json(["--run-as-user=client.checker"])
+        caps, entity = self.rjObj.get_caps_and_entity("client.healthchecker", 0)
+        self.assertEqual(entity, "client.checker")
+        self.assertEqual(caps, self.status_caps)
+
+    def test_restricted_healthchecker_needs_k8s_cluster_name(self):
+        self.rjObj = self.restricted_rados_json(["--k8s-cluster-name="])
+        with self.assertRaises(ext.ExecutionFailureException):
+            self.rjObj.get_default_healthchecker_user()
+
+    def mock_auth_get(self, entity, caps):
+        cmd = {"entity": entity, "format": "json", "prefix": "auth get"}
+        out = ""
+        if caps is not None:
+            out = json.dumps([{"entity": entity, "key": self.test_key, "caps": caps}])
+        self.rjObj.cluster.cmd_output_map[json.dumps(cmd, sort_keys=True)] = out
+
+    test_key = "AQBtenantaKeyForTestsOnly00000000000000=="
+
+    def create_restricted_healthchecker_key(self):
+        self.rjObj.run_as_user = self.rjObj.get_default_healthchecker_user()
+        with mock.patch.object(
+            self.rjObj.cluster, "mon_command", wraps=self.rjObj.cluster.mon_command
+        ) as mon_command:
+            key = self.rjObj.create_checkerKey("client.healthchecker", 0)
+        prefixes = [json.loads(c.args[0])["prefix"] for c in mon_command.call_args_list]
+        return key, prefixes
+
+    def test_restricted_healthchecker_is_created(self):
+        self.rjObj = self.restricted_rados_json()
+        self.mock_auth_get("client.healthchecker-tenanta", None)
+        cmd = {
+            "caps": [cap for pair in self.status_caps.items() for cap in pair],
+            "entity": "client.healthchecker-tenanta",
+            "format": "json",
+            "prefix": "auth get-or-create",
+        }
+        self.rjObj.cluster.cmd_output_map[json.dumps(cmd, sort_keys=True)] = json.dumps(
+            [{"entity": "client.healthchecker-tenanta", "key": self.test_key}]
+        )
+        key, prefixes = self.create_restricted_healthchecker_key()
+        self.assertEqual(key, self.test_key)
+        self.assertEqual(prefixes, ["auth get", "auth get-or-create"])
+
+    def test_restricted_healthchecker_is_reused(self):
+        self.rjObj = self.restricted_rados_json()
+        self.mock_auth_get("client.healthchecker-tenanta", self.status_caps)
+        key, prefixes = self.create_restricted_healthchecker_key()
+        self.assertEqual(key, self.test_key)
+        self.assertEqual(prefixes, ["auth get"])
+
+    def test_restricted_healthchecker_with_other_caps(self):
+        # 'auth get-or-create' would return this user's key, as Ceph compares only the
+        # caps it is given
+        self.rjObj = self.restricted_rados_json()
+        self.mock_auth_get(
+            "client.healthchecker-tenanta",
+            {**self.status_caps, "osd": "profile rbd-read-only"},
+        )
+        with self.assertRaises(ext.ExecutionFailureException):
+            self.create_restricted_healthchecker_key()
+
+    def test_upgrade_restricted_healthchecker(self):
+        # the documented upgrade of a restricted user omits --restricted-auth-permission
+        self.rjObj = ext.RadosJSON(
+            [
+                "--upgrade",
+                "--k8s-cluster-name=tenanta",
+                "--run-as-user=client.healthchecker-tenanta",
+                "--format=json",
+            ]
+        )
+        self.rjObj.cluster = ext.DummyRados.Rados()
+        caps = [cap for pair in self.status_caps.items() for cap in pair]
+        get_cmd = {
+            "entity": "client.healthchecker-tenanta",
+            "format": "json",
+            "prefix": "auth get",
+        }
+        self.rjObj.cluster.cmd_output_map[json.dumps(get_cmd, sort_keys=True)] = (
+            json.dumps(
+                [
+                    {
+                        "entity": "client.healthchecker-tenanta",
+                        "key": self.test_key,
+                        "caps": self.status_caps,
+                    }
+                ]
+            )
+        )
+        caps_cmd = {
+            "caps": caps,
+            "entity": "client.healthchecker-tenanta",
+            "format": "json",
+            "prefix": "auth caps",
+        }
+        self.rjObj.cluster.cmd_output_map[json.dumps(caps_cmd, sort_keys=True)] = "[]"
+        with mock.patch.object(
+            self.rjObj.cluster, "mon_command", wraps=self.rjObj.cluster.mon_command
+        ) as mon_command:
+            self.rjObj.upgrade_user_permissions("client.healthchecker-tenanta", 0)
+        sent = json.loads(mon_command.call_args_list[-1].args[0])
+        self.assertEqual(sent["prefix"], "auth caps")
+        self.assertEqual(sent["caps"], caps)
 
     def test_monitoring_endpoint_validation(self):
         self.rjObj = ext.RadosJSON(["--rbd-data-pool-name=abc", "--format=json"])
