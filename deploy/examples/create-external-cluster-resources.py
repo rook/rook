@@ -54,6 +54,70 @@ class ExecutionFailureException(Exception):
     pass
 
 
+# The CSI users this script creates, without the generation suffix that key rotation adds.
+CSI_USER_BASE_NAMES = [
+    "client.csi-cephfs-node",
+    "client.csi-cephfs-provisioner",
+    "client.csi-rbd-node",
+    "client.csi-rbd-provisioner",
+]
+
+# A CephFS CSI user gets one mgr command grant for each command below, so ceph-csi fails with
+# EACCES on any other. When the ceph-csi release that Rook deploys sends new mgr commands, add
+# them here.
+
+# The mgr commands that ceph-csi sends with the CephFS provisioner user, which also
+# serves as its controller-expand, controller-publish and snapshotter user.
+CEPHFS_PROVISIONER_MGR_COMMANDS = [
+    "fs clone status",
+    "fs quiesce",
+    "fs subvolume create",
+    "fs subvolume getpath",
+    "fs subvolume info",
+    "fs subvolume metadata ls",
+    "fs subvolume metadata rm",
+    "fs subvolume metadata set",
+    "fs subvolume pin",
+    "fs subvolume resize",
+    "fs subvolume rm",
+    "fs subvolume snapshot clone",
+    "fs subvolume snapshot create",
+    "fs subvolume snapshot info",
+    "fs subvolume snapshot metadata rm",
+    "fs subvolume snapshot metadata set",
+    "fs subvolume snapshot rm",
+]
+
+# The mgr commands that ceph-csi's NFS driver sends with the CephFS provisioner user. Only the
+# unrestricted provisioner gets them: on a Rook cluster that acts as the provider, it is the user
+# that the provider's own NFS CSI driver provisions with.
+NFS_PROVISIONER_MGR_COMMANDS = [
+    "nfs export apply",
+    "nfs export create cephfs",
+    "nfs export delete",
+    "nfs export info",
+    "nfs export rm",
+]
+
+# The mgr commands that ceph-csi's CephFS node plugin sends when it stages a volume.
+CEPHFS_NODE_MGR_COMMANDS = [
+    "fs subvolume getpath",
+    "fs subvolume info",
+    "fs subvolume metadata set",
+    "fs subvolume snapshot info",
+    "fs subvolume snapshot metadata set",
+]
+
+
+def cephfs_mgr_caps(commands, cephfs_filesystem=""):
+    """
+    Returns a mgr cap that allows only the given commands, and only on cephfs_filesystem
+    when it is set. Every volumes module command that ceph-csi sends carries vol_name.
+    """
+    scope = f" with vol_name={cephfs_filesystem}" if cephfs_filesystem else ""
+    return ", ".join(f'allow command "{command}"{scope}' for command in commands)
+
+
 ################################################
 ################## DummyRados ##################
 ################################################
@@ -69,6 +133,15 @@ class DummyRados(object):
         self.cmd_names = {}
         self._init_cmd_output_map()
         self.dummy_host_ip_map = {}
+
+    def _add_auth_cmd(self, prefix, entity, key, caps):
+        cmd = json.dumps(
+            {"caps": caps, "entity": entity, "format": "json", "prefix": prefix},
+            sort_keys=True,
+        )
+        self.cmd_output_map[cmd] = json.dumps(
+            [{"entity": entity, "key": key, "caps": dict(zip(caps[::2], caps[1::2]))}]
+        )
 
     def _init_cmd_output_map(self):
         json_file_name = "test-data/ceph-status-out"
@@ -102,20 +175,70 @@ class DummyRados(object):
             """{"caps": ["mon", "profile rbd, allow command 'osd blocklist'", "osd", "profile rbd"], "entity": "client.csi-rbd-node", "format": "json", "prefix": "auth get-or-create"}"""
         ] = """[{"entity":"client.csi-rbd-node","key":"AQBOgrNeHbK1AxAAubYBeV8S1U/GPzq5SVeq6g==","caps":{"mon":"profile rbd, allow command 'osd blocklist'","osd":"profile rbd"}}]"""
         self.cmd_output_map[
-            """{"caps": ["mon", "profile rbd, allow command 'osd blocklist'", "mgr", "allow rw", "osd", "profile rbd"], "entity": "client.csi-rbd-provisioner", "format": "json", "prefix": "auth get-or-create"}"""
-        ] = """[{"entity":"client.csi-rbd-provisioner","key":"AQBNgrNe1geyKxAA8ekViRdE+hss5OweYBkwNg==","caps":{"mgr":"allow rw","mon":"profile rbd, allow command 'osd blocklist'","osd":"profile rbd"}}]"""
-        self.cmd_output_map[
-            """{"caps": ["mon", "allow r, allow command 'osd blocklist'", "mgr", "allow rw", "osd", "allow rw tag cephfs *=*", "mds", "allow rw"], "entity": "client.csi-cephfs-node", "format": "json", "prefix": "auth get-or-create"}"""
-        ] = """[{"entity":"client.csi-cephfs-node","key":"AQBOgrNeENunKxAAPCmgE7R6G8DcXnaJ1F32qg==","caps":{"mds":"allow rw","mgr":"allow rw","mon":"allow r, allow command 'osd blocklist'","osd":"allow rw tag cephfs *=*"}}]"""
-        self.cmd_output_map[
-            """{"caps": ["mon", "allow r, allow command 'osd blocklist'", "mgr", "allow rw", "osd", "allow rw tag cephfs metadata=*", "mds", "allow *"], "entity": "client.csi-cephfs-provisioner", "format": "json", "prefix": "auth get-or-create"}"""
-        ] = """[{"entity":"client.csi-cephfs-provisioner","key":"AQBOgrNeAFgcGBAAvGqKOAD0D3xxmVY0R912dg==","caps":{"mgr":"allow rw","mon":"allow r, allow command 'osd blocklist'","osd":"allow rw tag cephfs metadata=*","mds":"allow *"}}]"""
-        self.cmd_output_map[
-            """{"caps": ["mon", "allow r, allow command 'osd blocklist'", "mgr", "allow rw", "osd", "allow rw tag cephfs metadata=*", "mds", "allow *"], "entity": "client.csi-cephfs-provisioner-openshift-storage", "format": "json", "prefix": "auth get-or-create"}"""
-        ] = """[{"entity":"client.csi-cephfs-provisioner-openshift-storage","key":"BQBOgrNeAFgcGBAAvGqKOAD0D3xxmVY0R912dg==","caps":{"mgr":"allow rw","mon":"allow r, allow command 'osd blocklist'","osd":"allow rw tag cephfs metadata=*", "mds":"allow *"}}]"""
-        self.cmd_output_map[
-            """{"caps": ["mon", "allow r, allow command 'osd blocklist'", "mgr", "allow rw", "osd", "allow rw tag cephfs metadata=myfs", "mds", "allow *"], "entity": "client.csi-cephfs-provisioner-openshift-storage-myfs", "format": "json", "prefix": "auth get-or-create"}"""
-        ] = """[{"entity":"client.csi-cephfs-provisioner-openshift-storage-myfs","key":"CQBOgrNeAFgcGBAAvGqKOAD0D3xxmVY0R912dg==","caps":{"mgr":"allow rw","mon":"allow r, allow command 'osd blocklist'","osd":"allow rw tag cephfs metadata=myfs","mds":"allow *"}}]"""
+            """{"caps": ["mon", "profile rbd, allow command 'osd blocklist'", "mgr", "profile rbd", "osd", "profile rbd"], "entity": "client.csi-rbd-provisioner", "format": "json", "prefix": "auth get-or-create"}"""
+        ] = """[{"entity":"client.csi-rbd-provisioner","key":"AQBNgrNe1geyKxAA8ekViRdE+hss5OweYBkwNg==","caps":{"mgr":"profile rbd","mon":"profile rbd, allow command 'osd blocklist'","osd":"profile rbd"}}]"""
+        self._add_auth_cmd(
+            "auth get-or-create",
+            "client.csi-cephfs-node",
+            "AQBOgrNeENunKxAAPCmgE7R6G8DcXnaJ1F32qg==",
+            [
+                "mon",
+                "allow r, allow command 'osd blocklist'",
+                "mgr",
+                cephfs_mgr_caps(CEPHFS_NODE_MGR_COMMANDS),
+                "osd",
+                "allow rw tag cephfs *=*",
+                "mds",
+                "allow rw",
+            ],
+        )
+        self._add_auth_cmd(
+            "auth get-or-create",
+            "client.csi-cephfs-provisioner",
+            "AQBOgrNeAFgcGBAAvGqKOAD0D3xxmVY0R912dg==",
+            [
+                "mon",
+                "allow r, allow command 'osd blocklist'",
+                "mgr",
+                cephfs_mgr_caps(
+                    CEPHFS_PROVISIONER_MGR_COMMANDS + NFS_PROVISIONER_MGR_COMMANDS
+                ),
+                "osd",
+                "allow rw tag cephfs metadata=*",
+                "mds",
+                "allow *",
+            ],
+        )
+        self._add_auth_cmd(
+            "auth get-or-create",
+            "client.csi-cephfs-provisioner-openshift-storage",
+            "BQBOgrNeAFgcGBAAvGqKOAD0D3xxmVY0R912dg==",
+            [
+                "mon",
+                "allow r, allow command 'osd blocklist'",
+                "mgr",
+                cephfs_mgr_caps(CEPHFS_PROVISIONER_MGR_COMMANDS),
+                "osd",
+                "allow rw tag cephfs metadata=*",
+                "mds",
+                "allow *",
+            ],
+        )
+        self._add_auth_cmd(
+            "auth get-or-create",
+            "client.csi-cephfs-provisioner-openshift-storage-myfs",
+            "CQBOgrNeAFgcGBAAvGqKOAD0D3xxmVY0R912dg==",
+            [
+                "mon",
+                "allow r, allow command 'osd blocklist'",
+                "mgr",
+                cephfs_mgr_caps(CEPHFS_PROVISIONER_MGR_COMMANDS, "myfs"),
+                "osd",
+                "allow rw tag cephfs metadata=myfs",
+                "mds",
+                "allow *",
+            ],
+        )
         self.cmd_output_map[
             """{"caps": ["mon", "allow r, allow command quorum_status, allow command version", "mgr", "allow command config", "osd", "profile rbd-read-only, allow rwx pool=default.rgw.meta, allow r pool=.rgw.root, allow rw pool=default.rgw.control, allow rx pool=default.rgw.log, allow x pool=default.rgw.buckets.index", "mds", "allow *"], "entity": "client.healthchecker", "format": "json", "prefix": "auth get-or-create"}"""
         ] = """[{"entity":"client.healthchecker","key":"AQDFkbNeft5bFRAATndLNUSEKruozxiZi3lrdA==","caps":{"mon": "allow r, allow command quorum_status, allow command version", "mgr": "allow command config", "osd": "profile rbd-read-only, allow rwx pool=default.rgw.meta, allow r pool=.rgw.root, allow rw pool=default.rgw.control, allow rx pool=default.rgw.log, allow x pool=default.rgw.buckets.index","mds":"allow *"}}]"""
@@ -152,9 +275,24 @@ class DummyRados(object):
         self.cmd_output_map[
             """{"entity": "client.csi-cephfs-provisioner", "format": "json", "prefix": "auth get"}"""
         ] = """[{"entity":"client.csi-cephfs-provisioner","key":"AQDFkbNeft5bFRAATndLNUSEKruozxiZi3lrdA==","caps":{"mon":"allow r", "mgr":"allow rw", "osd":"allow rw tag cephfs metadata=*","mds":"allow *"}}]"""
-        self.cmd_output_map[
-            """{"caps": ["mon", "allow r, allow command 'osd blocklist'", "mgr", "allow rw", "osd", "allow rw tag cephfs metadata=*", "mds", "allow *"], "entity": "client.csi-cephfs-provisioner", "format": "json", "prefix": "auth caps"}"""
-        ] = """[{"entity":"client.csi-cephfs-provisioner","key":"AQDFkbNeft5bFRAATndLNUSEKruozxiZi3lrdA==","caps":{"mon":"allow r,  allow command 'osd blocklist'", "mgr":"allow rw", "osd":"allow rw tag cephfs metadata=*","mds":"allow *"}}]"""
+        # --upgrade appends to the existing caps, except a CSI user's mgr cap, which it replaces
+        self._add_auth_cmd(
+            "auth caps",
+            "client.csi-cephfs-provisioner",
+            "AQDFkbNeft5bFRAATndLNUSEKruozxiZi3lrdA==",
+            [
+                "mon",
+                "allow r, allow command 'osd blocklist'",
+                "mgr",
+                cephfs_mgr_caps(
+                    CEPHFS_PROVISIONER_MGR_COMMANDS + NFS_PROVISIONER_MGR_COMMANDS
+                ),
+                "osd",
+                "allow rw tag cephfs metadata=*",
+                "mds",
+                "allow *",
+            ],
+        )
         self.cmd_output_map["""{"format": "json", "prefix": "auth ls"}"""] = (
             """{"auth_dump":[{"entity":"mds.ocs-storagecluster-cephfilesystem-a","key":"AQDFkbNeft5bFRAATndLNUSEKruozxiZi3lrdA==","caps":{"mds":"allow","mon":"allow profile mds","osd":"allow *"}},{"entity":"mds.ocs-storagecluster-cephfilesystem-b","key":"AQDFkbNeft5bFRAATndLNUSEKruozxiZi3lrdA==","caps":{"mds":"allow","mon":"allow profile mds","osd":"allow *"}},{"entity":"osd.0","key":"AQDFkbNeft5bFRAATndLNUSEKruozxiZi3lrdA==","caps":{"mgr":"allow profile osd","mon":"allow profile osd","osd":"allow *"}},{"entity":"osd.1","key":"AQDFkbNeft5bFRAATndLNUSEKruozxiZi3lrdA==","caps":{"mgr":"allow profile osd","mon":"allow profile osd","osd":"allow *"}},{"entity":"osd.2","key":"AQDFkbNeft5bFRAATndLNUSEKruozxiZi3lrdA==","caps":{"mgr":"allow profile osd","mon":"allow profile osd","osd":"allow *"}},{"entity":"client.admin","key":"AQDFkbNeft5bFRAATndLNUSEKruozxiZi3lrdA==","caps":{"mds":"allow *","mgr":"allow *","mon":"allow *","osd":"allow *"}},{"entity":"client.bootstrap-mds","key":"AQDFkbNeft5bFRAATndLNUSEKruozxiZi3lrdA==","caps":{"mon":"allow profile bootstrap-mds"}},{"entity":"client.bootstrap-mgr","key":"AQDFkbNeft5bFRAATndLNUSEKruozxiZi3lrdA==","caps":{"mon":"allow profile bootstrap-mgr"}},{"entity":"client.bootstrap-osd","key":"AQDFkbNeft5bFRAATndLNUSEKruozxiZi3lrdA==","caps":{"mon":"allow profile bootstrap-osd"}},{"entity":"client.bootstrap-rbd","key":"AQDFkbNeft5bFRAATndLNUSEKruozxiZi3lrdA==","caps":{"mon":"allow profile bootstrap-rbd"}},{"entity":"client.bootstrap-rbd-mirror","key":"AQDFkbNeft5bFRAATndLNUSEKruozxiZi3lrdA==","caps":{"mon":"allow profile bootstrap-rbd-mirror"}},{"entity":"client.bootstrap-rgw","key":"AQDFkbNeft5bFRAATndLNUSEKruozxiZi3lrdA==","caps":{"mon":"allow profile bootstrap-rgw"}},{"entity":"client.ceph-exporter","key":"AQDFkbNeft5bFRAATndLNUSEKruozxiZi3lrdA==","caps":{"mds":"allow r","mgr":"allow r","mon":"allow profile ceph-exporter","osd":"allow r"}},{"entity":"client.crash","key":"AQCphXdoVxHKDxAAPGh6L0GSogOXF30LxWmJuA==","caps":{"mgr":"allow rw","mon":"allow profile crash"}},{"entity":"client.csi-cephfs-node","key":"AQCphXdoo/07ARAA7nhj//Rssdn8eTquX6ZIbg==","caps":{"mds":"allow rw","mgr":"allow rw","mon":"allow r","osd":"allow rw tag cephfs *=*"}},{"entity":"client.csi-cephfs-provisioner","key":"AQCohXdo1muwMhAAJLFwpGfXVTP406q/LKKxNw==","caps":{"mds":"allow *","mgr":"allow rw","mon":"allow r, allow command 'osd blocklist'","osd":"allow rw tag cephfs metadata=*"}},{"entity":"client.csi-rbd-node","key":"AQCohXdoA42ZKBAA73DopBeUNOKBjDpHn900Aw==","caps":{"mgr":"allow rw","mon":"profile rbd","osd":"profile rbd"}},{"entity":"client.csi-rbd-provisioner","key":"AQDFkbNeft5bFRAATndLNUSEKruozxiZi3lrdA==","caps":{"mgr":"allow rw","mon":"profile rbd, allow command 'osd blocklist'","osd":"profile rbd"}},{"entity":"client.rbd-mirror-peer","key":"AQDFkbNeft5bFRAATndLNUSEKruozxiZi3lrdA==","caps":{"mon":"profile rbd-mirror-peer","osd":"profile rbd"}},{"entity":"client.rgw.ocs.storagecluster.cephobjectstore.a","key":"AQDFkbNeft5bFRAATndLNUSEKruozxiZi3lrdA==","caps":{"mon":"allow rw","osd":"allow rwx"}},{"entity":"mgr.a","key":"AQDFkbNeft5bFRAATndLNUSEKruozxiZi3lrdA==","caps":{"mds":"allow *","mon":"allow profile mgr","osd":"allow *"}},{"entity":"mgr.b","key":"AQDFkbNeft5bFRAATndLNUSEKruozxiZi3lrdA==","caps":{"mds":"allow *","mon":"allow profile mgr","osd":"allow *"}}]}"""
         )
@@ -500,14 +638,14 @@ class RadosJSON:
             "--upgrade",
             action="store_true",
             default=False,
-            help="Upgrades the cephCSIKeyrings(For example: client.csi-cephfs-provisioner) and client.healthchecker ceph users with new permissions needed for the new cluster version and older permission will still be applied."
+            help="Upgrades the cephCSIKeyrings(For example: client.csi-cephfs-provisioner) and client.healthchecker ceph users with new permissions needed for the new cluster version and older permission will still be applied, except the mgr cap of the CSI users, which is replaced."
             + "Sample run: `python3 /etc/ceph/create-external-cluster-resources.py --upgrade`, this will upgrade all the default csi users(non-restricted)"
             + "For restricted users(For example: client.csi-cephfs-provisioner-openshift-storage-myfs), users created using --restricted-auth-permission flag need to pass mandatory flags"
             + "mandatory flags: '--rbd-data-pool-name, --k8s-cluster-name and --run-as-user' flags while upgrading"
             + "in case of cephfs users if you have passed --cephfs-filesystem-name flag while creating user then while upgrading it will be mandatory too"
             + "Sample run: `python3 /etc/ceph/create-external-cluster-resources.py --upgrade --rbd-data-pool-name replicapool --k8s-cluster-name rookstorage  --run-as-user client.csi-rbd-node-rookstorage-replicapool`"
             + "PS: An existing non-restricted user cannot be converted to a restricted user by upgrading."
-            + "Upgrade flag should only be used to append new permissions to users, it shouldn't be used for changing user already applied permission, for example you shouldn't change in which pool user has access"
+            + "Upgrade flag should only be used to append new permissions to users (it replaces the mgr cap of the CSI users), it shouldn't be used for changing user already applied permission, for example you shouldn't change in which pool user has access"
             + "If --cephx-key-rotate was set, it adds `.{x}` suffix to the user name, for example: `client.csi-rbd-node-rookstorage-replicapool.1`",
         )
 
@@ -896,7 +1034,9 @@ class RadosJSON:
         entity = "client.csi-cephfs-provisioner"
         caps = {
             "mon": "allow r, allow command 'osd blocklist'",
-            "mgr": "allow rw",
+            "mgr": cephfs_mgr_caps(
+                CEPHFS_PROVISIONER_MGR_COMMANDS + NFS_PROVISIONER_MGR_COMMANDS
+            ),
             "osd": "allow rw tag cephfs metadata=*",
             "mds": "allow *",
         }
@@ -907,6 +1047,9 @@ class RadosJSON:
                     "k8s_cluster_name not found, please set the '--k8s-cluster-name' flag"
                 )
             cephfs_filesystem = self._arg_parser.cephfs_filesystem_name
+            caps["mgr"] = cephfs_mgr_caps(
+                CEPHFS_PROVISIONER_MGR_COMMANDS, cephfs_filesystem
+            )
             if cephfs_filesystem == "":
                 entity = f"{entity}-{k8s_cluster_name}"
             else:
@@ -921,7 +1064,7 @@ class RadosJSON:
         entity = "client.csi-cephfs-node"
         caps = {
             "mon": "allow r, allow command 'osd blocklist'",
-            "mgr": "allow rw",
+            "mgr": cephfs_mgr_caps(CEPHFS_NODE_MGR_COMMANDS),
             "osd": "allow rw tag cephfs *=*",
             "mds": "allow rw",
         }
@@ -937,6 +1080,9 @@ class RadosJSON:
             else:
                 entity = f"{entity}-{k8s_cluster_name}-{cephfs_filesystem}"
                 caps["osd"] = f"allow rw tag cephfs *={cephfs_filesystem}"
+                caps["mgr"] = cephfs_mgr_caps(
+                    CEPHFS_NODE_MGR_COMMANDS, cephfs_filesystem
+                )
         if generation != 0:
             entity = f"{entity}.{generation}"
 
@@ -979,7 +1125,7 @@ class RadosJSON:
         entity = "client.csi-rbd-provisioner"
         caps = {
             "mon": "profile rbd, allow command 'osd blocklist'",
-            "mgr": "allow rw",
+            "mgr": "profile rbd",
             "osd": "profile rbd",
         }
         if self._arg_parser.restricted_auth_permission:
@@ -1002,12 +1148,21 @@ class RadosJSON:
                 k8s_cluster_name,
                 rados_namespace,
             )
+            # rbd_support authorizes a task by the pool that holds the image, which is the
+            # metadata pool when the data pool is erasure coded
+            image_pool_name = (
+                self._arg_parser.rbd_metadata_ec_pool_name or rbd_pool_name
+            )
             if rados_namespace != "":
                 caps["osd"] = (
                     f"profile rbd pool={rbd_pool_name} namespace={rados_namespace}"
                 )
+                caps["mgr"] = (
+                    f"profile rbd pool={image_pool_name} namespace={rados_namespace}"
+                )
             else:
                 caps["osd"] = f"profile rbd pool={rbd_pool_name}"
+                caps["mgr"] = f"profile rbd pool={image_pool_name}"
         if generation != 0:
             entity = f"{entity}.{generation}"
 
@@ -1084,7 +1239,7 @@ class RadosJSON:
 
     def create_cephCSIKeyring_user(self, user, generation):
         """
-        command: ceph auth get-or-create client.csi-cephfs-provisioner mon 'allow r' mgr 'allow rw' osd 'allow rw tag cephfs metadata=*'
+        command: ceph auth get-or-create client.csi-cephfs-provisioner mon "allow r, allow command 'osd blocklist'" mgr 'allow command "fs subvolume create", ...' osd 'allow rw tag cephfs metadata=*' mds 'allow *'
         """
         caps, entity = self.get_caps_and_entity(user, generation)
         cmd_json = {
@@ -2136,6 +2291,8 @@ class RadosJSON:
         return f"{user_name}.{generation}"
 
     def upgrade_users_permissions(self, generation):
+        if self._arg_parser.dry_run:
+            raise ExecutionFailureException("'--upgrade' does not support '--dry-run'")
         users = [
             "client.csi-cephfs-node",
             "client.csi-cephfs-provisioner",
@@ -2152,6 +2309,10 @@ class RadosJSON:
                 f"client.csi-rbd-provisioner.{generation}",
                 f"client.healthchecker.{generation}",
             ]
+
+        # keys of earlier generations stay valid until they are deleted, so upgrade them too
+        for prior in range(1, generation):
+            users += [f"{name}.{prior}" for name in CSI_USER_BASE_NAMES]
 
         if self.run_as_user != "" and self.run_as_user not in users:
             users.append(self.run_as_user)
@@ -2183,10 +2344,25 @@ class RadosJSON:
         existing_caps = json_out[0]["caps"]
         self.get_rgw_pool_name_during_upgrade(user, str(existing_caps))
         new_cap, _ = self.get_caps_and_entity(user, generation)
+        # The flags of this run can describe another user than the one being upgraded, such as a
+        # restricted tenant's while the default users are upgraded too. Only the caps built for
+        # this user, any generation of it, or the unrestricted ones, may replace its mgr cap.
+        # Filesystem and rados namespace names may themselves end in ".<number>", so the user is
+        # matched against the exact name the flags build.
+        _, built = self.get_caps_and_entity(user, 0)
+        replace_mgr = user.startswith("client.csi-") and (
+            built in CSI_USER_BASE_NAMES
+            or user == built
+            or re.fullmatch(re.escape(built) + r"\.\d+", user) is not None
+        )
         cap_keys = ["mon", "mgr", "osd", "mds"]
         caps = []
         for eachCap in cap_keys:
             cur_cap_values = existing_caps.get(eachCap, "")
+            if eachCap == "mgr" and replace_mgr and new_cap.get(eachCap, ""):
+                # replace rather than append, so that the broader mgr caps granted by
+                # earlier versions of this script are removed
+                cur_cap_values = ""
             new_cap_values = new_cap.get(eachCap, "")
             cur_cap_perm_list = [
                 x.strip() for x in cur_cap_values.split(",") if x.strip()
