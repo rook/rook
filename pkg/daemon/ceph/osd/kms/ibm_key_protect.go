@@ -111,6 +111,16 @@ func InitKeyProtect(config map[string]string) (*ibmKeyProtectClient, error) {
 	}, nil
 }
 
+// initKeyProtect initializes the KeyProtect KMS client with the config's connection details and
+// credentials.
+func (c *Config) initKeyProtect() (*ibmKeyProtectClient, error) {
+	clientConfig, err := c.clientConnectionDetails()
+	if err != nil {
+		return nil, err
+	}
+	return InitKeyProtect(clientConfig)
+}
+
 // createImportedKeyWithAliases imports the given base64-encoded payload as an extractable
 // standard key with the provided aliases. It reports whether the key already existed (an alias
 // conflict, HTTP 409), which the caller treats as success.
