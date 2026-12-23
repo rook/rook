@@ -20,9 +20,12 @@ import (
 	"context"
 	"testing"
 
+	cephv1 "github.com/rook/rook/pkg/apis/ceph.rook.io/v1"
 	"github.com/rook/rook/pkg/client/clientset/versioned/scheme"
+	"github.com/rook/rook/pkg/operator/ceph/cluster/mon"
 	"github.com/rook/rook/pkg/operator/k8sutil"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -88,4 +91,50 @@ func TestReconcileNodeNotFoundCleansUpNodeDaemons(t *testing.T) {
 	remaining = &appsv1.DeploymentList{}
 	assert.NoError(t, r.client.List(ctx, remaining, client.InNamespace(namespace)))
 	assert.Len(t, remaining.Items, 2)
+}
+
+// With the crash collector enabled and the metrics disabled, the reconcile must still delete the ceph-exporter
+// deployments and keep the crash collector.
+func TestReconcileNodeRemovesExportersWhenOnlyMetricsDisabled(t *testing.T) {
+	const namespace = "rook-ceph"
+	ctx := t.Context()
+
+	s := scheme.Scheme
+	require.NoError(t, appsv1.AddToScheme(s))
+	require.NoError(t, corev1.AddToScheme(s))
+
+	deployment := func(appName, name string) *appsv1.Deployment {
+		return &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{
+			Name:      name,
+			Namespace: namespace,
+			Labels:    map[string]string{k8sutil.AppAttr: appName, NodeNameLabel: "node-a"},
+		}}
+	}
+	cephCluster := &cephv1.CephCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "rook-ceph", Namespace: namespace},
+		Spec:       cephv1.ClusterSpec{Monitoring: cephv1.MonitoringSpec{MetricsDisabled: true}},
+	}
+	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-a"}}
+	monPod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "rook-ceph-mon-a", Namespace: namespace, Labels: map[string]string{k8sutil.AppAttr: mon.AppName}},
+		Spec:       corev1.PodSpec{NodeName: "node-a"},
+	}
+
+	r := &ReconcileNode{
+		client: fake.NewClientBuilder().WithScheme(s).WithRuntimeObjects(cephCluster, node, monPod,
+			deployment(CrashCollectorAppName, "rook-ceph-crashcollector-node-a"),
+			deployment(cephExporterAppName, "rook-ceph-exporter-node-a")).Build(),
+		opManagerContext: ctx,
+	}
+
+	_, err := r.reconcile(reconcile.Request{NamespacedName: types.NamespacedName{Name: "node-a"}})
+	assert.NoError(t, err)
+
+	remaining := &appsv1.DeploymentList{}
+	require.NoError(t, r.client.List(ctx, remaining, client.InNamespace(namespace)))
+	names := []string{}
+	for _, d := range remaining.Items {
+		names = append(names, d.Name)
+	}
+	assert.ElementsMatch(t, []string{"rook-ceph-crashcollector-node-a"}, names)
 }
