@@ -825,3 +825,8 @@ func TestMgrKeyRotation(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, uint32(3), cluster.Status.Cephx.Mgr.KeyGeneration)
 }
+
+func TestDisableServiceMonitorWithoutKubeConfig(t *testing.T) {
+	c := createFakeCluster(t, &cephv1.CephCluster{}, "v1.21.0")
+	assert.NoError(t, c.DisableServiceMonitor())
+}

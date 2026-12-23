@@ -220,7 +220,7 @@ func (r *ReconcileClusterDisruption) deleteBlockingPDBForOSD(namespace, failureD
 	return r.deletePDB(pdb)
 }
 
-func (r *ReconcileClusterDisruption) initializePDBState(request reconcile.Request) (*corev1.ConfigMap, error) {
+func (r *ReconcileClusterDisruption) initializePDBState(request reconcile.Request, cephCluster *cephv1.CephCluster) (*corev1.ConfigMap, error) {
 	pdbStateMap := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      pdbStateMapName,
@@ -231,16 +231,34 @@ func (r *ReconcileClusterDisruption) initializePDBState(request reconcile.Reques
 		Name:      pdbStateMapName,
 		Namespace: request.Namespace,
 	}
+	ownerInfo := k8sutil.NewOwnerInfo(cephCluster, r.scheme)
+	// setOwnerReference makes the config map garbage collected with the CephCluster, and
+	// backfills the reference on a map created by an older Rook version.
+	setOwnerReference := func() error {
+		if metav1.GetControllerOf(pdbStateMap) != nil {
+			return nil
+		}
+		if err := ownerInfo.SetControllerReference(pdbStateMap); err != nil {
+			return errors.Wrapf(err, "failed to set owner reference on the PDB state map %q", pdbStateMapRequest)
+		}
+		return nil
+	}
 	err := r.client.Get(r.context.OpManagerContext, pdbStateMapRequest, pdbStateMap)
 	if apierrors.IsNotFound(err) {
 		// create configmap to track the draining failure domain
 		pdbStateMap.Data = map[string]string{drainingFailureDomainKey: "", setNoOut: ""}
+		if err := setOwnerReference(); err != nil {
+			return pdbStateMap, err
+		}
 		err := r.client.Create(r.context.OpManagerContext, pdbStateMap)
 		if err != nil {
 			return pdbStateMap, errors.Wrapf(err, "failed to create the PDB state map %q", pdbStateMapRequest)
 		}
 	} else if err != nil {
 		return pdbStateMap, errors.Wrapf(err, "failed to get the pdbStateMap %s", pdbStateMapRequest)
+	} else if err := setOwnerReference(); err != nil {
+		// The map is persisted by the caller's update after the PDBs are reconciled.
+		return pdbStateMap, err
 	}
 	return pdbStateMap, nil
 }

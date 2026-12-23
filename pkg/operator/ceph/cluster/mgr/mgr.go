@@ -365,6 +365,10 @@ func (c *Cluster) reconcileServices() error {
 			// since monitoring is an optional service.
 			log.NamespacedError(c.clusterInfo.Namespace, logger, "failed to enable service monitor, prometheus may need to be installed. %v", err)
 		}
+	} else if err := c.DisableServiceMonitor(); err != nil {
+		// Monitoring is optional, so a missing CRD or Prometheus installation must not
+		// block the cluster reconcile.
+		log.NamespacedError(c.clusterInfo.Namespace, logger, "failed to disable service monitor. %v", err)
 	}
 
 	c.updateServiceSelectors()
@@ -642,6 +646,18 @@ func (c *Cluster) EnableServiceMonitor() error {
 
 	if _, err = k8sutil.CreateOrUpdateServiceMonitor(c.context, c.clusterInfo.Context, serviceMonitor); err != nil {
 		return errors.Wrap(err, "service monitor could not be enabled")
+	}
+	return nil
+}
+
+// DisableServiceMonitor removes the servicemonitor when monitoring is disabled
+func (c *Cluster) DisableServiceMonitor() error {
+	if c.context.KubeConfig == nil {
+		// Without an API server configuration there is no ServiceMonitor to delete.
+		return nil
+	}
+	if err := k8sutil.DeleteServiceMonitor(c.context, c.clusterInfo.Context, c.clusterInfo.Namespace, AppName); err != nil {
+		return errors.Wrap(err, "service monitor could not be disabled")
 	}
 	return nil
 }
