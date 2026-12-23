@@ -237,3 +237,66 @@ func TestMDSStartupProbe(t *testing.T) {
 		assert.Nil(t, container.StartupProbe)
 	})
 }
+
+func TestMdsShouldRaiseNofileLimit(t *testing.T) {
+	fs := cephv1.CephFilesystem{
+		ObjectMeta: metav1.ObjectMeta{Name: "myfs", Namespace: "ns"},
+		Spec: cephv1.FilesystemSpec{
+			MetadataServer: cephv1.MetadataServerSpec{
+				ActiveCount:   1,
+				ActiveStandby: false,
+			},
+		},
+	}
+	clusterInfo := &cephclient.ClusterInfo{
+		FSID:        "myfsid",
+		CephVersion: cephver.Squid,
+		InternalMonitors: map[string]*cephclient.MonInfo{
+			"a": cephclient.NewMonInfo("a", "10.0.0.1", 3300),
+		},
+	}
+	clientset := testop.New(t, 1)
+	c := NewCluster(
+		clusterInfo,
+		&clusterd.Context{Clientset: clientset},
+		&cephv1.ClusterSpec{
+			CephVersion:     cephv1.CephVersionSpec{Image: "quay.io/ceph/ceph:testversion"},
+			DataDirHostPath: "/var/lib/rook/",
+		},
+		fs,
+		&k8sutil.OwnerInfo{},
+		"/var/lib/rook/",
+		false,
+	)
+	mdsTestConfig := &mdsConfig{
+		DaemonID:     "myfs-a",
+		ResourceName: "rook-ceph-mds-myfs-a",
+		DataPathMap:  config.NewStatelessDaemonDataPathMap(config.MdsType, "myfs-a", "rook-ceph", "/var/lib/rook/"),
+	}
+
+	directCommand := []string{"ceph-mds"}
+	wrappedCommand := []string{"bash", "-c", `pod_hard_limit="$(ulimit -Hn)" && ulimit -n "$pod_hard_limit" && ceph-mds "$0" "$@"`}
+
+	t.Run("disabled by default", func(t *testing.T) {
+		container := c.makeMdsDaemonContainer(mdsTestConfig, fs.Name)
+		assert.Equal(t, directCommand, container.Command)
+	})
+
+	t.Run("enabled when annotation is true", func(t *testing.T) {
+		c.fs.ObjectMeta.Annotations = map[string]string{controller.RaiseNofileLimitAnnotationKey: "true"}
+		container := c.makeMdsDaemonContainer(mdsTestConfig, fs.Name)
+		assert.Equal(t, wrappedCommand, container.Command)
+	})
+
+	t.Run("disabled when annotation is false", func(t *testing.T) {
+		c.fs.ObjectMeta.Annotations = map[string]string{controller.RaiseNofileLimitAnnotationKey: "false"}
+		container := c.makeMdsDaemonContainer(mdsTestConfig, fs.Name)
+		assert.Equal(t, directCommand, container.Command)
+	})
+
+	t.Run("invalid annotation value falls back to disabled", func(t *testing.T) {
+		c.fs.ObjectMeta.Annotations = map[string]string{controller.RaiseNofileLimitAnnotationKey: "notabool"}
+		container := c.makeMdsDaemonContainer(mdsTestConfig, fs.Name)
+		assert.Equal(t, directCommand, container.Command)
+	})
+}

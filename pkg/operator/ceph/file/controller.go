@@ -48,6 +48,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	"sigs.k8s.io/controller-runtime/pkg/source"
 )
@@ -135,12 +136,16 @@ func add(opManagerContext context.Context, mgr manager.Manager, r reconcile.Reco
 	logger.Info("successfully started")
 
 	// Watch for changes on the CephFilesystem CRD object
+	// Use predicate.Or to combine the standard watch predicate and the nofile limit annotation predicate
 	err = c.Watch(
 		source.Kind(
 			mgr.GetCache(),
 			&cephv1.CephFilesystem{TypeMeta: controllerTypeMeta},
 			&handler.TypedEnqueueRequestForObject[*cephv1.CephFilesystem]{},
-			opcontroller.WatchControllerPredicate[*cephv1.CephFilesystem](mgr.GetScheme()),
+			predicate.Or(
+				opcontroller.WatchControllerPredicate[*cephv1.CephFilesystem](mgr.GetScheme()),
+				opcontroller.RaiseNofileLimitPredicate[*cephv1.CephFilesystem](),
+			),
 		),
 	)
 	if err != nil {
