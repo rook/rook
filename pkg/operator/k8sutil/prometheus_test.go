@@ -94,9 +94,9 @@ func TestApplyMonitoringRelabeling(t *testing.T) {
 	ruleA := monitoringv1.RelabelConfig{TargetLabel: "a", Replacement: new("1")}
 	ruleB := monitoringv1.RelabelConfig{TargetLabel: "b", Replacement: new("2")}
 	ruleC := monitoringv1.RelabelConfig{TargetLabel: "c", Replacement: new("3")}
-	ruleD := monitoringv1.RelabelConfig{SourceLabels: []monitoringv1.LabelName{"instance"}, Regex: "(.*):.*", TargetLabel: "host", Action: "replace"}
-	ruleE := monitoringv1.RelabelConfig{SourceLabels: []monitoringv1.LabelName{"__name__"}, Regex: "ceph_rbd_.*", Action: "drop"}
-	ruleF := monitoringv1.RelabelConfig{Regex: "pool_id", Action: "labeldrop"}
+	ruleD := monitoringv1.RelabelConfig{SourceLabels: []monitoringv1.LabelName{"instance"}, Regex: new("(.*):.*"), TargetLabel: "host", Action: "replace"}
+	ruleE := monitoringv1.RelabelConfig{SourceLabels: []monitoringv1.LabelName{"__name__"}, Regex: new("ceph_rbd_.*"), Action: "drop"}
+	ruleF := monitoringv1.RelabelConfig{Regex: new("pool_id"), Action: "labeldrop"}
 
 	t.Run("unset leaves the ServiceMonitor unchanged", func(t *testing.T) {
 		sm := GetServiceMonitor("rook-ceph-mgr", "rook-ceph", "http-metrics")
