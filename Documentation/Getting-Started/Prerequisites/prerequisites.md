@@ -5,6 +5,25 @@ title: Prerequisites
 Rook can be installed on any existing Kubernetes cluster as long as it meets the minimum version
 and Rook is granted the required privileges (see below for more information).
 
+## Admin Access
+
+Rook requires admin access to the Kubernetes cluster.
+
+Creating, editing or deleting Rook custom resources, such as a CephCluster, CephObjectStore or
+ObjectBucketClaim, is an administrative operation. These resources configure the Ceph cluster and
+the privileged daemons that run it, and some of their settings can, by design, damage the cluster
+or run code as root on the storage nodes. Grant permission to create, edit or delete them only to
+trusted administrators, not to ordinary users of the storage.
+
+The Rook namespaces are the operator namespace and the namespace of each CephCluster; in the default
+install both are `rook-ceph`. Permission to create, change or delete resources in them, or to read
+their Secrets, is administrative as well. The built-in `admin` and `edit` roles grant both there.
+
+Ordinary users of the storage need none of these grants. They create PersistentVolumeClaims in
+their own namespaces and, with the experimental
+[COSI driver](../../Storage-Configuration/Object-Storage-RGW/cosi.md), COSI BucketClaims and
+BucketAccesses.
+
 ## Kubernetes Version
 
 Kubernetes versions **v1.32** through **v1.37** are supported.
