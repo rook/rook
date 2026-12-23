@@ -1565,3 +1565,115 @@ func TestCreateOrUpdateCephUserDoesNotLogKeySecret(t *testing.T) {
 	// the reconcile is still traceable by user name
 	assert.Contains(t, logOutput, "my-user")
 }
+
+func TestDeleteUser(t *testing.T) {
+	boolPtr := func(b bool) *bool { return &b }
+	tests := []struct {
+		name            string
+		purgeData       *bool
+		expectedQuery   string
+		responseStatus  int
+		responseBody    string
+		wantErr         bool
+		wantErrContains []string
+	}{
+		{
+			name:           "delete with purgeDataOnDelete unset",
+			purgeData:      nil,
+			expectedQuery:  "format=json&uid=my-user",
+			responseStatus: http.StatusOK,
+			responseBody:   `{}`,
+		},
+		{
+			name:           "delete with purgeDataOnDelete false",
+			purgeData:      boolPtr(false),
+			expectedQuery:  "format=json&uid=my-user",
+			responseStatus: http.StatusOK,
+			responseBody:   `{}`,
+		},
+		{
+			name:           "delete with purgeDataOnDelete true",
+			purgeData:      boolPtr(true),
+			expectedQuery:  "format=json&purge-data=1&uid=my-user",
+			responseStatus: http.StatusOK,
+			responseBody:   `{}`,
+		},
+		{
+			name:           "user already absent returns nil",
+			purgeData:      nil,
+			expectedQuery:  "format=json&uid=my-user",
+			responseStatus: http.StatusNotFound,
+			responseBody:   `{"Code":"NoSuchUser"}`,
+		},
+		{
+			name:           "user owns buckets explains BucketAlreadyExists error",
+			purgeData:      boolPtr(false),
+			expectedQuery:  "format=json&uid=my-user",
+			responseStatus: http.StatusConflict,
+			responseBody:   `{"Code":"BucketAlreadyExists","RequestId":"tx0001","HostId":"host1"}`,
+			wantErr:        true,
+			wantErrContains: []string{
+				"still owns buckets",
+				"spec.purgeDataOnDelete=true",
+				"BucketAlreadyExists",
+			},
+		},
+		{
+			name:           "other RGW error is returned without bucket hint",
+			purgeData:      boolPtr(true),
+			expectedQuery:  "format=json&purge-data=1&uid=my-user",
+			responseStatus: http.StatusInternalServerError,
+			responseBody:   `{"Code":"InternalError"}`,
+			wantErr:        true,
+			wantErrContains: []string{
+				"failed to delete ceph object user",
+				"InternalError",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var gotMethod, gotQuery string
+			mockClient := &cephobject.MockClient{
+				MockDo: func(req *http.Request) (*http.Response, error) {
+					gotMethod = req.Method
+					gotQuery = req.URL.RawQuery
+					return &http.Response{
+						StatusCode: tt.responseStatus,
+						Body:       io.NopCloser(bytes.NewReader([]byte(tt.responseBody))),
+					}, nil
+				},
+			}
+			adminClient, err := admin.New("rook-ceph-rgw-my-store.mycluster.svc", "53S6B9S809NUP19IJ2K3", "1bXPegzsGClvoGAiJdHQD1uOW2sQBLAZM9j9VtXR", mockClient)
+			require.NoError(t, err)
+
+			r := &ReconcileObjectStoreUser{
+				objContext:       &cephobject.AdminOpsContext{AdminOpsClient: adminClient},
+				opManagerContext: t.Context(),
+			}
+			user := &cephv1.CephObjectStoreUser{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      name,
+					Namespace: namespace,
+				},
+				Spec: cephv1.ObjectStoreUserSpec{
+					Store:             store,
+					PurgeDataOnDelete: tt.purgeData,
+				},
+			}
+
+			err = r.deleteUser(user)
+			assert.Equal(t, http.MethodDelete, gotMethod)
+			assert.Equal(t, tt.expectedQuery, gotQuery)
+			if tt.wantErr {
+				require.Error(t, err)
+				for _, substr := range tt.wantErrContains {
+					assert.Contains(t, err.Error(), substr)
+				}
+			} else {
+				assert.NoError(t, err)
+			}
+		})
+	}
+}
