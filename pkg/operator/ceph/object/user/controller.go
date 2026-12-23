@@ -180,6 +180,42 @@ func add(mgr manager.Manager, r reconcile.Reconciler) error {
 		return errors.Wrapf(err, "failed to setup IndexField for CephObjectStoreUser.Spec.Keys")
 	}
 
+	err = mgr.GetFieldIndexer().IndexField(context.TODO(), &cephv1.CephObjectStoreUser{TypeMeta: controllerTypeMeta}, rgwUserField, indexRGWUser)
+	if err != nil {
+		return errors.Wrapf(err, "failed to setup IndexField for the RGW user of CephObjectStoreUser")
+	}
+
+	err = mgr.GetFieldIndexer().IndexField(context.TODO(), &cephv1.CephObjectStoreUser{TypeMeta: controllerTypeMeta}, objectStoreField, indexObjectStore)
+	if err != nil {
+		return errors.Wrapf(err, "failed to setup IndexField for the object store of CephObjectStoreUser")
+	}
+
+	// A non-owner is not retried on a timer, so these two watches are what
+	// reconcile it again once the owner of its RGW user can have changed.
+	err = c.Watch(
+		source.Kind(
+			mgr.GetCache(),
+			&cephv1.CephObjectStoreUser{TypeMeta: controllerTypeMeta},
+			handler.TypedEnqueueRequestsFromMapFunc(r.(*ReconcileObjectStoreUser).rivalRequests),
+			rgwUserChanged,
+		),
+	)
+	if err != nil {
+		return errors.Wrapf(err, "failed to configure watch for rival CephObjectStoreUser(s)")
+	}
+
+	err = c.Watch(
+		source.Kind(
+			mgr.GetCache(),
+			&cephv1.CephObjectStore{TypeMeta: metav1.TypeMeta{Kind: "CephObjectStore", APIVersion: controllerTypeMeta.APIVersion}},
+			handler.TypedEnqueueRequestsFromMapFunc(r.(*ReconcileObjectStoreUser).objectStoreUserRequests),
+			allowedNamespacesChanged,
+		),
+	)
+	if err != nil {
+		return errors.Wrapf(err, "failed to configure watch for CephObjectStore(s)")
+	}
+
 	// Always trigger a reconcile when a secret is deleted. This will cause a
 	// reconciliation failure to happen immediately in hopes of alerting the end
 	// user to the configuration problem.
@@ -239,12 +275,25 @@ func (r *ReconcileObjectStoreUser) Reconcile(context context.Context, request re
 	defer opcontroller.RecoverAndLogException()
 	// workaround because the rook logging mechanism is not compatible with the controller-runtime logging interface
 	reconcileResponse, cephObjectStoreUser, err := r.reconcile(request)
+	var inUse *rgwUserInUseError
 	if err != nil {
-		r.updateStatus(k8sutil.ObservedGenerationNotAvailable, request.NamespacedName, k8sutil.ReconcileFailedStatus, nil)
+		if errors.As(err, &inUse) {
+			r.updateInUseStatus(request.NamespacedName, inUse.owner)
+		} else {
+			r.updateStatus(k8sutil.ObservedGenerationNotAvailable, request.NamespacedName, k8sutil.ReconcileFailedStatus, nil)
+		}
 		log.NamedError(request.NamespacedName, logger, "failed to reconcile %v", err)
 	}
 
-	return reporting.ReportReconcileResult(logger, r.recorder, request, &cephObjectStoreUser, reconcileResponse, err)
+	result, err := reporting.ReportReconcileResult(logger, r.recorder, request, &cephObjectStoreUser, reconcileResponse, err)
+	if inUse != nil {
+		// Retrying on a timer would find the same owner. The owner changes
+		// only when a rival appears, goes away or names another RGW user, or
+		// when the object store's allowUsersInNamespaces changes, and the
+		// rival and object store watches requeue this resource on each.
+		return result, reconcile.TerminalError(err)
+	}
+	return result, err
 }
 
 func (r *ReconcileObjectStoreUser) reconcile(request reconcile.Request) (reconcile.Result, cephv1.CephObjectStoreUser, error) {
@@ -318,7 +367,7 @@ func (r *ReconcileObjectStoreUser) reconcile(request reconcile.Request) (reconci
 	r.clusterInfo.CephVersion = runningCephVersion
 
 	// Validate the object store has been initialized
-	err = r.initializeObjectStoreContext(cephObjectStoreUser)
+	objectStore, err := r.initializeObjectStoreContext(cephObjectStoreUser)
 	if err != nil {
 		if !cephObjectStoreUser.GetDeletionTimestamp().IsZero() {
 			// Remove finalizer
@@ -334,6 +383,29 @@ func (r *ReconcileObjectStoreUser) reconcile(request reconcile.Request) (reconci
 		log.NamedDebug(request.NamespacedName, logger, "ObjectStore resource not ready, retrying in %q. %v",
 			opcontroller.WaitForRequeueIfCephClusterNotReady.RequeueAfter.String(), err)
 		return opcontroller.WaitForRequeueIfCephClusterNotReady, *cephObjectStoreUser, err
+	}
+
+	owner, err := r.rgwUserOwner(cephObjectStoreUser, objectStore)
+	if err != nil {
+		return reconcile.Result{}, *cephObjectStoreUser, err
+	}
+	if owner != request.NamespacedName {
+		if !cephObjectStoreUser.GetDeletionTimestamp().IsZero() {
+			log.NamedInfo(request.NamespacedName, logger, "leaving ceph object user %q in place for its owner, CephObjectStoreUser %q", cephObjectStoreUser.Name, owner)
+			err = opcontroller.RemoveFinalizer(r.opManagerContext, r.client, cephObjectStoreUser)
+			if err != nil {
+				return reconcile.Result{}, *cephObjectStoreUser, errors.Wrap(err, "failed to remove finalizer")
+			}
+			r.recorder.Eventf(cephObjectStoreUser, nil, corev1.EventTypeNormal, string(cephv1.ReconcileSucceeded), string(cephv1.ReconcileSucceeded), "successfully removed finalizer")
+
+			// Return and do not requeue. Successful deletion.
+			return reconcile.Result{}, *cephObjectStoreUser, nil
+		}
+		return reconcile.Result{}, *cephObjectStoreUser, &rgwUserInUseError{
+			name:  cephObjectStoreUser.Name,
+			owner: owner,
+			store: client.ObjectKeyFromObject(objectStore),
+		}
 	}
 
 	// DELETE: the CR was deleted
@@ -530,30 +602,177 @@ func (r *ReconcileObjectStoreUser) createOrUpdateCephUser(u *cephv1.CephObjectSt
 	return &liveUser, nil
 }
 
-func (r *ReconcileObjectStoreUser) initializeObjectStoreContext(u *cephv1.CephObjectStoreUser) error {
+func (r *ReconcileObjectStoreUser) initializeObjectStoreContext(u *cephv1.CephObjectStoreUser) (*cephv1.CephObjectStore, error) {
 	opsContext, store, err := object.InitializeObjectStoreContext(r.context, r.clusterInfo, r.client, r.opManagerContext, u.Spec.Store, newMultisiteAdminOpsCtxFunc)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	// Check if the object store allows users to be created in any namespace
-	if u.Spec.ClusterNamespace != "" && u.Spec.ClusterNamespace != u.Namespace {
-		if !userInNamespaceAllowed(u.Namespace, store.Spec.AllowUsersInNamespaces) {
-			return fmt.Errorf(
-				"object store %q does not allow creating users namespace %q, the namespace must first be added to allowUsersInNamespaces",
-				u.Spec.Store,
-				u.Namespace)
-		}
+	if !storeAcceptsUser(store, u) {
+		return nil, fmt.Errorf(
+			"object store %q does not allow creating users namespace %q, the namespace must first be added to allowUsersInNamespaces",
+			u.Spec.Store,
+			u.Namespace)
 	}
 
 	advertiseEndpoint, err := store.GetAdvertiseEndpointUrl()
 	if err != nil {
-		return errors.Wrapf(err, "failed to get CephObjectStore %q advertise endpoint for object store user", u.Spec.Store)
+		return nil, errors.Wrapf(err, "failed to get CephObjectStore %q advertise endpoint for object store user", u.Spec.Store)
 	}
 	r.advertiseEndpoint = advertiseEndpoint
 	r.objContext = opsContext
 
-	return nil
+	return store, nil
+}
+
+// storeAcceptsUser reports whether store serves u: always from the store's own
+// namespace, and from another only when allowUsersInNamespaces lists it.
+func storeAcceptsUser(store *cephv1.CephObjectStore, u *cephv1.CephObjectStoreUser) bool {
+	return clusterStoreNamespace(u) == u.Namespace || userInNamespaceAllowed(u.Namespace, store.Spec.AllowUsersInNamespaces)
+}
+
+const (
+	// rgwUserField names the index of CephObjectStoreUsers by rgwUserKey.
+	rgwUserField = "rgwUser"
+	// objectStoreField names the index of CephObjectStoreUsers by objectStoreKey.
+	objectStoreField = "objectStore"
+)
+
+// objectStoreKey identifies the object store that u names, as
+// "<namespace>/<name>".
+func objectStoreKey(u *cephv1.CephObjectStoreUser) string {
+	return clusterStoreNamespace(u) + "/" + u.Spec.Store
+}
+
+// rgwUserKey identifies the RGW user that u manages, whose ID is u's name, in
+// the object store that u names. CephObjectStoreUsers with equal keys are
+// rivals: each would manage the same RGW user. Unequal keys can still name the
+// same RGW user, when their object stores share a realm, but such resources
+// are not rivals.
+func rgwUserKey(u *cephv1.CephObjectStoreUser) string {
+	return objectStoreKey(u) + "/" + u.Name
+}
+
+func indexRGWUser(obj client.Object) []string {
+	return []string{rgwUserKey(obj.(*cephv1.CephObjectStoreUser))}
+}
+
+func indexObjectStore(obj client.Object) []string {
+	return []string{objectStoreKey(obj.(*cephv1.CephObjectStoreUser))}
+}
+
+// rgwUserChanged passes the CephObjectStoreUser events that can change which
+// rival owns an RGW user: a rival appearing, going away, or naming another RGW
+// user. Together with allowedNamespacesChanged, these are the events that
+// requeue a non-owner. Updates that leave rgwUserKey alone, status writes among
+// them, are dropped so that rivals do not requeue one another endlessly.
+var rgwUserChanged = predicate.TypedFuncs[*cephv1.CephObjectStoreUser]{
+	UpdateFunc: func(e event.TypedUpdateEvent[*cephv1.CephObjectStoreUser]) bool {
+		return rgwUserKey(e.ObjectOld) != rgwUserKey(e.ObjectNew)
+	},
+	GenericFunc: func(event.TypedGenericEvent[*cephv1.CephObjectStoreUser]) bool {
+		return false
+	},
+}
+
+// rivalRequests requests a reconcile of every rival of u other than u itself.
+func (r *ReconcileObjectStoreUser) rivalRequests(ctx context.Context, u *cephv1.CephObjectStoreUser) []reconcile.Request {
+	rivals := &cephv1.CephObjectStoreUserList{}
+	if err := r.client.List(ctx, rivals, client.MatchingFields{rgwUserField: rgwUserKey(u)}); err != nil {
+		log.NamedError(client.ObjectKeyFromObject(u), logger, "failed to list the CephObjectStoreUsers that share its ceph object user. %v", err)
+		return nil
+	}
+
+	var requests []reconcile.Request
+	for i := range rivals.Items {
+		rival := client.ObjectKeyFromObject(&rivals.Items[i])
+		if rival.Namespace != u.Namespace {
+			requests = append(requests, reconcile.Request{NamespacedName: rival})
+		}
+	}
+	return requests
+}
+
+// allowedNamespacesChanged passes the CephObjectStore events that can change
+// which rival owns an RGW user in the store: the store appearing, going away,
+// or changing the namespaces it accepts users from.
+var allowedNamespacesChanged = predicate.TypedFuncs[*cephv1.CephObjectStore]{
+	UpdateFunc: func(e event.TypedUpdateEvent[*cephv1.CephObjectStore]) bool {
+		return !slices.Equal(e.ObjectOld.Spec.AllowUsersInNamespaces, e.ObjectNew.Spec.AllowUsersInNamespaces)
+	},
+	GenericFunc: func(event.TypedGenericEvent[*cephv1.CephObjectStore]) bool {
+		return false
+	},
+}
+
+// objectStoreUserRequests requests a reconcile of every CephObjectStoreUser
+// that names store.
+func (r *ReconcileObjectStoreUser) objectStoreUserRequests(ctx context.Context, store *cephv1.CephObjectStore) []reconcile.Request {
+	nsName := client.ObjectKeyFromObject(store)
+	users := &cephv1.CephObjectStoreUserList{}
+	if err := r.client.List(ctx, users, client.MatchingFields{objectStoreField: nsName.String()}); err != nil {
+		log.NamedError(nsName, logger, "failed to list the CephObjectStoreUsers of the object store. %v", err)
+		return nil
+	}
+
+	requests := make([]reconcile.Request, 0, len(users.Items))
+	for i := range users.Items {
+		requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&users.Items[i])})
+	}
+	return requests
+}
+
+// rgwUserOwner returns the rival of u that manages their RGW user. Only rivals
+// that the store accepts are candidates, and the caller has established that it
+// accepts u. Among them, one in the cluster namespace wins, then the oldest,
+// then the one whose namespace sorts first. A rival being deleted remains the
+// owner until it is gone, so that it finishes removing the RGW user before
+// another rival takes the name over.
+func (r *ReconcileObjectStoreUser) rgwUserOwner(u *cephv1.CephObjectStoreUser, store *cephv1.CephObjectStore) (types.NamespacedName, error) {
+	rivals := &cephv1.CephObjectStoreUserList{}
+	if err := r.client.List(r.opManagerContext, rivals, client.MatchingFields{rgwUserField: rgwUserKey(u)}); err != nil {
+		return types.NamespacedName{}, errors.Wrapf(err, "failed to list the CephObjectStoreUsers named %q for CephObjectStore %q", u.Name, client.ObjectKeyFromObject(store))
+	}
+
+	owner := u
+	for i := range rivals.Items {
+		rival := &rivals.Items[i]
+		// rivals share a name, so the one in u's namespace is u itself
+		if rival.Namespace == u.Namespace || !storeAcceptsUser(store, rival) {
+			continue
+		}
+		if outranks(rival, owner) {
+			owner = rival
+		}
+	}
+	return client.ObjectKeyFromObject(owner), nil
+}
+
+// outranks reports whether rival a has a stronger claim than rival b to their
+// RGW user.
+func outranks(a, b *cephv1.CephObjectStoreUser) bool {
+	aInClusterNamespace := a.Namespace == clusterStoreNamespace(a)
+	bInClusterNamespace := b.Namespace == clusterStoreNamespace(b)
+	if aInClusterNamespace != bInClusterNamespace {
+		return aInClusterNamespace
+	}
+	if !a.CreationTimestamp.Equal(&b.CreationTimestamp) {
+		return a.CreationTimestamp.Before(&b.CreationTimestamp)
+	}
+	return a.Namespace < b.Namespace
+}
+
+// rgwUserInUseError reports that a rival, the owner, manages the RGW user that
+// a CephObjectStoreUser names.
+type rgwUserInUseError struct {
+	name  string
+	owner types.NamespacedName
+	store types.NamespacedName
+}
+
+func (e *rgwUserInUseError) Error() string {
+	return fmt.Sprintf("name %q is in use by CephObjectStoreUser %q for CephObjectStore %q", e.name, e.owner, e.store)
 }
 
 func userInNamespaceAllowed(requestedNamespace string, allowedNamespaces []string) bool {
@@ -966,6 +1185,9 @@ func (r *ReconcileObjectStoreUser) updateStatus(observedGeneration int64, name t
 	if user.Status.Phase == k8sutil.ReadyStatus {
 		user.Status.Info = generateStatusInfo(user, liveUser)
 	}
+	// the owner named by an earlier "name in use" outcome is stale once any
+	// other outcome is reported
+	delete(user.Status.Info, nameInUseByInfoKey)
 	if observedGeneration != k8sutil.ObservedGenerationNotAvailable {
 		user.Status.ObservedGeneration = observedGeneration
 	}
@@ -974,6 +1196,40 @@ func (r *ReconcileObjectStoreUser) updateStatus(observedGeneration int64, name t
 		return
 	}
 	log.NamedDebug(name, logger, "object store user %q status updated to %q", name, status)
+}
+
+// nameInUseByInfoKey is the `.status.info` key naming the CephObjectStoreUser
+// that manages the RGW user this one names.
+const nameInUseByInfoKey = "nameInUseBy"
+
+// updateInUseStatus marks a CephObjectStoreUser failed because owner manages
+// its RGW user, and names owner in `.status.info`. The other entries stay, as
+// they do for any failure: the Secret that `secretName` points at still
+// exists, though it is no longer updated.
+func (r *ReconcileObjectStoreUser) updateInUseStatus(name, owner types.NamespacedName) {
+	user := &cephv1.CephObjectStoreUser{}
+	if err := r.client.Get(r.opManagerContext, name, user); err != nil {
+		if kerrors.IsNotFound(err) {
+			log.NamedDebug(name, logger, "CephObjectStoreUser resource not found. Ignoring since object must be deleted.")
+			return
+		}
+		log.NamedWarning(name, logger, "failed to retrieve object store user %q to update status to %q. %v", name, k8sutil.ReconcileFailedStatus, err)
+		return
+	}
+	if user.Status == nil {
+		user.Status = &cephv1.ObjectStoreUserStatus{}
+	}
+
+	user.Status.Phase = k8sutil.ReconcileFailedStatus
+	if user.Status.Info == nil {
+		user.Status.Info = map[string]string{}
+	}
+	user.Status.Info[nameInUseByInfoKey] = owner.String()
+	if err := reporting.UpdateStatus(r.client, user); err != nil {
+		log.NamedError(name, logger, "failed to set object store user %q status to %q. %v", name, k8sutil.ReconcileFailedStatus, err)
+		return
+	}
+	log.NamedDebug(name, logger, "object store user %q status updated to %q", name, k8sutil.ReconcileFailedStatus)
 }
 
 // updates `.status.keys`. This functionality is not included as part of
