@@ -59,6 +59,8 @@ type ExecOptions struct {
 func (o ExecOptions) redactedForLogging() ExecOptions {
 	redacted := o
 	redacted.Command = redactArgs(o.Command)
+	// what a command reads can be as sensitive as its argv
+	redacted.Stdin = nil
 
 	return redacted
 }
@@ -233,4 +235,27 @@ func (e *RemotePodCommandExecutor) CopyLocalFileToContainer(ctx context.Context,
 		return fmt.Errorf("%w: unable to copy file, stdOut=%q, stdErr=%q", err, stdOut, stdErr)
 	}
 	return nil
+}
+
+// ExecCommandInContainerWithStdinWithTimeout runs cmd as ExecCommandInContainerWithFullOutputWithTimeout
+// does, with stdin streamed to it. The exec request's URL carries cmd but not stdin.
+func (e *RemotePodCommandExecutor) ExecCommandInContainerWithStdinWithTimeout(ctx context.Context, appLabel, containerName, namespace string, timeout time.Duration, stdin io.Reader, cmd ...string) (string, string, error) {
+	options := metav1.ListOptions{LabelSelector: fmt.Sprintf("app=%s", appLabel)}
+	pods, err := e.ClientSet.CoreV1().Pods(namespace).List(ctx, options)
+	if err != nil {
+		return "", "", err
+	}
+	if len(pods.Items) == 0 {
+		return "", "", errors.Errorf("no pods found with selector %q", appLabel)
+	}
+
+	return e.ExecWithOptions(ctx, ExecOptions{
+		Command:       append([]string{"timeout", strconv.Itoa(int(timeout.Seconds()))}, cmd...),
+		Namespace:     namespace,
+		PodName:       pods.Items[0].Name,
+		ContainerName: containerName,
+		Stdin:         stdin,
+		CaptureStdout: true,
+		CaptureStderr: true,
+	})
 }
