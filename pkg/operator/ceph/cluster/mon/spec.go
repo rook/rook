@@ -229,7 +229,7 @@ func (c *Cluster) makeMonPod(monConfig *monConfig, canary bool) (*corev1.Pod, er
 	if c.spec.LogCollector.Enabled {
 		shareProcessNamespace := true
 		podSpec.ShareProcessNamespace = &shareProcessNamespace
-		podSpec.Containers = append(podSpec.Containers, *controller.LogCollectorContainer(fmt.Sprintf("%s.%s", cephMonCommand, monConfig.DaemonName), c.ClusterInfo.Namespace, c.spec, nil))
+		podSpec.Containers = append(podSpec.Containers, *controller.DaemonLogCollectorContainer(monRunsAsCephUser(), fmt.Sprintf("%s.%s", cephMonCommand, monConfig.DaemonName), c.ClusterInfo.Namespace, c.spec, nil))
 	}
 
 	// Replace default unreachable node toleration
@@ -280,14 +280,14 @@ func (c *Cluster) makeMonPod(monConfig *monConfig, canary bool) (*corev1.Pod, er
 // Init and daemon containers require the same context, so we call it 'pod' context
 
 func (c *Cluster) makeChownInitContainer(monConfig *monConfig) corev1.Container {
-	return controller.ChownCephDataDirsInitContainer(
+	return controller.DaemonDataDirsInitContainer(
 		*monConfig.DataPathMap,
 		c.spec.CephVersion.Image,
 		controller.GetContainerImagePullPolicy(c.spec.CephVersion.ImagePullPolicy),
 		controller.DaemonVolumeMounts(monConfig.DataPathMap, keyringStoreName, c.spec.DataDirHostPath),
 		cephv1.GetMonResources(c.spec.Resources),
-		controller.RootContainerSecurityContext(),
 		"",
+		monRunsAsCephUser(),
 	)
 }
 
@@ -305,7 +305,7 @@ func (c *Cluster) makeMonKeyringInitcontainer(monConfig *monConfig) corev1.Conta
 		Image:           c.spec.CephVersion.Image,
 		ImagePullPolicy: controller.GetContainerImagePullPolicy(c.spec.CephVersion.ImagePullPolicy),
 		VolumeMounts:    controller.DaemonVolumeMounts(monConfig.DataPathMap, keyringStoreName, c.spec.DataDirHostPath),
-		SecurityContext: controller.DefaultContainerSecurityContext(),
+		SecurityContext: controller.DaemonContainerSecurityContext(monRunsAsCephUser()),
 		Env: append(
 			controller.DaemonEnvVars(&c.spec),
 			corev1.EnvVar{
@@ -318,6 +318,13 @@ func (c *Cluster) makeMonKeyringInitcontainer(monConfig *monConfig) corev1.Conta
 		),
 		Resources: cephv1.GetMonResources(c.spec.Resources),
 	}
+}
+
+// monRunsAsCephUser reports whether the mon pods run as the 'ceph' user. ROOK_CEPH_MON_RUN_AS_ROOT
+// takes precedence over ROOK_CEPH_DAEMONS_RUN_AS_CEPH_USER, so that the mons keep running as root
+// when the mon workaround is set.
+func monRunsAsCephUser() bool {
+	return controller.CephDaemonsRunAsCephUser() && !controller.CephMonRunAsRoot()
 }
 
 func (c *Cluster) makeMonFSInitContainer(monConfig *monConfig) corev1.Container {
@@ -336,7 +343,7 @@ func (c *Cluster) makeMonFSInitContainer(monConfig *monConfig) corev1.Container 
 		Image:           c.spec.CephVersion.Image,
 		ImagePullPolicy: controller.GetContainerImagePullPolicy(c.spec.CephVersion.ImagePullPolicy),
 		VolumeMounts:    controller.DaemonVolumeMounts(monConfig.DataPathMap, keyringStoreName, c.spec.DataDirHostPath),
-		SecurityContext: controller.DefaultContainerSecurityContext(),
+		SecurityContext: controller.DaemonContainerSecurityContext(monRunsAsCephUser()),
 		// filesystem creation does not require ports to be exposed
 		Env:       controller.DaemonEnvVars(&c.spec),
 		Resources: cephv1.GetMonResources(c.spec.Resources),
@@ -368,7 +375,7 @@ func (c *Cluster) makeMonDaemonContainer(monConfig *monConfig) corev1.Container 
 		Image:           c.spec.CephVersion.Image,
 		ImagePullPolicy: controller.GetContainerImagePullPolicy(c.spec.CephVersion.ImagePullPolicy),
 		VolumeMounts:    controller.DaemonVolumeMounts(monConfig.DataPathMap, keyringStoreName, c.spec.DataDirHostPath),
-		SecurityContext: controller.DefaultContainerSecurityContext(),
+		SecurityContext: controller.DaemonContainerSecurityContext(monRunsAsCephUser()),
 		Ports: []corev1.ContainerPort{
 			{
 				Name:          DefaultMsgr2PortName,

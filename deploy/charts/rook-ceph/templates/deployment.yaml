@@ -96,6 +96,8 @@ spec:
             - name: ROOK_HOSTPATH_REQUIRES_PRIVILEGED
               value: {{ .Values.hostpathRequiresPrivileged | quote }}
             {{- end }}
+            - name: ROOK_CEPH_DAEMONS_RUN_AS_CEPH_USER
+              value: {{ .Values.cephDaemonsRunAsCephUser | quote }}
             {{- with .Values.customHostnameLabel }}
             - name: ROOK_CUSTOM_HOSTNAME_LABEL
               value: {{ . | quote }}

@@ -213,6 +213,11 @@ customHostnameLabel:
 # -- Runs Ceph Pods as privileged to be able to write to `hostPaths` in OpenShift with SELinux restrictions.
 hostpathRequiresPrivileged: false
 
+# -- Runs the containers of the Ceph mon, mgr, rgw, exporter and crash collector pods as the ceph user instead of as root.
+# The daemon data directories must already be writable for the ceph user. OSDs are not affected. `monRunAsRoot` takes
+# precedence for the mons, and an rgw on the host network that binds a port below 1024 keeps running as root.
+cephDaemonsRunAsCephUser: false
+
 # -- Whether to create all Rook pods to run on the host network, for example in environments where a CNI is not enabled
 enforceHostNetwork: false
 
