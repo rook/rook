@@ -17,6 +17,7 @@ limitations under the License.
 package bucket
 
 import (
+	"encoding/json"
 	"fmt"
 
 	"github.com/coreos/pkg/capnslog"
@@ -158,7 +159,52 @@ func additionalConfigSpecFromMap(config map[string]string) (*additionalConfigSpe
 		spec.bucketOwner = &bucketOwner
 	}
 
+	if _, ok := config["bucketTags"]; ok {
+		if !opcontroller.ObcAdditionalConfigKeyIsAllowed("bucketTags") {
+			return nil, errors.Errorf("OBC config %q is not allowed", "bucketTags")
+		}
+		spec.bucketTags, err = parseBucketTags(config["bucketTags"])
+		if err != nil {
+			return nil, errors.Wrap(err, "failed to parse bucketTags")
+		}
+	}
+
 	return &spec, nil
+}
+
+// RGW bucket tag limits; RGW rejects a tag set that exceeds any of them with InvalidTag.
+const (
+	maxBucketTags       = 50
+	maxBucketTagKeySize = 128
+	maxBucketTagValSize = 256
+)
+
+// parseBucketTags parses a JSON object of string keys and values into a bucket tag set, checking
+// it against the limits RGW enforces so that an invalid OBC fails with a reason naming the tag.
+func parseBucketTags(raw string) (map[string]string, error) {
+	var tags map[string]string
+	if err := json.Unmarshal([]byte(raw), &tags); err != nil {
+		return nil, errors.Wrap(err, "must be a JSON object of string keys and values")
+	}
+	// JSON null unmarshals without error, and would read as an absent key
+	if tags == nil {
+		return nil, errors.New("must be a JSON object of string keys and values")
+	}
+	if len(tags) > maxBucketTags {
+		return nil, errors.Errorf("%d tags exceeds the limit of %d", len(tags), maxBucketTags)
+	}
+	for key, val := range tags {
+		if key == "" {
+			return nil, errors.New("tag key must not be empty")
+		}
+		if len(key) > maxBucketTagKeySize {
+			return nil, errors.Errorf("tag key %q exceeds %d bytes", key, maxBucketTagKeySize)
+		}
+		if len(val) > maxBucketTagValSize {
+			return nil, errors.Errorf("value of tag %q exceeds %d bytes", key, maxBucketTagValSize)
+		}
+	}
+	return tags, nil
 }
 
 func GetObjectStoreNameFromBucket(ob *bktv1alpha1.ObjectBucket) (types.NamespacedName, error) {
