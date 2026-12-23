@@ -597,7 +597,7 @@ func TestMakeServiceMonitor(t *testing.T) {
 		return labels
 	}
 	siteRule := monitoringv1.RelabelConfig{TargetLabel: "cluster", Replacement: new("site-a")}
-	dropRule := monitoringv1.RelabelConfig{SourceLabels: []monitoringv1.LabelName{"__name__"}, Regex: "ceph_rbd_.*", Action: "drop"}
+	dropRule := monitoringv1.RelabelConfig{SourceLabels: []monitoringv1.LabelName{"__name__"}, Regex: new("ceph_rbd_.*"), Action: "drop"}
 
 	t.Run("user settings are applied after the cluster and managedBy relabelings", func(t *testing.T) {
 		c := newCluster(cephv1.ClusterSpec{
