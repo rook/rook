@@ -236,6 +236,10 @@ func (c *Cluster) Start(clusterInfo *cephclient.ClusterInfo, rookImage string, c
 }
 
 func (c *Cluster) startMons(targetCount int) error {
+	if err := c.reconcileMonNetworkPolicy(); err != nil {
+		return err
+	}
+
 	// init the mon config
 	existingCount, mons, err := c.initMonConfig(targetCount)
 	if err != nil {

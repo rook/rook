@@ -68,6 +68,9 @@ const (
 	csiOperatorResourcesSettingName  string = "ROOK_CREATE_CSI_OPERATOR_RESOURCES"
 	csiOperatorResourcesDefaultValue string = "true"
 
+	networkPolicySettingName  string = "ROOK_ENABLE_NETWORK_POLICY"
+	networkPolicyDefaultValue string = "false"
+
 	// UninitializedCephConfigError refers to the error message printed by the Ceph CLI when there is no ceph configuration file
 	// This typically is raised when the operator has not finished initializing
 	UninitializedCephConfigError = "error calling conf_read_file"
@@ -121,6 +124,13 @@ func DiscoveryDaemonEnabled() bool {
 // disable this so the ceph-csi-operator and its CRDs are not required.
 func CSIOperatorResourcesEnabled() bool {
 	return k8sutil.GetOperatorSetting(csiOperatorResourcesSettingName, csiOperatorResourcesDefaultValue) == "true"
+}
+
+// NetworkPolicyEnabled returns true if Rook should reconcile NetworkPolicy
+// resources for Ceph daemon pods. Controlled by the ROOK_ENABLE_NETWORK_POLICY
+// key in the operator configmap. Defaults to false.
+func NetworkPolicyEnabled() bool {
+	return k8sutil.GetOperatorSetting(networkPolicySettingName, networkPolicyDefaultValue) == "true"
 }
 
 // SetCephCommandsTimeout sets the timeout value of Ceph commands which are executed from Rook

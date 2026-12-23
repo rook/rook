@@ -40,6 +40,7 @@ import (
 	"github.com/stretchr/testify/require"
 	apps "k8s.io/api/apps/v1"
 	v1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes"
@@ -326,6 +327,7 @@ func TestEvictMonOnSameNode(t *testing.T) {
 		},
 	}
 
+	assert.NoError(t, networkingv1.AddToScheme(scheme.Scheme))
 	client := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithRuntimeObjects(fakeCluster).Build()
 	context := &clusterd.Context{Clientset: clientset, Client: client, ConfigDir: configDir, Executor: executor}
 	ownerInfo := cephclient.NewMinimumOwnerInfoWithOwnerRef()
@@ -880,6 +882,7 @@ func TestExternalMons_notInSpec_InQuorum(t *testing.T) {
 
 	clientset := test.New(t, 1)
 	configDir := t.TempDir()
+	assert.NoError(t, networkingv1.AddToScheme(scheme.Scheme))
 	client := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithRuntimeObjects(fakeCluster).Build()
 	context := &clusterd.Context{
 		Clientset: clientset,
@@ -1298,6 +1301,7 @@ func getClient(t *testing.T, obj ...runtime.Object) client.Client {
 	s.AddKnownTypes(cephv1.SchemeGroupVersion, &cephv1.CephCluster{})
 	assert.NoError(t, csiopv1.AddToScheme(s))
 	assert.NoError(t, v1.AddToScheme(s))
+	assert.NoError(t, networkingv1.AddToScheme(s))
 	client := fake.NewClientBuilder().WithScheme(s).WithRuntimeObjects(obj...).Build()
 	return client
 }

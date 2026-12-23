@@ -47,6 +47,7 @@ import (
 	apps "k8s.io/api/apps/v1"
 	v1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -106,6 +107,7 @@ func newTestStartClusterWithQuorumResponse(t *testing.T, namespace string, monRe
 	s := scheme.Scheme
 	assert.NoError(t, csiopv1.AddToScheme(s))
 	assert.NoError(t, v1.AddToScheme(s))
+	assert.NoError(t, networkingv1.AddToScheme(s))
 	cl := fake.NewClientBuilder().WithScheme(s).Build()
 	return &clusterd.Context{
 		Clientset: clientset,
@@ -454,6 +456,7 @@ func TestSaveMonEndpoints(t *testing.T) {
 	s := scheme.Scheme
 	assert.NoError(t, csiopv1.AddToScheme(s))
 	assert.NoError(t, v1.AddToScheme(s))
+	assert.NoError(t, networkingv1.AddToScheme(s))
 	cl := fake.NewClientBuilder().WithScheme(s).Build()
 	c := New(ctx, &clusterd.Context{Clientset: clientset, ConfigDir: configDir, Client: cl}, "ns", cephv1.ClusterSpec{}, ownerInfo)
 	setCommonMonProperties(c, 1, cephv1.MonSpec{Count: 3, AllowMultiplePerNode: true}, "myversion")
@@ -505,6 +508,7 @@ func TestMaxMonID(t *testing.T) {
 	s := scheme.Scheme
 	assert.NoError(t, csiopv1.AddToScheme(s))
 	assert.NoError(t, v1.AddToScheme(s))
+	assert.NoError(t, networkingv1.AddToScheme(s))
 	cl := fake.NewClientBuilder().WithScheme(s).Build()
 	c := New(t.Context(), &clusterd.Context{Clientset: clientset, ConfigDir: configDir, Client: cl}, "ns", cephv1.ClusterSpec{}, ownerInfo)
 	c.ClusterInfo = clienttest.CreateTestClusterInfo(1)
@@ -1370,6 +1374,7 @@ func TestRotateMonCephxKeys(t *testing.T) {
 	s.AddKnownTypes(v1.SchemeGroupVersion, &v1.Secret{})
 	assert.NoError(t, csiopv1.AddToScheme(s))
 	assert.NoError(t, v1.AddToScheme(s))
+	assert.NoError(t, networkingv1.AddToScheme(s))
 
 	object := []runtime.Object{
 		cluster,

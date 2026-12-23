@@ -176,6 +176,14 @@ data:
   # ceph-csi-operator and its CRDs (csi-operator.yaml) are not required.
   ROOK_CREATE_CSI_OPERATOR_RESOURCES: "true"
 
+  # Whether Rook reconciles NetworkPolicy resources for Ceph daemon pods.
+  # When enabled, the operator creates and manages a NetworkPolicy for each Ceph daemon type
+  # with owner references to the CephCluster CR. The managed policies are removed when the
+  # setting is disabled or when host networking is enabled.
+  # If you have manually applied deploy/examples/networkpolicy.yaml, remove those static
+  # policies before enabling this setting to avoid conflicts.
+  ROOK_ENABLE_NETWORK_POLICY: "false"
+
   # RevisionHistoryLimit value for all deployments created by rook.
   # ROOK_REVISION_HISTORY_LIMIT: "3"
 ---
