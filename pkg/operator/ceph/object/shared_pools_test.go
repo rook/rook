@@ -1262,7 +1262,7 @@ func Test_adjustZoneDefaultPools(t *testing.T) {
 			wantErr:     false,
 		},
 		{
-			name: "ceph v21 vector_pool is namespaced on shared metadata pool",
+			name: "ceph v22 vector_pool is namespaced on shared metadata pool",
 			args: args{
 				beforeJSON: `{
     "id": "f539c2c0-e1ed-4c42-9294-41742352eeae",

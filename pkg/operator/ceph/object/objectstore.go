@@ -97,7 +97,7 @@ var (
 		"restore_pool":        ".log.restore",        // introduced in Ceph v20
 		"bucket_logging_pool": ".log.bucket-logging", // introduced in Ceph v20
 		"dedup_pool":          ".dedup",              // introduced in Ceph v20
-		"vector_pool":         ".meta.vector",        // introduced in Ceph v21
+		"vector_pool":         ".meta.vector",        // introduced in Ceph v22
 	}
 )
 
