@@ -46,6 +46,12 @@ data:
 type: Opaque
 ```
 
+!!! note
+    `OS_PASSWORD` may contain special characters such as `#`, `;` and `\`. Rook escapes them when it
+    stores the password in the Ceph Mon config store. A password with a backtick or a line break
+    is rejected. See
+    [special characters in config values](../../CRDs/Cluster/ceph-cluster-crd.md#special-characters-in-config-values).
+
 ```yaml
 apiVersion: ceph.rook.io/v1
 kind: CephObjectStore

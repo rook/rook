@@ -251,7 +251,7 @@ func TestMonStore_SetAll(t *testing.T) {
 	assert.True(t, appliedSettings)
 }
 
-func TestMonStore_SetAllRejectsLineBreaksAndBrackets(t *testing.T) {
+func TestMonStore_SetAllRejectsLineBreaksBracketsAndBackticks(t *testing.T) {
 	tests := []struct {
 		name  string
 		key   string
@@ -263,6 +263,8 @@ func TestMonStore_SetAllRejectsLineBreaksAndBrackets(t *testing.T) {
 		{"carriage return in value", "rgw_keystone_url", "s3cr3t\r[global]\rmon_max_pg_per_osd = 1000"},
 		{"opening bracket in key", "[global] mon_max_pg_per_osd", "s3cr3t"},
 		{"closing bracket in key", "mon_max_pg_per_osd]", "s3cr3t"},
+		{"backtick in key", "mon_max_pg_per_osd`", "s3cr3t"},
+		{"backtick in value", "rgw_keystone_admin_password", "s3cr3t`"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -368,6 +370,51 @@ func TestFilterSettingsMap(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.expected, filterSettingsMap(tt.input))
+		})
+	}
+}
+
+func TestMonStore_SetAllEscapesSpecialCharacters(t *testing.T) {
+	// Ceph's parser starts a comment at "#" and ";", reads a backslash and the character after it
+	// as that character, and has no backtick quoting, so these must be escaped, not quoted.
+	tests := map[string]string{
+		"plain":                  "plain",
+		"has;semicolon":          `has\;semicolon`,
+		"has#hash":               `has\#hash`,
+		"ends-with-backslash\\":  `ends-with-backslash\\`,
+		`#;\`:                    `\#\;\\`,
+		`"double'single`:         `\"double\'single`,
+		`"12"3"`:                 `\"12\"3\"`, // not a quoted value, whose quotes Ceph removes
+		`'12"3'`:                 `\'12\"3\'`,
+		`12"3'`:                  `12\"3\'`, // Ceph also reads the quoted '12\"3\'' as 12"3'
+		"beast endpoint=[::]:80": "beast endpoint=[::]:80",
+		// Ceph keeps the whitespace of a quoted value. The INI library would write a value with a quote
+		// and surrounding whitespace in backticks, which Ceph stores as part of the value.
+		` pa"ss`:     `" pa\"ss"`,
+		`pa"ss `:     `"pa\"ss "`,
+		"\tpa\"ss\t": "\"\tpa\\\"ss\t\"",
+		`" pa"ss  "`: `\" pa\"ss  \"`, // quotes at both ends hide the whitespace from Ceph's trim, and are escaped
+		" padded ":   `" padded "`,
+		" pa;ss":     `" pa\;ss"`,
+		"   ":        `"   "`,
+	}
+	for value, escaped := range tests {
+		t.Run(value, func(t *testing.T) {
+			var assimilated string
+			executor := &exectest.MockExecutor{}
+			executor.MockExecuteCommandWithTimeout = func(timeout time.Duration, command string, args ...string) (string, error) {
+				if i := slices.Index(args, "-i"); i >= 0 && i+1 < len(args) {
+					b, err := os.ReadFile(args[i+1])
+					require.NoError(t, err)
+					assimilated = string(b)
+				}
+				return "", nil
+			}
+			ctx := &clusterd.Context{Clientset: testop.New(t, 1), Executor: executor, ConfigDir: t.TempDir()}
+			monStore := GetMonStore(ctx, client.AdminTestClusterInfo("mycluster"))
+
+			require.NoError(t, monStore.SetAll("client.rgw.my.store.a", map[string]string{"rgw_keystone_admin_password": value}))
+			assert.Equal(t, "[client.rgw.my.store.a]\nrgw_keystone_admin_password = "+escaped+"\n", assimilated)
 		})
 	}
 }
