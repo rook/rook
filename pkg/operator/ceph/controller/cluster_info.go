@@ -33,6 +33,7 @@ import (
 	cephv1 "github.com/rook/rook/pkg/apis/ceph.rook.io/v1"
 	"github.com/rook/rook/pkg/clusterd"
 	cephclient "github.com/rook/rook/pkg/daemon/ceph/client"
+	"github.com/rook/rook/pkg/daemon/ceph/util"
 	"github.com/rook/rook/pkg/operator/ceph/cluster/osd/topology"
 	"github.com/rook/rook/pkg/operator/ceph/version"
 	"github.com/rook/rook/pkg/operator/k8sutil"
@@ -484,7 +485,8 @@ func ParseMonEndpoints(input string) map[string]*cephclient.MonInfo {
 }
 
 // PopulateExternalClusterInfo waits for the external cluster's connection info to become
-// available, retrying until it is found or the context is canceled.
+// available, retrying until it is found or the context is canceled. If any mon uses the
+// msgr2 port, it also sets RequireMsgr2 on the given cluster spec.
 func PopulateExternalClusterInfo(cephClusterSpec *cephv1.ClusterSpec, context *clusterd.Context, ctx context.Context, namespace string, ownerInfo *k8sutil.OwnerInfo) (*cephclient.ClusterInfo, error) {
 	for {
 		// Checking for the context makes sure we don't loop forever with a canceled context
@@ -500,6 +502,21 @@ func PopulateExternalClusterInfo(cephClusterSpec *cephv1.ClusterSpec, context *c
 		}
 		log.NamespacedInfo(namespace, logger, "found the cluster info to connect to the external cluster. will use %q to check health and monitor status. mons=%+v", clusterInfo.CephCred.Username, clusterInfo.AllMonitors())
 		clusterInfo.OwnerInfo = ownerInfo
+
+		// update the msgr2 flag
+		for _, m := range clusterInfo.InternalMonitors {
+			// m.Endpoint=10.1.115.104:3300
+			if util.GetPortFromEndpoint(m.Endpoint) == cephclient.Msgr2port {
+				if cephClusterSpec.Network.Connections == nil {
+					cephClusterSpec.Network.Connections = &cephv1.ConnectionsSpec{}
+				}
+				cephClusterSpec.Network.Connections.RequireMsgr2 = true
+				log.NamespacedDebug(namespace, logger, "a v2 port was found for a mon endpoint, so msgr2 is required")
+				clusterInfo.NetworkSpec = cephClusterSpec.Network
+				clusterInfo.CSIDriverSpec = loadCsiSettings(namespace, cephClusterSpec)
+				break
+			}
+		}
 
 		return clusterInfo, nil
 	}
