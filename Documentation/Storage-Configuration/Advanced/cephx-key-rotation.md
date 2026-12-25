@@ -128,6 +128,14 @@ support AES256K.
     Always set the desired `spec.security.cephx.rbdMirrorPeer.keyType` to guarantee the key type can
     be supported by peer clusters.
 
+By default Rook creates the `client.rbd-mirror-peer` key for every CephCluster. Set `spec.security.cephx.rbdMirrorPeer.keyStrategy: Remove` on clusters
+that are not mirrored. Rook then deletes the `client.rbd-mirror-peer` user and the `cluster-peer-token-<cluster name>` Secret, which
+revokes access for any peer using that key. While any CephBlockPool has mirroring enabled, Rook deletes only the Secret and keeps the user,
+because pool peer tokens use the same key.
+If the last CephBlockPool with mirroring enabled stops mirroring, Rook removes the client.rbd-mirror-peer user during the next CephCluster reconciliation.
+Returning to `Manage` after the user was deleted creates a new key that peers must import again.
+Rotation settings for the key are ignored while the strategy is `Remove`. Unset the value or set `Manage` (default) to instruct Rook to create and manage the key.
+
 ## Rotating keys
 
 Enable key rotation for any key or set of keys by setting `keyRotationPolicy: KeyGeneration`. Key
