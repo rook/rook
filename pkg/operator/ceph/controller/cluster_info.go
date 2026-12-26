@@ -33,6 +33,7 @@ import (
 	cephv1 "github.com/rook/rook/pkg/apis/ceph.rook.io/v1"
 	"github.com/rook/rook/pkg/clusterd"
 	cephclient "github.com/rook/rook/pkg/daemon/ceph/client"
+	cephutil "github.com/rook/rook/pkg/daemon/ceph/util"
 	"github.com/rook/rook/pkg/operator/ceph/cluster/osd/topology"
 	"github.com/rook/rook/pkg/operator/ceph/version"
 	"github.com/rook/rook/pkg/operator/k8sutil"
@@ -94,12 +95,18 @@ type MonScheduleInfo struct {
 	Zone     string `json:"zone,omitempty"`
 }
 
-// LoadClusterInfo constructs or loads a clusterinfo and returns it along with the maxMonID
+// LoadClusterInfo constructs or loads a clusterinfo and returns it along with the maxMonID.
+// For external clusters (cephClusterSpec.External.Enable), if any monitor endpoint uses msgr2,
+// cephClusterSpec.Network.Connections.RequireMsgr2 is set to true in place before populating
+// ClusterInfo.NetworkSpec and ClusterInfo.CSIDriverSpec.
 func LoadClusterInfo(ctx *clusterd.Context, context context.Context, namespace string, cephClusterSpec *cephv1.ClusterSpec) (*cephclient.ClusterInfo, int, *Mapping, error) {
 	return CreateOrLoadClusterInfo(ctx, context, namespace, nil, nil, cephClusterSpec)
 }
 
-// CreateOrLoadClusterInfo constructs or loads a clusterinfo and returns it along with the maxMonID
+// CreateOrLoadClusterInfo constructs or loads a clusterinfo and returns it along with the maxMonID.
+// For external clusters (cephClusterSpec.External.Enable), if any monitor endpoint uses msgr2,
+// cephClusterSpec.Network.Connections.RequireMsgr2 is set to true in place before populating
+// ClusterInfo.NetworkSpec and ClusterInfo.CSIDriverSpec.
 func CreateOrLoadClusterInfo(clusterdContext *clusterd.Context, context context.Context, namespace string, ownerInfo *k8sutil.OwnerInfo, cephVersion *version.CephVersion, cephClusterSpec *cephv1.ClusterSpec) (*cephclient.ClusterInfo, int, *Mapping, error) {
 	var clusterInfo *cephclient.ClusterInfo
 	maxMonID := -1
@@ -180,6 +187,22 @@ func CreateOrLoadClusterInfo(clusterdContext *clusterd.Context, context context.
 	clusterInfo.ExternalMons, clusterInfo.InternalMonitors, maxMonID, monMapping, err = loadMonConfig(clusterdContext.Clientset, namespace)
 	if err != nil {
 		return nil, maxMonID, monMapping, errors.Wrap(err, "failed to get mon config")
+	}
+
+	// For external clusters, derive RequireMsgr2 from the monitor endpoints before
+	// loading CSI settings so every caller (default and subvolume-group ClientProfiles)
+	// gets the ms_mode=prefer-crc default when applicable.
+	if cephClusterSpec.External.Enable {
+		for _, m := range clusterInfo.InternalMonitors {
+			if cephutil.GetPortFromEndpoint(m.Endpoint) == cephclient.Msgr2port {
+				if cephClusterSpec.Network.Connections == nil {
+					cephClusterSpec.Network.Connections = &cephv1.ConnectionsSpec{}
+				}
+				cephClusterSpec.Network.Connections.RequireMsgr2 = true
+				log.NamespacedDebug(namespace, logger, "a v2 port was found for a mon endpoint, so msgr2 is required")
+				break
+			}
+		}
 	}
 
 	// update clusterInfo with cephCLusterSpec Network info
@@ -485,6 +508,9 @@ func ParseMonEndpoints(input string) map[string]*cephclient.MonInfo {
 
 // PopulateExternalClusterInfo waits for the external cluster's connection info to become
 // available, retrying until it is found or the context is canceled.
+// If cephClusterSpec.External.Enable is true and any monitor endpoint uses msgr2,
+// cephClusterSpec.Network.Connections.RequireMsgr2 is set to true in place via
+// CreateOrLoadClusterInfo before populating ClusterInfo.NetworkSpec and ClusterInfo.CSIDriverSpec.
 func PopulateExternalClusterInfo(cephClusterSpec *cephv1.ClusterSpec, context *clusterd.Context, ctx context.Context, namespace string, ownerInfo *k8sutil.OwnerInfo) (*cephclient.ClusterInfo, error) {
 	for {
 		// Checking for the context makes sure we don't loop forever with a canceled context
