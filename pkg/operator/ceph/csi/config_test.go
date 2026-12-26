@@ -47,17 +47,17 @@ func TestCreateUpdateClientProfile(t *testing.T) {
 	assert.Equal(t, kernelMountKeyVal[0], "ms_mode")
 	assert.Equal(t, kernelMountKeyVal[1], "crc")
 
-	ns := "test"
-	c.Namespace = ns
-	c.SetName(c.Namespace)
-	t.Setenv(k8sutil.PodNamespaceEnvVar, ns)
-	c.NamespacedName()
-	c.SetName(c.Namespace)
-	t.Setenv(k8sutil.PodNamespaceEnvVar, ns)
+	const (
+		clusterNamespace  = "cluster-ns"
+		operatorNamespace = "operator-ns"
+	)
+	c.Namespace = clusterNamespace
+	c.SetName("testcluster")
+	t.Setenv(k8sutil.PodNamespaceEnvVar, operatorNamespace)
 
-	cephBlockPoolRadosNamespacedName := types.NamespacedName{Namespace: ns, Name: "cephBlockPoolRadosNames"}
-	cephSubVolGrpNamespacedName := types.NamespacedName{Namespace: ns, Name: "cephSubVolumeGroupNames"}
-	cephSubVolGrpRadosNamespaceNamespacedName := types.NamespacedName{Namespace: ns, Name: "radosNamespaceName"}
+	cephBlockPoolRadosNamespacedName := types.NamespacedName{Namespace: operatorNamespace, Name: "cephBlockPoolRadosNames"}
+	cephSubVolGrpNamespacedName := types.NamespacedName{Namespace: operatorNamespace, Name: "cephSubVolumeGroupNames"}
+	cephSubVolGrpRadosNamespaceNamespacedName := types.NamespacedName{Namespace: operatorNamespace, Name: "radosNamespaceName"}
 	csiOpClientProfile := &csiopv1.ClientProfile{}
 	secretsList := &v1.SecretList{}
 
@@ -79,19 +79,56 @@ func TestCreateUpdateClientProfile(t *testing.T) {
 	err = cl.Get(t.Context(), cephBlockPoolRadosNamespacedName, csiOpClientProfile)
 	assert.NoError(t, err)
 	assert.Equal(t, csiOpClientProfile.Spec.Rbd.RadosNamespace, cephBlockPoolRadosNamespacedName.Name)
+	assert.Equal(t, "rook-ceph-operator", csiOpClientProfile.Labels["app.kubernetes.io/managed-by"])
+	assert.Equal(t, "rook-ceph-operator", csiOpClientProfile.Labels["app.kubernetes.io/created-by"])
+	assert.Equal(t, clusterNamespace, csiOpClientProfile.Labels[k8sutil.ClusterAttr])
 
 	err = cl.Get(t.Context(), cephSubVolGrpNamespacedName, csiOpClientProfile)
 	assert.NoError(t, err)
 	assert.Equal(t, csiOpClientProfile.Spec.CephFs.SubVolumeGroup, cephSubVolGrpNamespacedName.Name)
 	assert.Equal(t, csiOpClientProfile.Spec.CephFs.KernelMountOptions["ms_mode"], kernelMountKeyVal[1])
 	assert.Equal(t, *csiOpClientProfile.Spec.CephFs.RadosNamespace, cephSubVolGrpRadosNamespaceNamespacedName.Name)
+	assert.Equal(t, "rook-ceph-operator", csiOpClientProfile.Labels["app.kubernetes.io/managed-by"])
+	assert.Equal(t, clusterNamespace, csiOpClientProfile.Labels[k8sutil.ClusterAttr])
+}
+
+func TestCreateUpdateClientProfileWithoutClusterName(t *testing.T) {
+	const (
+		clusterNamespace  = "cluster-ns"
+		operatorNamespace = "operator-ns"
+	)
+	c := clienttest.CreateTestClusterInfo(1)
+	c.Namespace = clusterNamespace
+	c.SetName("")
+	t.Setenv(k8sutil.PodNamespaceEnvVar, operatorNamespace)
+
+	s := scheme.Scheme
+	s.AddKnownTypes(cephv1.SchemeGroupVersion, &csiopv1.ClientProfile{}, &v1.SecretList{})
+	cl := fake.NewClientBuilder().WithScheme(s).Build()
+
+	// LoadClusterInfo returns a clusterInfo whose name is not set. Setting the
+	// ownership labels must not depend on NamespacedName(), which panics then.
+	assert.NotPanics(t, func() {
+		err := CreateUpdateClientProfileRadosNamespace(t.Context(), cl, c, "rados-namespace", "cluster-id")
+		assert.NoError(t, err)
+	})
+
+	profile := &csiopv1.ClientProfile{}
+	err := cl.Get(t.Context(), types.NamespacedName{Name: "cluster-id", Namespace: operatorNamespace}, profile)
+	assert.NoError(t, err)
+	assert.Equal(t, "rook-ceph-operator", profile.Labels["app.kubernetes.io/managed-by"])
+	assert.Equal(t, "rook-ceph-operator", profile.Labels["app.kubernetes.io/created-by"])
+	assert.Equal(t, clusterNamespace, profile.Labels[k8sutil.ClusterAttr])
 }
 
 func TestCreateDefaultClientProfile(t *testing.T) {
-	ns := "test"
+	const (
+		clusterNamespace  = "test"
+		operatorNamespace = "test-operator"
+	)
 	c := clienttest.CreateTestClusterInfo(1)
-	c.Namespace = ns
-	t.Setenv(k8sutil.PodNamespaceEnvVar, ns)
+	c.Namespace = clusterNamespace
+	t.Setenv(k8sutil.PodNamespaceEnvVar, operatorNamespace)
 
 	s := runtime.NewScheme()
 	assert.NoError(t, v1.AddToScheme(s))
@@ -104,11 +141,14 @@ func TestCreateDefaultClientProfile(t *testing.T) {
 		assert.NoError(t, err)
 
 		profile := &csiopv1.ClientProfile{}
-		err = cl.Get(t.Context(), types.NamespacedName{Name: ns, Namespace: ns}, profile)
+		err = cl.Get(t.Context(), types.NamespacedName{Name: clusterNamespace, Namespace: operatorNamespace}, profile)
 		assert.NoError(t, err)
 		assert.Equal(t, CsiCephFSProvisionerSecret, profile.Spec.CephFs.CephCsiSecrets.ControllerPublishSecret.Name)
 		assert.Equal(t, CsiRBDProvisionerSecret, profile.Spec.Rbd.CephCsiSecrets.ControllerPublishSecret.Name)
 		assert.Equal(t, CsiRBDNodeSecret, profile.Spec.Rbd.CephCsiSecrets.NodePublishSecret.Name)
+		assert.Equal(t, "rook-ceph-operator", profile.Labels["app.kubernetes.io/managed-by"])
+		assert.Equal(t, "rook-ceph-operator", profile.Labels["app.kubernetes.io/created-by"])
+		assert.Equal(t, clusterNamespace, profile.Labels[k8sutil.ClusterAttr])
 	})
 
 	t.Run("uses annotated secret names from a restricted external import", func(t *testing.T) {
@@ -116,12 +156,12 @@ func TestCreateDefaultClientProfile(t *testing.T) {
 			return &v1.Secret{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:        name,
-					Namespace:   ns,
+					Namespace:   clusterNamespace,
 					Annotations: map[string]string{annotationKey: "true"},
 				},
 			}
 		}
-		existing := &csiopv1.ClientProfile{ObjectMeta: metav1.ObjectMeta{Name: ns, Namespace: ns}}
+		existing := &csiopv1.ClientProfile{ObjectMeta: metav1.ObjectMeta{Name: clusterNamespace, Namespace: operatorNamespace}}
 		cl := fake.NewClientBuilder().WithScheme(s).WithObjects(
 			annotated("rook-csi-cephfs-provisioner-k8s-myfs", cephFSProvisionerSecretAnnotation),
 			annotated("rook-csi-rbd-provisioner-k8s-pool", rbdProvisionerSecretAnnotation),
@@ -134,13 +174,17 @@ func TestCreateDefaultClientProfile(t *testing.T) {
 		assert.NoError(t, err)
 
 		profile := &csiopv1.ClientProfile{}
-		err = cl.Get(t.Context(), types.NamespacedName{Name: ns, Namespace: ns}, profile)
+		err = cl.Get(t.Context(), types.NamespacedName{Name: clusterNamespace, Namespace: operatorNamespace}, profile)
 		assert.NoError(t, err)
 		assert.Equal(t, "rook-csi-cephfs-provisioner-k8s-myfs", profile.Spec.CephFs.CephCsiSecrets.ControllerPublishSecret.Name)
-		assert.Equal(t, ns, profile.Spec.CephFs.CephCsiSecrets.ControllerPublishSecret.Namespace)
+		assert.Equal(t, clusterNamespace, profile.Spec.CephFs.CephCsiSecrets.ControllerPublishSecret.Namespace)
 		assert.Equal(t, "rook-csi-rbd-provisioner-k8s-pool", profile.Spec.Rbd.CephCsiSecrets.ControllerPublishSecret.Name)
 		assert.Equal(t, "rook-csi-rbd-node-k8s-pool", profile.Spec.Rbd.CephCsiSecrets.NodePublishSecret.Name)
-		assert.Equal(t, ns, profile.Spec.Rbd.CephCsiSecrets.NodePublishSecret.Namespace)
+		assert.Equal(t, clusterNamespace, profile.Spec.Rbd.CephCsiSecrets.NodePublishSecret.Namespace)
+		// labels are backfilled on the pre-existing profile
+		assert.Equal(t, "rook-ceph-operator", profile.Labels["app.kubernetes.io/managed-by"])
+		assert.Equal(t, "rook-ceph-operator", profile.Labels["app.kubernetes.io/created-by"])
+		assert.Equal(t, clusterNamespace, profile.Labels[k8sutil.ClusterAttr])
 	})
 }
 
