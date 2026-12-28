@@ -339,6 +339,17 @@ func (r *ReconcileObjectStoreUser) reconcile(request reconcile.Request) (reconci
 	// DELETE: the CR was deleted
 	if !cephObjectStoreUser.GetDeletionTimestamp().IsZero() {
 		log.NamedDebug(request.NamespacedName, logger, "deleting object store user")
+		if cephObjectStoreUser.Spec.PurgeDataOnDelete != nil && *cephObjectStoreUser.Spec.PurgeDataOnDelete {
+			deps, err := purgeDependents(r.opManagerContext, r.client, cephObjectStoreUser)
+			if err != nil {
+				return reconcile.Result{}, *cephObjectStoreUser, err
+			}
+			if !deps.Empty() {
+				msg := deps.StringWithHeader("cannot purge data for CephObjectStoreUser %q while dependent resources still exist:", request.NamespacedName)
+				return opcontroller.WaitForRequeueIfFinalizerBlocked, *cephObjectStoreUser, errors.New(msg)
+			}
+		}
+
 		r.recorder.Eventf(cephObjectStoreUser, nil, corev1.EventTypeNormal, string(cephv1.ReconcileStarted), string(cephv1.ReconcileStarted), "deleting CephObjectStoreUser %q", cephObjectStoreUser.Name)
 
 		err := r.deleteUser(cephObjectStoreUser)
@@ -870,11 +881,24 @@ func clusterStoreNamespace(user *cephv1.CephObjectStoreUser) string {
 // Delete the user
 func (r *ReconcileObjectStoreUser) deleteUser(u *cephv1.CephObjectStoreUser) error {
 	nsName := opcontroller.NsName(u.Namespace, u.Name)
-	err := r.objContext.AdminOpsClient.RemoveUser(r.opManagerContext, admin.User{ID: u.Name})
+	purgeDataOnDelete := u.Spec.PurgeDataOnDelete != nil && *u.Spec.PurgeDataOnDelete
+	userToRemove := admin.User{ID: u.Name}
+	if purgeDataOnDelete {
+		log.NamedInfo(nsName, logger, "purging data for ceph object user %q on delete", u.Name)
+		purgeData := 1
+		userToRemove.PurgeData = &purgeData
+	}
+	err := r.objContext.AdminOpsClient.RemoveUser(r.opManagerContext, userToRemove)
 	if err != nil {
 		if errors.Is(err, admin.ErrNoSuchUser) {
 			log.NamedWarning(nsName, logger, "user does not exist, nothing to remove")
 			return nil
+		}
+		// go-ceph v0.42.1 has no exported BucketAlreadyExists sentinel (and statusError is
+		// unexported); RGW returns -EEXIST (BucketAlreadyExists) from DELETE /user when the
+		// user still owns buckets.
+		if !purgeDataOnDelete && strings.Contains(err.Error(), "BucketAlreadyExists") {
+			return errors.Wrapf(err, "failed to delete ceph object user %q because the user still owns buckets; remove the buckets first or set spec.purgeDataOnDelete=true", u.Name)
 		}
 		return errors.Wrapf(err, "failed to delete ceph object user %q.", u.Name)
 	}
