@@ -35,17 +35,19 @@ import (
 )
 
 func TestCreateUpdateCephConnection(t *testing.T) {
+	const (
+		clusterNamespace  = "cluster-ns"
+		operatorNamespace = "operator-ns"
+	)
 	c := clienttest.CreateTestClusterInfo(3)
-	ns := "test"
-	c.Namespace = ns
+	c.Namespace = clusterNamespace
 	c.SetName("testcluster")
-	c.NamespacedName()
-	t.Setenv(k8sutil.PodNamespaceEnvVar, ns)
+	t.Setenv(k8sutil.PodNamespaceEnvVar, operatorNamespace)
 
 	cluster := &cephv1.CephCluster{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "testCluster",
-			Namespace: ns,
+			Namespace: clusterNamespace,
 		},
 		Spec: cephv1.ClusterSpec{
 			CSI: cephv1.CSIDriverSpec{
@@ -71,14 +73,29 @@ func TestCreateUpdateCephConnection(t *testing.T) {
 	assert.NoError(t, err)
 
 	// When no RBDMirror is created
-	err = cl.Get(t.Context(), types.NamespacedName{Name: ns, Namespace: ns}, csiCephConnection)
+	err = cl.Get(t.Context(), types.NamespacedName{Name: clusterNamespace, Namespace: operatorNamespace}, csiCephConnection)
 	assert.NoError(t, err)
 	assert.Equal(t, csiCephConnection.Spec.RbdMirrorDaemonCount, 0)
+	assert.Equal(t, "rook-ceph-operator", csiCephConnection.Labels["app.kubernetes.io/managed-by"])
+	assert.Equal(t, "rook-ceph-operator", csiCephConnection.Labels["app.kubernetes.io/created-by"])
+	assert.Equal(t, clusterNamespace, csiCephConnection.Labels[k8sutil.ClusterAttr])
+
+	// Labels are backfilled on an existing CephConnection.
+	csiCephConnection.Labels = nil
+	err = cl.Update(t.Context(), csiCephConnection)
+	assert.NoError(t, err)
+	err = CreateUpdateCephConnection(cl, c, cluster.Spec)
+	assert.NoError(t, err)
+	err = cl.Get(t.Context(), types.NamespacedName{Name: clusterNamespace, Namespace: operatorNamespace}, csiCephConnection)
+	assert.NoError(t, err)
+	assert.Equal(t, "rook-ceph-operator", csiCephConnection.Labels["app.kubernetes.io/managed-by"])
+	assert.Equal(t, "rook-ceph-operator", csiCephConnection.Labels["app.kubernetes.io/created-by"])
+	assert.Equal(t, clusterNamespace, csiCephConnection.Labels[k8sutil.ClusterAttr])
 
 	rbdMirror := &cephv1.CephRBDMirror{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-mirror",
-			Namespace: ns,
+			Namespace: clusterNamespace,
 		},
 		Spec: cephv1.RBDMirroringSpec{
 			Count: 1,
@@ -98,7 +115,7 @@ func TestCreateUpdateCephConnection(t *testing.T) {
 	assert.NoError(t, err)
 
 	// When RBDMirror is created
-	err = cl.Get(t.Context(), types.NamespacedName{Name: ns, Namespace: ns}, csiCephConnection)
+	err = cl.Get(t.Context(), types.NamespacedName{Name: clusterNamespace, Namespace: operatorNamespace}, csiCephConnection)
 	assert.NoError(t, err)
 	assert.Equal(t, 1, csiCephConnection.Spec.RbdMirrorDaemonCount)
 }
