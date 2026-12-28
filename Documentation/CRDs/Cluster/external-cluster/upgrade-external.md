@@ -14,7 +14,7 @@ Upgrading the cluster would be different for restricted caps and non-restricted 
 
 2. If the consumer cluster has restricted caps
 
-    Restricted users created using `--restricted-auth-permission` flag need to pass mandatory flags: '`--rbd-data-pool-name`(if it is a rbd user), `--k8s-cluster-name` and `--run-as-user`' flags while upgrading, in case of cephfs users if you have passed `--cephfs-filesystem-name` flag while creating CSI users then while upgrading it will be mandatory too. In this example the user would be `client.csi-rbd-node-rookstorage-replicapool` (following the pattern `csi-user-clusterName-poolName`)
+    Restricted users created using `--restricted-auth-permission` flag need to pass mandatory flags: '`--rbd-data-pool-name`(if it is a rbd user), `--k8s-cluster-name` and `--run-as-user`' flags while upgrading. For a CephFS user whose name ends in a filesystem name, `--cephfs-filesystem-name` is mandatory too, even if the user was created without it. In this example the user would be `client.csi-rbd-node-rookstorage-replicapool` (following the pattern `csi-user-clusterName-poolName`)
     If --cephx-key-rotate was set, it adds `.{x}` suffix to the user name, for example: `client.csi-rbd-node-rookstorage-replicapool.1`
 
     ```console
@@ -23,7 +23,7 @@ Upgrading the cluster would be different for restricted caps and non-restricted 
 
     !!! note
         1) An existing non-restricted user cannot be converted to a restricted user by upgrading.
-        2) The upgrade flag should only be used to append new permissions to users. It shouldn't be used for changing a CSI user already applied permissions. For example, be careful not to change pools(s) that a user has access to.
+        2) Restricted users are recognized by name. The upgrade resets a restricted user's osd cap to the pool or filesystem its flags give, and for a CephFS user created with a filesystem name it resets the mds and mon caps as well. It appends to the other caps. The flags must therefore match the ones the user was created with; otherwise the upgrade fails with an error naming the user the flags rebuild. The upgrade also fails, leaving the user's caps unchanged, if a reset would drop a grant that the flags do not rebuild and an earlier upgrade could not have appended, such as one added by hand for an erasure-coded metadata pool. A user whose name no set of flags rebuilds, such as one created with uppercase letters in its cluster name, must be updated with `ceph auth caps`, as must a user whose caps were extended by hand.
 
 ## Upgrade cluster to utilize a new feature (optional)
 

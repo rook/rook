@@ -219,6 +219,12 @@ runs:
         kubectl -n rook-ceph exec "$toolbox" -- python3 /etc/ceph/create-external-cluster-resources.py --upgrade --rbd-data-pool-name replicapool --k8s-cluster-name rookstorage  --run-as-user client.csi-rbd-node-rookstorage-replicapool
         # print upgraded client auth
         kubectl -n rook-ceph exec "$toolbox" -- ceph auth get client.csi-rbd-node-rookstorage-replicapool
+        # the upgrade must leave the user scoped to its pool
+        osd_caps=$(kubectl -n rook-ceph exec "$toolbox" -- ceph auth get client.csi-rbd-node-rookstorage-replicapool --format json | jq -r '.[0].caps.osd')
+        if [ "$osd_caps" != "profile rbd pool=replicapool" ]; then
+          echo "unexpected osd caps after the upgrade: $osd_caps"
+          exit 1
+        fi
 
     - name: validate-rgw-endpoint
       shell: bash --noprofile --norc -eo pipefail -x {0}
