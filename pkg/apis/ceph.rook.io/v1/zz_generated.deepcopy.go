@@ -1391,6 +1391,16 @@ func (in *CephFilesystemSubVolumeGroupSpec) DeepCopyInto(out *CephFilesystemSubV
 		x := (*in).DeepCopy()
 		*out = &x
 	}
+	if in.UID != nil {
+		in, out := &in.UID, &out.UID
+		*out = new(int32)
+		**out = **in
+	}
+	if in.GID != nil {
+		in, out := &in.GID, &out.GID
+		*out = new(int32)
+		**out = **in
+	}
 	return
 }
 
