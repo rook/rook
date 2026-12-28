@@ -2172,6 +2172,7 @@ type HealthCheckSpec struct {
 }
 
 // GatewaySpec represents the specification of Ceph Object Store Gateway
+// +kubebuilder:validation:XValidation:message="preStopDelaySeconds must be less than terminationGracePeriodSeconds, which defaults to 30",rule="!has(self.preStopDelaySeconds) || self.preStopDelaySeconds < (has(self.terminationGracePeriodSeconds) ? self.terminationGracePeriodSeconds : 30)"
 type GatewaySpec struct {
 	// The port the rgw service will be listening on (http)
 	// +optional
@@ -2234,6 +2235,19 @@ type GatewaySpec struct {
 	// PriorityClassName sets priority classes on the rgw pods
 	// +optional
 	PriorityClassName string `json:"priorityClassName,omitempty"`
+
+	// PreStopDelaySeconds is the time the rgw waits before shutting down when its pod is terminated,
+	// so that the pod can be removed from the service endpoints first. It must be less than
+	// terminationGracePeriodSeconds.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	PreStopDelaySeconds *int64 `json:"preStopDelaySeconds,omitempty"`
+
+	// TerminationGracePeriodSeconds is the termination grace period of the rgw pods. If not set,
+	// the Kubernetes default of 30 seconds applies.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	TerminationGracePeriodSeconds *int64 `json:"terminationGracePeriodSeconds,omitempty"`
 
 	// ExternalRgwEndpoints points to external RGW endpoint(s). Multiple endpoints can be given, but
 	// for stability of ObjectBucketClaims, we highly recommend that users give only a single
