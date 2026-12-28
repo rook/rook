@@ -292,6 +292,10 @@ func (c *clusterConfig) makeRGWPodSpec(rgwConfig *rgwConfig) (v1.PodTemplateSpec
 				c.createCaBundleUpdateInitContainer(rgwConfig))
 		}
 	}
+	if rgwConfig.Auth.Keystone != nil {
+		keystoneVol, _ := c.keystonePasswordVolumeAndMount()
+		podSpec.Volumes = append(podSpec.Volumes, keystoneVol)
+	}
 	kmsEnabled, err := c.CheckRGWKMS()
 	if err != nil {
 		return v1.PodTemplateSpec{}, err
@@ -535,6 +539,10 @@ func (c *clusterConfig) makeDaemonContainer(rgwConfig *rgwConfig) (v1.Container,
 			updatedBundleMount := v1.VolumeMount{Name: caBundleUpdatedVolumeName, MountPath: caBundleExtractedDir, ReadOnly: true}
 			container.VolumeMounts = append(container.VolumeMounts, updatedBundleMount)
 		}
+	}
+	if rgwConfig.Auth.Keystone != nil {
+		_, keystoneMount := c.keystonePasswordVolumeAndMount()
+		container.VolumeMounts = append(container.VolumeMounts, keystoneMount)
 	}
 	kmsEnabled, err := c.CheckRGWKMS()
 	if err != nil {

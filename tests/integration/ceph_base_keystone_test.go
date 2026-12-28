@@ -18,13 +18,17 @@ package integration
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/rook/rook/tests/framework/clients"
 	"github.com/rook/rook/tests/framework/installer"
 	"github.com/rook/rook/tests/framework/utils"
 	"github.com/sethvargo/go-password/password"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -705,7 +709,12 @@ func runSwiftE2ETest(t *testing.T, helper *clients.TestClient, k8sh *utils.K8sHe
 
 	testContainerName := "test-container"
 
+	storeStaleKeystonePassword(t, k8sh, namespace, storeName)
+
 	prepareE2ETest(t, helper, k8sh, installer, namespace, storeName, replicaSize, deleteStore, enableTLS, swiftAndKeystone, testContainerName)
+
+	// Before the Swift checks below, so that they authenticate with the password file.
+	checkKeystonePasswordFile(t, k8sh, namespace, storeName)
 
 	// test with user with read+write access (member-role)
 
@@ -939,6 +948,51 @@ func runSwiftE2ETest(t *testing.T, helper *clients.TestClient, k8sh *utils.K8sHe
 	})
 
 	cleanupE2ETest(t, k8sh, namespace, storeName, deleteStore, testContainerName)
+}
+
+// keystonePasswordRemovalTimeout bounds the wait for Rook to remove the keystone admin password it
+// finds in the gateways' section, which waits for the rollout of the new gateways and requeues the
+// reconcile every 10 seconds meanwhile.
+const keystonePasswordRemovalTimeout = 5 * time.Minute
+
+// keystoneGatewaySection returns the mon config section of the store's gateways.
+func keystoneGatewaySection(storeName string) string {
+	return "client.rgw." + strings.ReplaceAll(storeName, "-", ".") + ".a"
+}
+
+// storeStaleKeystonePassword stores a keystone admin password in the gateways' section of the mon
+// config store before the store exists, where Rook versions before the password file stored it.
+func storeStaleKeystonePassword(t *testing.T, k8sh *utils.K8sHelper, namespace, storeName string) {
+	t.Run("store a keystone admin password where earlier Rook versions stored it", func(t *testing.T) {
+		_, err := k8sh.ExecToolboxWithRetry(3, namespace, "ceph",
+			[]string{"config", "set", keystoneGatewaySection(storeName), "rgw_keystone_admin_password", installer.StaleKeystonePassword})
+		require.NoError(t, err)
+	})
+}
+
+// checkKeystonePasswordFile checks that Rook removed the keystone admin password from the gateways'
+// section of the mon config store and gave them the path of its password file there instead.
+func checkKeystonePasswordFile(t *testing.T, k8sh *utils.K8sHelper, namespace, storeName string) {
+	section := keystoneGatewaySection(storeName)
+	t.Run("the gateways read the keystone admin password from the password file", func(t *testing.T) {
+		var options map[string]string
+		err := utils.Eventually(t.Context(), t, keystonePasswordRemovalTimeout, "the removal of rgw_keystone_admin_password from "+section,
+			func(ctx context.Context) error {
+				dump, err := k8sh.ExecToolboxWithRetryContext(ctx, 1, namespace, "ceph", []string{"config", "dump", "--format", "json"})
+				if err != nil {
+					return err
+				}
+				if options, err = installer.UnmaskedMonConfig(dump, section); err != nil {
+					return err
+				}
+				if _, ok := options["rgw_keystone_admin_password"]; ok {
+					return errors.New("rgw_keystone_admin_password is still set")
+				}
+				return nil
+			})
+		assert.NoError(t, err, "no rgw_keystone_admin_password may remain in %s", section)
+		assert.Equal(t, "/etc/ceph/keystone/password", options["rgw_keystone_admin_password_path"])
+	})
 }
 
 func testInOpenStackClient(t *testing.T, sh *utils.K8sHelper, namespace string, projectname string, username string, expectNoError bool, command ...string) {
