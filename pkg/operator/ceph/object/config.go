@@ -228,25 +228,27 @@ func mapKeystoneSecretToConfig(cfg map[string]string, secret *v1.Secret) (map[st
 	cfg["rgw_keystone_admin_domain"] = data["OS_PROJECT_DOMAIN_NAME"]
 	cfg["rgw_keystone_admin_project"] = data["OS_PROJECT_NAME"]
 	cfg["rgw_keystone_admin_user"] = data["OS_USERNAME"]
-	cfg["rgw_keystone_admin_password"] = data["OS_PASSWORD"]
+	// setKeystonePasswordOption decides whether the mon config store gets OS_PASSWORD.
 
 	return cfg, nil
 }
 
-func (c *clusterConfig) setFlagsMonConfigStore(rgwConfig *rgwConfig) error {
+// setFlagsMonConfigStore stores the gateway's options in the mon config store. It returns the
+// options it generated, also when storing them fails, and nil when it could not generate them.
+func (c *clusterConfig) setFlagsMonConfigStore(rgwConfig *rgwConfig) (map[string]string, error) {
 	monStore := cephconfig.GetMonStore(c.context, c.clusterInfo)
 	who := generateCephXUser(rgwConfig.ResourceName)
 
 	configOptions, err := c.generateMonConfigOptions(rgwConfig)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	if err := monStore.SetAll(who, configOptions); err != nil {
-		return errors.Wrapf(err, "failed to set all RGW configs on %q", who)
+		return configOptions, errors.Wrapf(err, "failed to set all RGW configs on %q", who)
 	}
 
-	return nil
+	return configOptions, nil
 }
 
 func (c *clusterConfig) generateMonConfigOptions(rgwConfig *rgwConfig) (map[string]string, error) {
@@ -317,6 +319,9 @@ func (c *clusterConfig) generateMonConfigOptions(rgwConfig *rgwConfig) (map[stri
 		}
 		configOptions[flag] = string(secretVal)
 	}
+
+	// Last, because the store's own settings decide whether Rook stores the keystone admin password.
+	c.setKeystonePasswordOption(rgwConfig, configOptions)
 
 	return configOptions, nil
 }
