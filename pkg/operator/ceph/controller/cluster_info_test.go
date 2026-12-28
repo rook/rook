@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"os"
 	"testing"
+	"time"
 
 	cephv1 "github.com/rook/rook/pkg/apis/ceph.rook.io/v1"
 	"github.com/rook/rook/pkg/clusterd"
@@ -230,4 +231,124 @@ func TestCreateClusterSecretsAes256k(t *testing.T) {
 	assert.Equal(t, adminSecret, info.CephCred.Secret)
 	assert.NotEqual(t, "", info.FSID)
 	assert.NotNil(t, mapping)
+}
+
+func TestPopulateExternalClusterInfoMsgr2(t *testing.T) {
+	origRetry := externalConnectionRetry
+	externalConnectionRetry = 10 * time.Millisecond
+	defer func() {
+		externalConnectionRetry = origRetry
+	}()
+
+	tests := []struct {
+		name             string
+		endpoints        string
+		spec             cephv1.ClusterSpec
+		wantRequireMsgr2 bool
+		wantMountOptions string
+	}{
+		{
+			name:      "msgr2 monitor sets prefer-crc",
+			endpoints: "a=10.0.0.1:3300",
+			spec: cephv1.ClusterSpec{
+				External: cephv1.ExternalSpec{Enable: true},
+			},
+			wantRequireMsgr2: true,
+			wantMountOptions: "ms_mode=prefer-crc",
+		},
+		{
+			name:      "msgr1 monitor leaves mount options empty",
+			endpoints: "a=10.0.0.1:6789",
+			spec: cephv1.ClusterSpec{
+				External: cephv1.ExternalSpec{Enable: true},
+			},
+			wantRequireMsgr2: false,
+			wantMountOptions: "",
+		},
+		{
+			name:      "explicit kernel mount options are preserved",
+			endpoints: "a=10.0.0.1:3300",
+			spec: cephv1.ClusterSpec{
+				External: cephv1.ExternalSpec{Enable: true},
+				CSI: cephv1.CSIDriverSpec{
+					CephFS: cephv1.CSICephFSSpec{
+						KernelMountOptions: "ms_mode=crc",
+					},
+				},
+			},
+			wantRequireMsgr2: true,
+			wantMountOptions: "ms_mode=crc",
+		},
+		{
+			name:      "encryption enabled sets secure",
+			endpoints: "a=10.0.0.1:3300",
+			spec: cephv1.ClusterSpec{
+				External: cephv1.ExternalSpec{Enable: true},
+				Network: cephv1.NetworkSpec{
+					Connections: &cephv1.ConnectionsSpec{
+						Encryption: &cephv1.EncryptionSpec{
+							Enabled: true,
+						},
+					},
+				},
+			},
+			wantRequireMsgr2: true,
+			wantMountOptions: "ms_mode=secure",
+		},
+		{
+			name:      "internal cluster with msgr2 monitor is unchanged",
+			endpoints: "a=10.0.0.1:3300",
+			spec: cephv1.ClusterSpec{
+				External: cephv1.ExternalSpec{Enable: false},
+			},
+			wantRequireMsgr2: false,
+			wantMountOptions: "",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+
+			namespace := "ext-ns"
+			clientset := test.New(t, 1)
+			_, err := clientset.CoreV1().Secrets(namespace).Create(ctx, &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: AppName, Namespace: namespace},
+				Data: map[string][]byte{
+					fsidSecretNameKey: []byte("12345678-1234-1234-1234-1234567890ab"),
+					MonSecretNameKey:  []byte("mon-secret"),
+					CephUsernameKey:   []byte("client.healthchecker"),
+					CephUserSecretKey: []byte("AQDkLIBd9vLGJxAAnXsIKPrwvUXAmY+D1g0X1Q=="),
+				},
+			}, metav1.CreateOptions{})
+			require.NoError(t, err)
+
+			_, err = clientset.CoreV1().ConfigMaps(namespace).Create(ctx, &corev1.ConfigMap{
+				ObjectMeta: metav1.ObjectMeta{Name: EndpointConfigMapName, Namespace: namespace},
+				Data: map[string]string{
+					EndpointDataKey: tc.endpoints,
+				},
+			}, metav1.CreateOptions{})
+			require.NoError(t, err)
+
+			clusterdCtx := &clusterd.Context{Clientset: clientset}
+
+			popSpec := tc.spec.DeepCopy()
+			info, err := PopulateExternalClusterInfo(popSpec, clusterdCtx, ctx, namespace, nil)
+			require.NoError(t, err)
+			require.NotNil(t, info)
+			assert.Equal(t, tc.wantRequireMsgr2, popSpec.RequireMsgr2())
+			assert.Equal(t, tc.wantRequireMsgr2, info.NetworkSpec.Connections != nil && info.NetworkSpec.Connections.RequireMsgr2)
+			assert.Equal(t, tc.wantMountOptions, info.CSIDriverSpec.CephFS.KernelMountOptions)
+
+			loadSpec := tc.spec.DeepCopy()
+			loadInfo, _, _, err := LoadClusterInfo(clusterdCtx, ctx, namespace, loadSpec)
+			require.NoError(t, err)
+			require.NotNil(t, loadInfo)
+			assert.Equal(t, tc.wantRequireMsgr2, loadSpec.RequireMsgr2())
+			assert.Equal(t, tc.wantRequireMsgr2, loadInfo.NetworkSpec.Connections != nil && loadInfo.NetworkSpec.Connections.RequireMsgr2)
+			assert.Equal(t, tc.wantMountOptions, loadInfo.CSIDriverSpec.CephFS.KernelMountOptions)
+		})
+	}
 }
