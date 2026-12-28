@@ -149,11 +149,17 @@ func (c *Cluster) makeMdsDaemonContainer(mdsConfig *mdsConfig, fsName string) v1
 
 	args = append(args, controller.Msgr1BindingFlags(c.clusterInfo, c.clusterSpec)...)
 
+	daemonCommand := []string{"ceph-mds"}
+	if controller.ShouldRaiseNofileLimit(c.fs.ObjectMeta.Annotations) {
+		// Wrap ceph-mds to raise the nofile limit.
+		log.NamedInfo(controller.NsName(c.fs.Namespace, c.fs.Name), logger, "raising nofile soft limit to hard limit in the MDS daemon container")
+		// Must pass arg0 "$0" explicitly since it is left off of "${@}"
+		daemonCommand = []string{"bash", "-c", controller.RaiseNofileLimitScript + `ceph-mds "$0" "$@"`}
+	}
+
 	container := v1.Container{
-		Name: "mds",
-		Command: []string{
-			"ceph-mds",
-		},
+		Name:            "mds",
+		Command:         daemonCommand,
 		Args:            args,
 		Image:           c.clusterSpec.CephVersion.Image,
 		ImagePullPolicy: controller.GetContainerImagePullPolicy(c.clusterSpec.CephVersion.ImagePullPolicy),
