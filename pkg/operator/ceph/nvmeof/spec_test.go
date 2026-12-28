@@ -17,6 +17,7 @@ limitations under the License.
 package nvmeof
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -368,6 +369,11 @@ func TestDeploymentSpec(t *testing.T) {
 		r, configHash := newDeploymentSpecTest(t)
 
 		configMapName := "custom-configmap"
+		_, err := r.context.Clientset.CoreV1().ConfigMaps(nvmeof.Namespace).Create(context.TODO(), &v1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Name: configMapName, Namespace: nvmeof.Namespace},
+			Data:       map[string]string{configKey: "[gateway]\ngroup = group-a\n"},
+		}, metav1.CreateOptions{})
+		require.NoError(t, err)
 		d, err := r.makeDeployment(nvmeof, "0", configMapName, configHash)
 		assert.NoError(t, err)
 		assert.NotEmpty(t, d.Spec.Template.Annotations)
