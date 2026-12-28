@@ -26,6 +26,7 @@ data:
   ROOK_DELETE_UNUSED_CRUSH_RULES: {{ .Values.deleteUnusedCrushRules | quote }}
   ROOK_ENABLE_DISCOVERY_DAEMON: {{ .Values.enableDiscoveryDaemon | quote }}
   ROOK_CREATE_CSI_OPERATOR_RESOURCES: {{ .Values.csi.createCsiOperatorResources | quote }}
+  ROOK_ENABLE_NETWORK_POLICY: {{ .Values.enableNetworkPolicy | quote }}
   {{- with .Values.discoverDaemonUdev }}
   DISCOVER_DAEMON_UDEV_BLACKLIST: {{ . | quote }}
   {{- end }}

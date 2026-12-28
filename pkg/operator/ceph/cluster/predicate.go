@@ -187,6 +187,10 @@ func predicateForClusterConfigMapWatcher[T *corev1.ConfigMap](ctx context.Contex
 					log.NamespacedInfo(objNew.Namespace, logger, "ROOK_CREATE_CSI_OPERATOR_RESOURCES changed from %q to %q", objOld.Data["ROOK_CREATE_CSI_OPERATOR_RESOURCES"], objNew.Data["ROOK_CREATE_CSI_OPERATOR_RESOURCES"])
 					return true
 				}
+				if objOld.Data["ROOK_ENABLE_NETWORK_POLICY"] != objNew.Data["ROOK_ENABLE_NETWORK_POLICY"] {
+					log.NamespacedInfo(objNew.Namespace, logger, "ROOK_ENABLE_NETWORK_POLICY changed from %q to %q", objOld.Data["ROOK_ENABLE_NETWORK_POLICY"], objNew.Data["ROOK_ENABLE_NETWORK_POLICY"])
+					return true
+				}
 			}
 
 			if isFloatingMonConfigMap(ctx, client, objNew) {

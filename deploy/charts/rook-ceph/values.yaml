@@ -216,6 +216,11 @@ hostpathRequiresPrivileged: false
 # -- Whether to create all Rook pods to run on the host network, for example in environments where a CNI is not enabled
 enforceHostNetwork: false
 
+# -- Whether Rook reconciles NetworkPolicy resources for Ceph daemon pods.
+# When enabled, the operator creates and manages a NetworkPolicy for each Ceph daemon type
+# with owner references to the CephCluster CR.
+enableNetworkPolicy: false
+
 # -- Disable automatic orchestration when new devices are discovered.
 disableDeviceHotplug: false
 
