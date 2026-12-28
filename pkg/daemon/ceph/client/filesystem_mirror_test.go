@@ -26,6 +26,7 @@ import (
 	"github.com/coreos/pkg/capnslog"
 	"github.com/pkg/errors"
 	"github.com/rook/rook/pkg/clusterd"
+	"github.com/rook/rook/pkg/util/exec"
 	exectest "github.com/rook/rook/pkg/util/exec/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -102,6 +103,28 @@ func TestImportFilesystemMirrorPeer(t *testing.T) {
 
 	err := ImportFSMirrorBootstrapPeer(context, AdminTestClusterInfo("mycluster"), fs, token)
 	assert.NoError(t, err)
+}
+
+// TestImportFSMirrorBootstrapPeerReportsNoToken pins the vector the import really
+// runs to the words pkg/util/exec recognises it by: a change to either that left
+// them disagreeing would otherwise put the token back into the reported command.
+func TestImportFSMirrorBootstrapPeerReportsNoToken(t *testing.T) {
+	var reported string
+	executor := &exectest.MockExecutor{
+		MockExecuteCommandWithCombinedOutput: func(command string, args ...string) (string, error) {
+			// the process is given the real token
+			assert.Contains(t, args, examplePeerToken)
+			reported = exec.FormatCommand(command, args...)
+			return "", nil
+		},
+	}
+	context := &clusterd.Context{Executor: executor}
+
+	err := ImportFSMirrorBootstrapPeer(context, AdminTestClusterInfo("mycluster"), "myfs", examplePeerToken)
+	require.NoError(t, err)
+
+	assert.NotContains(t, reported, examplePeerToken)
+	assert.Contains(t, reported, "ceph fs snapshot mirror peer_bootstrap import myfs _REDACTED-44-bytes_ ")
 }
 
 func TestCreateFSMirrorBootstrapPeer(t *testing.T) {
