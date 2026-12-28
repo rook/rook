@@ -254,12 +254,23 @@ func RunAdminCommandNoMultisite(c *Context, expectJSON bool, args ...string) (st
 }
 
 func RunAdminCommandNoMultisiteWithTimeout(c *Context, expectJSON bool, timeout time.Duration, args ...string) (string, error) {
+	return runAdminCommandNoMultisite(c, expectJSON, timeout, AdminKeys{}, args)
+}
+
+// RunAdminCommandWithKeys runs radosgw-admin as RunAdminCommandNoMultisite does, giving it keys in
+// place of the AdminKeysArg in args.
+func RunAdminCommandWithKeys(c *Context, expectJSON bool, keys AdminKeys, args ...string) (string, error) {
+	return runAdminCommandNoMultisite(c, expectJSON, exec.CephCommandsTimeout, keys, args)
+}
+
+func runAdminCommandNoMultisite(c *Context, expectJSON bool, timeout time.Duration, keys AdminKeys, args []string) (string, error) {
 	var output, stderr string
 	var err error
 	nsName := controller.NsName(c.clusterInfo.Namespace, c.Name)
 
 	// If Multus is enabled we proxy all the command to the mgr sidecar
 	if c.clusterInfo.NetworkSpec.IsMultus() {
+		proxy := cmdProxyExecutorFor(c)
 		// check if remote command arguments contains file path:
 		srcFile, dstFile := "", ""
 		for i, arg := range args {
@@ -273,20 +284,36 @@ func RunAdminCommandNoMultisiteWithTimeout(c *Context, expectJSON bool, timeout 
 		if srcFile != "" {
 			// remote command contains file as argument
 			// copy file to remote container
-			err = c.Context.RemoteExecutor.CopyLocalFileToContainer(c.clusterInfo.Context, cephclient.ProxyAppLabel, cephclient.CommandProxyInitContainerName, c.clusterInfo.Namespace, srcFile, dstFile)
+			err = proxy.CopyLocalFileToContainer(c.clusterInfo.Context, cephclient.ProxyAppLabel, cephclient.CommandProxyInitContainerName, c.clusterInfo.Namespace, srcFile, dstFile)
 			if err != nil {
 				return "", err
 			}
 			defer func() {
 				// cleanup copied file in remote container
-				_, stdErr, cleanupErr := c.Context.RemoteExecutor.ExecCommandInContainerWithFullOutput(c.clusterInfo.Context, cephclient.ProxyAppLabel, cephclient.CommandProxyInitContainerName, c.clusterInfo.Namespace, []string{"rm", dstFile}...)
+				_, stdErr, cleanupErr := proxy.ExecCommandInContainerWithFullOutput(c.clusterInfo.Context, cephclient.ProxyAppLabel, cephclient.CommandProxyInitContainerName, c.clusterInfo.Namespace, []string{"rm", dstFile}...)
 				if cleanupErr != nil {
 					log.NamedError(nsName, logger, "failed to cleanup remote file %q: %s - %s", dstFile, cleanupErr, stdErr)
 				}
 			}()
 		}
-		output, stderr, err = c.Context.RemoteExecutor.ExecCommandInContainerWithFullOutputWithTimeout(c.clusterInfo.Context, cephclient.ProxyAppLabel, cephclient.CommandProxyInitContainerName, c.clusterInfo.Namespace, timeout, append([]string{"radosgw-admin"}, args...)...)
+		var command []string
+		var stdin string
+		command, stdin, err = keys.cmdProxyCommand(c, args)
+		if err != nil {
+			return "", fmt.Errorf("%w: %w", errAdminKeys, err)
+		}
+		if stdin == "" {
+			output, stderr, err = proxy.ExecCommandInContainerWithFullOutputWithTimeout(c.clusterInfo.Context, cephclient.ProxyAppLabel, cephclient.CommandProxyInitContainerName, c.clusterInfo.Namespace, timeout, command...)
+		} else {
+			output, stderr, err = proxy.ExecCommandInContainerWithStdinWithTimeout(c.clusterInfo.Context, cephclient.ProxyAppLabel, cephclient.CommandProxyInitContainerName, c.clusterInfo.Namespace, timeout, strings.NewReader(stdin), command...)
+		}
 	} else {
+		var removeKeyFiles func()
+		args, removeKeyFiles, err = keys.operatorArgs(c, args)
+		if err != nil {
+			return "", fmt.Errorf("%w: %w", errAdminKeys, err)
+		}
+		defer removeKeyFiles()
 		command, args := cephclient.FinalizeCephCommandArgs("radosgw-admin", c.clusterInfo, args, c.Context.ConfigDir)
 		output, err = c.Context.Executor.ExecuteCommandWithTimeout(timeout, command, args...)
 	}
@@ -307,10 +334,10 @@ func RunAdminCommandNoMultisiteWithTimeout(c *Context, expectJSON bool, timeout 
 
 // This function is for running radosgw-admin commands in scenarios where an object-store has been created and the Context has been updated with the appropriate realm, zone group, and zone.
 func runAdminCommand(c *Context, expectJSON bool, args ...string) (string, error) {
-	return runAdminCommandWithTimeout(c, expectJSON, exec.CephCommandsTimeout, args...)
+	return runAdminCommandWithTimeout(c, expectJSON, exec.CephCommandsTimeout, AdminKeys{}, args...)
 }
 
-func runAdminCommandWithTimeout(c *Context, expectJSON bool, timeout time.Duration, args ...string) (string, error) {
+func runAdminCommandWithTimeout(c *Context, expectJSON bool, timeout time.Duration, keys AdminKeys, args ...string) (string, error) {
 	// If the objectStoreName is not passed in the storage class
 	// This means we are pointing to an external cluster so these commands are not needed
 	// simply because the external cluster mode does not support that yet
@@ -329,18 +356,18 @@ func runAdminCommandWithTimeout(c *Context, expectJSON bool, timeout time.Durati
 
 	// work around FIFO file I/O issue when radosgw-admin is not compatible between version
 	// installed in Rook operator and RGW version in Ceph cluster (#7573)
-	result, err := RunAdminCommandNoMultisiteWithTimeout(c, expectJSON, timeout, args...)
-	if err != nil && isFifoFileIOError(err) {
+	result, err := runAdminCommandNoMultisite(c, expectJSON, timeout, keys, args)
+	if err != nil && !errors.Is(err, errAdminKeys) && isFifoFileIOError(err) {
 		log.NamedDebug(c.NsName(), logger, "retrying 'radosgw-admin' command with OMAP backend to work around FIFO file I/O issue. %v", result)
 
 		// We can either run 'ceph --version' to determine the Ceph version running in the operator
 		// and then pick a flag to use, or we can just try to use both flags and return the one that
 		// works. Same number of commands being run.
 		retryArgs := append(args, "--rgw-data-log-backing=omap") // v16.2.0- in the operator
-		retryResult, retryErr := RunAdminCommandNoMultisiteWithTimeout(c, expectJSON, timeout, retryArgs...)
+		retryResult, retryErr := runAdminCommandNoMultisite(c, expectJSON, timeout, keys, retryArgs)
 		if retryErr != nil && isInvalidFlagError(retryErr) {
 			retryArgs = append(args, "--rgw-default-data-log-backing=omap") // v16.2.1+ in the operator
-			retryResult, retryErr = RunAdminCommandNoMultisiteWithTimeout(c, expectJSON, timeout, retryArgs...)
+			retryResult, retryErr = runAdminCommandNoMultisite(c, expectJSON, timeout, keys, retryArgs)
 		}
 
 		return retryResult, retryErr

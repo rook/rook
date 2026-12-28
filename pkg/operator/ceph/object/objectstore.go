@@ -365,17 +365,27 @@ func GetRealmKeyArgsFromSecret(realmSecret *v1.Secret, realmName types.Namespace
 	return accessKeyArg, secretKeyArg, nil
 }
 
-func GetRealmKeyArgs(ctx context.Context, clusterdContext *clusterd.Context, realmName, namespace string) (string, string, error) {
+// GetRealmKeys returns the realm's keys, for RunAdminCommandWithKeys to give to radosgw-admin.
+func GetRealmKeys(ctx context.Context, clusterdContext *clusterd.Context, realmName, namespace string) (AdminKeys, error) {
 	nsName := types.NamespacedName{Namespace: namespace, Name: realmName}
 	realmNsName := types.NamespacedName{Namespace: namespace, Name: realmName}
 	log.NamedDebug(nsName, logger, "getting keys for realm %q", realmNsName.String())
 
 	secret, err := GetRealmKeySecret(ctx, clusterdContext, realmNsName)
 	if err != nil {
-		return "", "", err
+		return AdminKeys{}, err
 	}
 
-	return GetRealmKeyArgsFromSecret(secret, realmNsName)
+	accessKeyArg, secretKeyArg, err := GetRealmKeyArgsFromSecret(secret, realmNsName)
+	if err != nil {
+		return AdminKeys{}, err
+	}
+
+	// GetRealmKeyArgsFromSecret has found both keys
+	return AdminKeys{keys: []adminKey{
+		{inline: []string{accessKeyArg}, fileFlag: accessKeyFileFlag, value: string(secret.Data[AccessKeyName])},
+		{inline: []string{secretKeyArg}, fileFlag: secretKeyFileFlag, value: string(secret.Data[SecretKeyName])},
+	}}, nil
 }
 
 func getZoneEndpoints(objContext *Context, serviceEndpoint string) ([]string, bool, error) {
@@ -558,14 +568,14 @@ func createSystemUser(objContext *Context, namespace string) error {
 
 	if code, ok := exec.ExitStatus(err); ok && code == int(syscall.EINVAL) {
 		log.NamedDebug(objContext.NsName(), logger, "realm system user %q not found, running `radosgw-admin user create`", uid)
-		accessKeyArg, secretKeyArg, err := GetRealmKeyArgs(objContext.clusterInfo.Context, objContext.Context, objContext.Realm, namespace)
+		keys, err := GetRealmKeys(objContext.clusterInfo.Context, objContext.Context, objContext.Realm, namespace)
 		if err != nil {
 			return errors.Wrap(err, "failed to get keys for realm")
 		}
 		log.NamedDebug(objContext.NsName(), logger, "found keys to create realm system user %v", uid)
 		systemArg := "--system"
 		displayNameArg := fmt.Sprintf("--display-name=%s.user", objContext.Realm)
-		output, err = RunAdminCommandNoMultisite(objContext, false, "user", "create", realmArg, zoneGroupArg, zoneArg, uidArg, displayNameArg, accessKeyArg, secretKeyArg, systemArg)
+		output, err = RunAdminCommandWithKeys(objContext, false, keys, "user", "create", realmArg, zoneGroupArg, zoneArg, uidArg, displayNameArg, AdminKeysArg, systemArg)
 		if err != nil {
 			return errorOrIsNotFound(err, "failed to create realm system user %q for reason: %q", uid, output)
 		}

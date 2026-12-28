@@ -356,11 +356,11 @@ func (r *ReconcileObjectZone) createZoneIfNotExists(objContext *object.Context, 
 	}
 	log.NamedDebug(objContext.NsName(), logger, "ceph zone %q not found, running `radosgw-admin zone create`", zone.Name)
 
-	accessKeyArg, secretKeyArg, err := object.GetRealmKeyArgs(r.opManagerContext, r.context, objContext.Realm, zone.Namespace)
+	keys, err := object.GetRealmKeys(r.opManagerContext, r.context, objContext.Realm, zone.Namespace)
 	if err != nil {
 		return errors.Wrap(err, "failed to get keys for realm")
 	}
-	args := []string{"zone", "create", realmArg, zoneGroupArg, zoneArg, accessKeyArg, secretKeyArg}
+	args := []string{"zone", "create", realmArg, zoneGroupArg, zoneArg, object.AdminKeysArg}
 
 	if zoneIsMaster {
 		// master zone does not exist yet for zone group
@@ -371,7 +371,7 @@ func (r *ReconcileObjectZone) createZoneIfNotExists(objContext *object.Context, 
 		zoneEndpoints := strings.Join(zone.Spec.CustomEndpoints, ",")
 		args = append(args, fmt.Sprintf("--endpoints=%s", zoneEndpoints))
 	}
-	output, err = object.RunAdminCommandNoMultisite(objContext, false, args...)
+	output, err = object.RunAdminCommandWithKeys(objContext, false, keys, args...)
 	if err != nil {
 		return errors.Wrapf(err, "failed to create ceph zone %q for reason %q", zone.Name, output)
 	}

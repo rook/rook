@@ -1541,7 +1541,7 @@ func TestGetRealmKeyArgsFromSecret(t *testing.T) {
 	})
 }
 
-func TestGetRealmKeyArgs(t *testing.T) {
+func TestGetRealmKeys(t *testing.T) {
 	ns := "my-ns"
 	realmName := "my-realm"
 	ctx := t.Context()
@@ -1571,10 +1571,9 @@ func TestGetRealmKeyArgs(t *testing.T) {
 			Clientset: k8sfake.NewClientset(s),
 		}
 
-		access, secret, err := GetRealmKeyArgs(ctx, c, realmName, ns)
+		keys, err := GetRealmKeys(ctx, c, realmName, ns)
 		assert.NoError(t, err)
-		assert.Equal(t, "--access-key=my-access-key", access)
-		assert.Equal(t, "--secret-key=my-secret-key", secret)
+		assert.Equal(t, []string{"--access-key=my-access-key", "--secret-key=my-secret-key"}, keys.inlineArgs())
 	})
 
 	t.Run("secret doesn't exist", func(t *testing.T) {
@@ -1582,11 +1581,10 @@ func TestGetRealmKeyArgs(t *testing.T) {
 			Clientset: k8sfake.NewClientset(),
 		}
 
-		access, secret, err := GetRealmKeyArgs(ctx, c, realmName, ns)
+		keys, err := GetRealmKeys(ctx, c, realmName, ns)
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to get CephObjectRealm \"my-ns/my-realm\" keys secret")
-		assert.Equal(t, "", access)
-		assert.Equal(t, "", secret)
+		assert.Empty(t, keys.inlineArgs())
 	})
 
 	t.Run("secret exists but is missing data", func(t *testing.T) {
@@ -1597,11 +1595,10 @@ func TestGetRealmKeyArgs(t *testing.T) {
 			Clientset: k8sfake.NewClientset(s),
 		}
 
-		access, secret, err := GetRealmKeyArgs(ctx, c, realmName, ns)
+		keys, err := GetRealmKeys(ctx, c, realmName, ns)
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to decode CephObjectRealm \"my-ns/my-realm\"")
-		assert.Equal(t, "", access)
-		assert.Equal(t, "", secret)
+		assert.Empty(t, keys.inlineArgs())
 	})
 }
 

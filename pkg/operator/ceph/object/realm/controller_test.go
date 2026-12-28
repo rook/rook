@@ -198,6 +198,43 @@ func TestPullCephRealm(t *testing.T) {
 	assert.False(t, res.Requeue)
 }
 
+// TestPullCephRealmKeyArgs covers the call site: `realm pull` is given the realm's keys where it
+// always had them, here by a radosgw-admin that does not read key files.
+func TestPullCephRealmKeyArgs(t *testing.T) {
+	const (
+		accessKey = "FAKEREALMACCESSKEY01"
+		//nolint:gosec // a placeholder, not a credential
+		secretKey = "fakeRealmSecretKey000000000000000000000001"
+		endpoint  = "http://10.2.1.164:80"
+	)
+	r, objectRealm := getObjectRealmAndReconcileObjectRealm(t)
+	secret := &v1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: objectRealm.Name + "-keys", Namespace: objectRealm.Namespace},
+		Data:       map[string][]byte{"access-key": []byte(accessKey), "secret-key": []byte(secretKey)},
+	}
+	_, err := r.context.Clientset.CoreV1().Secrets(objectRealm.Namespace).Create(t.Context(), secret, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	var pullArgs []string
+	r.context.Executor = &exectest.MockExecutor{
+		MockExecuteCommandWithTimeout: func(_ time.Duration, _ string, args ...string) (string, error) {
+			if args[0] == "--help" {
+				return "usage: radosgw-admin <cmd> [options...]\n", nil
+			}
+			pullArgs = args
+			return "", nil
+		},
+	}
+
+	objectRealm.Spec.Pull.Endpoint = endpoint
+	_, err = r.pullCephRealm(objectRealm)
+	require.NoError(t, err)
+
+	want := []string{"realm", "pull", "--rgw-realm=" + objectRealm.Name, "--url=" + endpoint, "--access-key=" + accessKey, "--secret-key=" + secretKey}
+	_, want = cephclient.FinalizeCephCommandArgs("radosgw-admin", r.clusterInfo, want, r.context.ConfigDir)
+	assert.Equal(t, want, pullArgs)
+}
+
 func TestCreateRealmKeys(t *testing.T) {
 	r, objectRealm := getObjectRealmAndReconcileObjectRealm(t)
 

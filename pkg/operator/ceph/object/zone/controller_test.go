@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/coreos/pkg/capnslog"
+	"github.com/pkg/errors"
 	cephv1 "github.com/rook/rook/pkg/apis/ceph.rook.io/v1"
 	rookclient "github.com/rook/rook/pkg/client/clientset/versioned/fake"
 	"github.com/rook/rook/pkg/operator/ceph/object"
@@ -40,6 +41,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	k8sfake "k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -388,6 +390,56 @@ func TestCephObjectZoneController(t *testing.T) {
 	assert.NoError(t, err)
 	assert.True(t, createPoolsCalled)
 	assert.True(t, commitChangesCalled)
+}
+
+// TestCreateZoneKeyArgs covers the call site: `zone create` is given the realm's keys where it
+// always had them, here by a radosgw-admin that does not read key files.
+func TestCreateZoneKeyArgs(t *testing.T) {
+	const (
+		accessKey = "FAKEZONEACCESSKEY001"
+		//nolint:gosec // a placeholder, not a credential
+		secretKey = "fakeZoneSecretKey0000000000000000000000001"
+		namespace = "rook-ceph"
+		realm     = "realm-a"
+	)
+	secret := &v1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: realm + "-keys", Namespace: namespace},
+		Data:       map[string][]byte{"access-key": []byte(accessKey), "secret-key": []byte(secretKey)},
+	}
+
+	var createArgs []string
+	executor := &exectest.MockExecutor{
+		MockExecuteCommandWithTimeout: func(_ time.Duration, _ string, args ...string) (string, error) {
+			switch {
+			case args[0] == "--help":
+				return "usage: radosgw-admin <cmd> [options...]\n", nil
+			case args[0] == "zonegroup":
+				return zoneGroupGetJSON, nil
+			case args[1] == "get":
+				return "", errors.New("zone not found")
+			}
+			createArgs = args
+			return zoneCreateJSON, nil
+		},
+	}
+	r := &ReconcileObjectZone{
+		context:          &clusterd.Context{Executor: executor, Clientset: k8sfake.NewClientset(secret)},
+		clusterInfo:      cephclient.AdminTestClusterInfo(namespace),
+		opManagerContext: t.Context(),
+	}
+	zone := &cephv1.CephObjectZone{
+		ObjectMeta: metav1.ObjectMeta{Name: "zone-a", Namespace: namespace},
+		Spec:       cephv1.ObjectZoneSpec{ZoneGroup: "zonegroup-a"},
+	}
+	objContext := object.NewContext(r.context, r.clusterInfo, zone.Name)
+	objContext.Realm = realm
+
+	err := r.createZoneIfNotExists(objContext, zone)
+	require.NoError(t, err)
+
+	want := []string{"zone", "create", "--rgw-realm=" + realm, "--rgw-zonegroup=zonegroup-a", "--rgw-zone=zone-a", "--access-key=" + accessKey, "--secret-key=" + secretKey}
+	_, want = cephclient.FinalizeCephCommandArgs("radosgw-admin", r.clusterInfo, want, r.context.ConfigDir)
+	assert.Equal(t, want, createArgs)
 }
 
 // captureLogsAtLevel redirects the capnslog sink into a buffer at the given level for the

@@ -152,19 +152,24 @@ func CreateUser(c *Context, user ObjectUser, force bool) (*ObjectUser, int, erro
 		args = append(args, "--caps", rgwAdminOpsUserCaps)
 	}
 
+	var keys AdminKeys
 	if user.AccessKey != nil {
-		args = append(args, "--access-key", *user.AccessKey)
+		keys.keys = append(keys.keys, adminKey{inline: []string{"--access-key", *user.AccessKey}, fileFlag: accessKeyFileFlag, value: *user.AccessKey})
 	}
 
 	if user.SecretKey != nil {
-		args = append(args, "--secret", *user.SecretKey)
+		keys.keys = append(keys.keys, adminKey{inline: []string{"--secret", *user.SecretKey}, fileFlag: secretKeyFileFlag, value: *user.SecretKey})
+	}
+
+	if len(keys.keys) > 0 {
+		args = append(args, AdminKeysArg)
 	}
 
 	if force {
 		args = append(args, "--yes-i-really-mean-it")
 	}
 
-	result, err := runAdminCommandWithTimeout(c, true, timeout, args...)
+	result, err := runAdminCommandWithTimeout(c, true, timeout, keys, args...)
 	if err != nil {
 		if code, err := exec.ExtractExitCode(err); err == nil && code == int(syscall.EEXIST) {
 			return nil, ErrorCodeFileExists, errors.New("s3 user already exists")
