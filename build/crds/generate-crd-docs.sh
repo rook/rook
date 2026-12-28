@@ -13,8 +13,8 @@ run_gen() {
     echo "SKIP_GEN_CRD_DOCS is set, skipping CRD docs generation"
   else
     echo "rebuilding specification.md"
-    install_generator
-    ${GOBIN}/gen-crd-api-reference-docs \
+    install_generator || return
+    "${GOBIN}/gen-crd-api-reference-docs" \
       -config="${SCRIPT_ROOT}/build/crds/crd-docs-config.json" \
       -template-dir="${SCRIPT_ROOT}/Documentation/gen-crd-api-reference-docs/template" \
       -api-dir="github.com/rook/rook/pkg/apis/ceph.rook.io" \
