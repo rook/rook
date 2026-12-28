@@ -160,7 +160,7 @@ type ClusterSpec struct {
 	PriorityClassNames PriorityClassNamesSpec `json:"priorityClassNames,omitempty"`
 
 	// The path on the host where config and data can be persisted
-	// +kubebuilder:validation:Pattern=`^/(\S+)`
+	// +kubebuilder:validation:Pattern=`^/([a-zA-Z0-9._/-]+)$`
 	// +kubebuilder:validation:XValidation:message="DataDirHostPath is immutable",rule="self == oldSelf"
 	// +optional
 	DataDirHostPath string `json:"dataDirHostPath,omitempty"`

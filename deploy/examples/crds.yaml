@@ -1797,7 +1797,7 @@ spec:
                   type: object
                 dataDirHostPath:
                   description: The path on the host where config and data can be persisted
-                  pattern: ^/(\S+)
+                  pattern: ^/([a-zA-Z0-9._/-]+)$
                   type: string
                   x-kubernetes-validations:
                     - message: DataDirHostPath is immutable
