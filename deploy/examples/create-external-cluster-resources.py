@@ -1050,16 +1050,38 @@ class RadosJSON:
 
         return caps, entity
 
+    def get_default_healthchecker_user(self):
+        if not self._arg_parser.restricted_auth_permission:
+            return self.EXTERNAL_USER_NAME
+        k8s_cluster_name = self._arg_parser.k8s_cluster_name
+        if k8s_cluster_name == "":
+            raise ExecutionFailureException(
+                "k8s_cluster_name not found, please set the '--k8s-cluster-name' flag"
+            )
+        return f"{self.EXTERNAL_USER_NAME}-{k8s_cluster_name}"
+
+    def is_restricted_healthchecker(self, entity):
+        return self._arg_parser.restricted_auth_permission or entity.startswith(
+            f"{self.EXTERNAL_USER_NAME}-"
+        )
+
     def get_defaultUser_caps_and_entity(self, generation):
         entity = self.run_as_user
         caps = {
             "mon": "allow r, allow command quorum_status, allow command version",
             "mgr": "allow command config",
-            "osd": f"profile rbd-read-only, allow rwx pool={self._arg_parser.rgw_pool_prefix}.rgw.meta, allow r pool=.rgw.root, allow rw pool={self._arg_parser.rgw_pool_prefix}.rgw.control, allow rx pool={self._arg_parser.rgw_pool_prefix}.rgw.log, allow x pool={self._arg_parser.rgw_pool_prefix}.rgw.buckets.index",
-            "mds": "allow *",
         }
+        # The consumer cluster only reads the cluster status with this user. A restricted user
+        # gets no osd or mds caps, so it cannot read data of other consumers.
+        if not self.is_restricted_healthchecker(entity):
+            caps["osd"] = (
+                f"profile rbd-read-only, allow rwx pool={self._arg_parser.rgw_pool_prefix}.rgw.meta, allow r pool=.rgw.root, allow rw pool={self._arg_parser.rgw_pool_prefix}.rgw.control, allow rx pool={self._arg_parser.rgw_pool_prefix}.rgw.log, allow x pool={self._arg_parser.rgw_pool_prefix}.rgw.buckets.index"
+            )
+            caps["mds"] = "allow *"
 
-        if entity == self.EXTERNAL_USER_NAME:
+        if entity == self.EXTERNAL_USER_NAME or entity.startswith(
+            f"{self.EXTERNAL_USER_NAME}-"
+        ):
             if generation != 0:
                 entity = f"{entity}.{generation}"
 
@@ -1257,9 +1279,18 @@ class RadosJSON:
                 + key_type_out
             )
         # check if user already exist
-        user_key = self.check_user_exist(entity)
-        if user_key != "":
-            return user_key
+        cmd = {"prefix": "auth get", "entity": entity, "format": "json"}
+        ret_val, json_out, _ = self._common_cmd_json_gen(cmd)
+        if ret_val == 0 and len(json_out) != 0:
+            existing_caps = json_out[0].get("caps", {})
+            # 'auth get-or-create' compares only the caps it is given, so it would return a
+            # user that has more
+            if self.is_restricted_healthchecker(entity) and existing_caps != caps:
+                raise ExecutionFailureException(
+                    f"user {entity} already exists with caps {existing_caps}, "
+                    f"but it must have exactly {caps}; remove the user or set these caps"
+                )
+            return str(json_out[0]["key"])
 
         ret_val, json_out, err_msg = self._common_cmd_json_gen(cmd_json)
         # if there is an unsuccessful attempt,
@@ -2224,6 +2255,8 @@ class RadosJSON:
         self._arg_parser.k8s_cluster_name = (
             self._arg_parser.k8s_cluster_name.lower()
         )  # always convert cluster name to lowercase characters
+        if not self._arg_parser.run_as_user and not self._arg_parser.upgrade:
+            self.run_as_user = self.get_default_healthchecker_user()
         generation = 0
         current_generation = self.get_cephx_latest_key_generation()
         if self._arg_parser.cephx_key_rotate == "rotate":

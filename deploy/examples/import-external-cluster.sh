@@ -153,12 +153,15 @@ function importSecret() {
       --from-literal="$MON_SECRET_CEPH_USERNAME_KEYNAME"="$userID" \
       --from-literal="$MON_SECRET_CEPH_SECRET_KEYNAME"="$ROOK_EXTERNAL_USER_SECRET"
   else
-    echo "secret $MON_SECRET_NAME already exists"
+    echo "secret $MON_SECRET_NAME already exists, updating its user"
     $KUBECTL -n "$NAMESPACE" \
       patch \
       secret \
       "$MON_SECRET_NAME" \
-      -p "{\"stringData\":{\"$MON_SECRET_CEPH_USERNAME_KEYNAME\":\"$userID\"}}"
+      -p "$(jq -n \
+        --arg userKey "$MON_SECRET_CEPH_USERNAME_KEYNAME" --arg user "$userID" \
+        --arg secretKey "$MON_SECRET_CEPH_SECRET_KEYNAME" --arg secret "$ROOK_EXTERNAL_USER_SECRET" \
+        '{"stringData": {($userKey): $user, ($secretKey): $secret}}')"
   fi
 }
 
