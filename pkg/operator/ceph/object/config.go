@@ -28,6 +28,7 @@ import (
 	cephconfig "github.com/rook/rook/pkg/operator/ceph/config"
 	"github.com/rook/rook/pkg/operator/ceph/config/keyring"
 	"github.com/rook/rook/pkg/operator/ceph/controller"
+	cephver "github.com/rook/rook/pkg/operator/ceph/version"
 	"github.com/rook/rook/pkg/util/log"
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -62,7 +63,22 @@ caps osd = "allow rwx"
 	rgwVaultDirName                 = "/etc/vault/rgw/"
 )
 
-var rgwFrontendName = "beast"
+var (
+	rgwFrontendName = "beast"
+
+	sslReloadSquidMinVersion    = cephver.CephVersion{Major: 19, Minor: 2, Extra: 4}
+	sslReloadTentacleMinVersion = cephver.CephVersion{Major: 20, Minor: 2, Extra: 6}
+)
+
+// sslReloadSupported returns true if the running Ceph version supports the
+// ssl_reload beast frontend option.
+func (c *clusterConfig) sslReloadSupported() bool {
+	v := c.clusterInfo.CephVersion
+	if v.Major == sslReloadSquidMinVersion.Major {
+		return v.IsAtLeast(sslReloadSquidMinVersion)
+	}
+	return v.IsAtLeast(sslReloadTentacleMinVersion)
+}
 
 func (c *clusterConfig) portString() string {
 	var portString string
@@ -89,6 +105,16 @@ func (c *clusterConfig) portString() string {
 		if c.store.Spec.GetServiceServingCert() != "" || secretType == v1.SecretTypeTLS {
 			privateKey := path.Join(certDir, certKeyFileName)
 			portString = fmt.Sprintf("%s ssl_private_key=%s", portString, privateKey)
+		}
+		if c.store.Spec.Gateway.SSLReloadIntervalSeconds != nil {
+			if c.sslReloadSupported() {
+				portString = fmt.Sprintf("%s ssl_reload=%d", portString, *c.store.Spec.Gateway.SSLReloadIntervalSeconds)
+			} else {
+				nsName := controller.NsName(c.clusterInfo.Namespace, c.store.Name)
+				log.NamedWarning(nsName, logger,
+					"sslReloadIntervalSeconds requires Ceph Squid v19.2.4+ or Tentacle v20.2.6+, but cluster is running %s; ignoring ssl_reload setting",
+					c.clusterInfo.CephVersion.String())
+			}
 		}
 	}
 	return portString
