@@ -675,12 +675,25 @@ function wait_for_cleanup_pod() {
   # node is "kind-control-plane", not the runner host.
   local node
   node="$(kubectl get nodes -o name | head -1 | cut -d/ -f2)"
-  timeout 180 bash <<EOF
-until kubectl --namespace rook-ceph logs job/cluster-cleanup-job-${node}; do
-  echo "waiting for cleanup up pod to be present"
+
+  # `kubectl logs` can succeed while the pod's container has not started yet; the
+  # unconditional `--follow` below then fails immediately. Wait until the pod is
+  # actually Running (or has finished), and check the timeout status so a timed
+  # out wait does not fall through to `kubectl logs --follow`.
+  if ! timeout 180 bash <<EOF
+until phase="\$(kubectl --namespace rook-ceph get pods \
+  --selector job-name=cluster-cleanup-job-${node} \
+  --output jsonpath='{.items[0].status.phase}' 2>/dev/null)" \
+  && { [[ "\${phase}" == "Running" || "\${phase}" == "Succeeded" ]]; } \
+  && kubectl --namespace rook-ceph logs job/cluster-cleanup-job-${node} >/dev/null 2>&1; do
+  echo "waiting for cleanup pod to be present and running"
   sleep 1
 done
 EOF
+  then
+    echo "timed out waiting for cleanup pod for node ${node}" >&2
+    return 1
+  fi
   kubectl --namespace rook-ceph logs --follow job/cluster-cleanup-job-"${node}"
 }
 
