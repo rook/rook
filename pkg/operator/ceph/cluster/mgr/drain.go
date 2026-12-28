@@ -49,6 +49,13 @@ func (c *Cluster) reconcileMgrPDB() error {
 			Selector:       selector,
 			MaxUnavailable: &intstr.IntOrString{IntVal: maxUnavailable},
 		}
+		// Set the owner reference on existing PDBs as well, so a PDB created by an
+		// older Rook version is garbage collected with the CephCluster.
+		if c.clusterInfo.OwnerInfo != nil && metav1.GetControllerOf(pdb) == nil {
+			if err := c.clusterInfo.OwnerInfo.SetControllerReference(pdb); err != nil {
+				return errors.Wrapf(err, "failed to set owner reference on mgr pdb %q", pdb.Name)
+			}
+		}
 		return nil
 	}
 	op, err := controllerutil.CreateOrUpdate(c.clusterInfo.Context, c.context.Client, pdb, mutateFunc)

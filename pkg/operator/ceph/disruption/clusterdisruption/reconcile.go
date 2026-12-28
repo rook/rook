@@ -166,7 +166,7 @@ func (r *ReconcileClusterDisruption) reconcile(request reconcile.Request) (recon
 	}
 
 	// get the map that stores currently draining failure domain
-	pdbStateMap, err := r.initializePDBState(request)
+	pdbStateMap, err := r.initializePDBState(request, &cephCluster)
 	if err != nil {
 		return reconcile.Result{}, err
 	}

@@ -25,6 +25,7 @@ import (
 	cephclient "github.com/rook/rook/pkg/daemon/ceph/client"
 	"github.com/rook/rook/pkg/operator/test"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	policyv1 "k8s.io/api/policy/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -86,9 +87,16 @@ func TestReconcileMgrPDB(t *testing.T) {
 	// nolint:gosec // G115 no overflow expected in the test
 	assert.Equalf(t, testCases.expectedMaxUnAvailable, int32(existingPDBV1.Spec.MaxUnavailable.IntValue()), "[%s]: incorrect minAvailable count in pdb", testCases.name)
 
-	// reconcile mon PDB again to test update
+	require.NotNil(t, metav1.GetControllerOf(existingPDBV1), "mgr PDB has no controller owner reference")
+
+	// reconcile mgr PDB again to test update
 	err = c.reconcileMgrPDB()
 	assert.NoError(t, err)
+
+	// the update must not append a duplicate owner reference
+	err = c.context.Client.Get(t.Context(), types.NamespacedName{Name: mgrPDBName, Namespace: mockNamespace}, existingPDBV1)
+	require.NoError(t, err)
+	assert.Len(t, existingPDBV1.OwnerReferences, 1)
 }
 
 func TestDeleteMgrPDB(t *testing.T) {

@@ -160,6 +160,36 @@ func fakePDBConfigMap(drainingFailureDomain string) *corev1.ConfigMap {
 	}
 }
 
+func TestInitializePDBStateOwnerReference(t *testing.T) {
+	owner := cephCluster.DeepCopy()
+	owner.UID = types.UID("ceph-cluster-uid")
+	request := reconcile.Request{NamespacedName: types.NamespacedName{Namespace: namespace, Name: owner.Name}}
+
+	t.Run("sets the owner reference when creating the map", func(t *testing.T) {
+		r := getFakeReconciler(t)
+		r.context = &controllerconfig.Context{OpManagerContext: t.Context()}
+		stateMap, err := r.initializePDBState(request, owner)
+		require.NoError(t, err)
+
+		controllerRef := metav1.GetControllerOf(stateMap)
+		require.NotNil(t, controllerRef)
+		assert.Equal(t, "CephCluster", controllerRef.Kind)
+		assert.Equal(t, owner.Name, controllerRef.Name)
+		assert.Equal(t, owner.UID, controllerRef.UID)
+	})
+
+	t.Run("backfills the owner reference on an existing map", func(t *testing.T) {
+		r := getFakeReconciler(t, fakePDBConfigMap(""))
+		r.context = &controllerconfig.Context{OpManagerContext: t.Context()}
+		stateMap, err := r.initializePDBState(request, owner)
+		require.NoError(t, err)
+
+		controllerRef := metav1.GetControllerOf(stateMap)
+		require.NotNil(t, controllerRef)
+		assert.Equal(t, owner.UID, controllerRef.UID)
+	})
+}
+
 func getFakeReconciler(t *testing.T, obj ...runtime.Object) *ReconcileClusterDisruption {
 	scheme := scheme.Scheme
 	err := policyv1.AddToScheme(scheme)
