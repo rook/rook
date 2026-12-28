@@ -12,12 +12,17 @@ limitations under the License.
 """
 
 import unittest
+from unittest import mock
 
 # This package is available since python 3.x and this is the unit test so backward compatibility will not be an issue.
 import importlib
+import contextlib
+import io
 import sys
 import os
 import json
+import subprocess
+import tempfile
 
 file_path = os.path.dirname(__file__)
 sys.path.append(file_path)
@@ -63,6 +68,52 @@ class TestRadosJSON(unittest.TestCase):
             self.fail("Function should have thrown an Exception")
         except ext.ExecutionFailureException as err:
             print(f"Exception thrown successfully: {err}")
+
+    def test_shell_output_is_quoted(self):
+        values = {
+            "ARGS": "[Configurations]\nrbd-data-pool-name = abc\n",
+            "RBD_POOL_NAME": "pool$(touch subst)`touch backtick`",
+            "CEPHFS_FS_NAME": 'it\'s "quoted" $PATH \\ *',
+            "RGW_TLS_CERT": "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----",
+            "CEPHX_KEY_GENERATION": 1,
+            "CEPHFS_METADATA_POOL_NAME": "x\rtouch cr #\x1b[2K\u202e\u00e9'!$(touch esc)\x01a\\\r\n",
+            "CEPHFS_POOL_NAME": "lone\ud800surrogate",
+        }
+        self.rjObj.out_map = dict(values)
+        shell_out = self.rjObj.gen_shell_out(0)
+        self.assertTrue(all(c == "\n" or c.isprintable() for c in shell_out))
+        escaped = ext.bash_quote(values["CEPHFS_METADATA_POOL_NAME"])
+        self.assertTrue(escaped.startswith("$'") and escaped.endswith("'"))
+        self.assertNotRegex(escaped[2:-1], "['!]")
+        print_values = "".join(f'printf "%s\\0" "${k}"\n' for k in values)
+        with tempfile.TemporaryDirectory() as work_dir:
+            result = subprocess.run(
+                ["bash", "-c", shell_out + print_values],
+                stdin=subprocess.DEVNULL,
+                cwd=work_dir,
+                env={"PATH": os.environ["PATH"]},
+                capture_output=True,
+                check=True,
+            )
+            self.assertEqual(os.listdir(work_dir), [])
+        self.assertEqual(result.stderr, b"")
+        self.assertEqual(
+            result.stdout.decode("utf-8", errors="surrogatepass").split("\0")[:-1],
+            [str(v) for v in values.values()],
+        )
+
+    def test_args_raw_and_json_quoted(self):
+        rjObj = ext.RadosJSON(
+            ["--rbd-data-pool-name=abc", "--skip-monitoring-endpoint", "--format=json"]
+        )
+        rjObj.cluster = ext.DummyRados.Rados()
+        with mock.patch.object(ext.subprocess, "check_output", return_value=b""):
+            json_out = json.loads(rjObj.gen_json_out(0))
+        user_command = next(
+            i for i in json_out if i["name"] == "external-cluster-user-command"
+        )
+        self.assertEqual(rjObj.out_map["ARGS"], rjObj.getFinalUsedArgs())
+        self.assertEqual(user_command["data"]["args"], f'"{rjObj.getFinalUsedArgs()}"')
 
     def test_method_create_cephCSIKeyring_cephFSProvisioner(self):
         csiKeyring = self.rjObj.create_cephCSIKeyring_user(
@@ -155,6 +206,69 @@ class TestRadosJSON(unittest.TestCase):
             self.fail("An Exception was expected to be thrown")
         except ext.ExecutionFailureException as err:
             print(f"Successfully thrown error: {err}")
+
+    def test_multi_data_pool_warning(self):
+        cmd_key = self.rjObj.cluster.cmd_names["fs ls"]
+        cmd_json_out = json.loads(self.rjObj.cluster.cmd_output_map[cmd_key])
+        cmd_json_out[0]["data_pools"].insert(0, "$(touch subst)\n`touch tick`")
+        cmd_json_out[0]["data_pools"].append("it's\rtouch cr #\x1b[1A$(touch esc)")
+        self.rjObj.cluster.cmd_output_map[cmd_key] = json.dumps(cmd_json_out)
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            self.rjObj.get_cephfs_data_pool_details()
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertIn("Multiple data pools detected", stderr.getvalue())
+        for pool in cmd_json_out[0]["data_pools"]:
+            self.assertIn(ext.bash_quote(pool), stderr.getvalue())
+        self.assertTrue(all(c == "\n" or c.isprintable() for c in stderr.getvalue()))
+        with tempfile.TemporaryDirectory() as work_dir:
+            subprocess.run(
+                ["bash", "-c", stderr.getvalue()],
+                stdin=subprocess.DEVNULL,
+                cwd=work_dir,
+                env={"PATH": os.environ["PATH"]},
+                capture_output=True,
+            )
+            self.assertEqual(os.listdir(work_dir), [])
+
+    def test_error_message_ends_before_output(self):
+        self.rjObj._arg_parser.rgw_realm_name = "realm"
+        stderr = io.StringIO()
+        no_ceph_cli = mock.patch.object(
+            ext.subprocess, "check_output", return_value=b""
+        )
+        with no_ceph_cli, contextlib.redirect_stderr(stderr):
+            shell_out = self.rjObj.gen_shell_out(0)
+        self.assertIn(
+            "Please provide all the RGW multisite parameters", stderr.getvalue()
+        )
+        self.assertTrue(stderr.getvalue().endswith("\n"))
+        self.assertTrue(shell_out.startswith("export "))
+
+    def test_rgw_cluster_id_mismatch_message(self):
+        cluster_id = "x\rtouch cr #\x1b[2K'$(touch subst)"
+        stderr = io.StringIO()
+        patches = mock.patch.multiple(
+            self.rjObj,
+            cluster=mock.DEFAULT,
+            endpoint_dial=mock.Mock(return_value=("http://rgw", False, "")),
+            get_fsid=mock.Mock(return_value="fsid"),
+            get_rgw_fsid=mock.Mock(return_value=(cluster_id, "")),
+        )
+        with patches, contextlib.redirect_stderr(stderr):
+            self.assertEqual(self.rjObj.validate_rgw_endpoint(True), "-1")
+        self.assertIn(ext.bash_quote(cluster_id), stderr.getvalue())
+        self.assertTrue(stderr.getvalue().endswith("\n"))
+        self.assertTrue(all(c == "\n" or c.isprintable() for c in stderr.getvalue()))
+        with tempfile.TemporaryDirectory() as work_dir:
+            subprocess.run(
+                ["bash", "-c", stderr.getvalue()],
+                stdin=subprocess.DEVNULL,
+                cwd=work_dir,
+                env={"PATH": os.environ["PATH"]},
+                capture_output=True,
+            )
+            self.assertEqual(os.listdir(work_dir), [])
 
     def test_valid_rgw_endpoint(self):
         self.rjObj._invalid_endpoint("10.10.212.133:8000")

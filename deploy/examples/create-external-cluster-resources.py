@@ -20,6 +20,7 @@ import errno
 import hmac
 import json
 import re
+import shlex
 import subprocess
 import sys
 from base64 import encodebytes as encodestring
@@ -52,6 +53,27 @@ except ModuleNotFoundError as noModErr:
 
 class ExecutionFailureException(Exception):
     pass
+
+
+def bash_quote(value):
+    """Quotes value for bash so that neither the shell nor a terminal showing it acts on it."""
+    value = str(value)
+    if all(c == "\n" or c.isprintable() for c in value):
+        return shlex.quote(value)
+    escaped = []
+    for c in value:
+        if c == "\\":
+            escaped.append("\\\\")
+        elif (c == "\n" or c.isprintable()) and c not in "'!":
+            escaped.append(c)
+        else:
+            # ' and ! are escaped too: a shell without $'...' support, or older bash
+            # history expansion, would otherwise end the quoting at a '.
+            # One escape per UTF-8 byte keeps the value independent of the shell's locale.
+            escaped.extend(
+                f"\\x{b:02x}" for b in c.encode("utf-8", errors="surrogatepass")
+            )
+    return "$'" + "".join(escaped) + "'"
 
 
 ################################################
@@ -645,8 +667,9 @@ class RadosJSON:
             except Exception as err:
                 response_error = err
                 continue
-        sys.stderr.write(
-            f"unable to connect to endpoint: {endpoint_str}, failed error: {response_error}"
+        print(
+            f"unable to connect to endpoint: {endpoint_str}, failed error: {response_error}",
+            file=sys.stderr,
         )
         return (
             "",
@@ -750,8 +773,9 @@ class RadosJSON:
             elif len(q_leader_addrvec) > 1 and q_leader_addrvec[1]["type"] == "v1":
                 ip_addr = q_leader_addrvec[1]["addr"]
             else:
-                sys.stderr.write(
-                    "'v1' address type not present, and 'v1-port-enable' flag is provided"
+                print(
+                    "'v1' address type not present, and 'v1-port-enable' flag is provided",
+                    file=sys.stderr,
                 )
         else:
             if q_leader_addrvec[0]["type"] == "v2":
@@ -1225,10 +1249,13 @@ class RadosJSON:
             # if there are more than one 'data_pools' exist,
             # then warn the user that we are using the selected name
             if len(matching_json_out["data_pools"]) > 1:
+                # shell-quoted: printed above the output that gets pasted into a shell
+                pools = " ".join(bash_quote(x) for x in matching_json_out["data_pools"])
+                selected = bash_quote(self._arg_parser.cephfs_data_pool_name)
                 print(
-                    "WARNING: Multiple data pools detected: "
-                    f"{[str(x) for x in matching_json_out['data_pools']]}\n"
-                    f"Using the data-pool: '{self._arg_parser.cephfs_data_pool_name}'\n"
+                    f"WARNING: Multiple data pools detected: {pools}\n"
+                    f"Using the data-pool: {selected}\n",
+                    file=sys.stderr,
                 )
 
     def create_checkerKey(self, user, generation):
@@ -1328,14 +1355,14 @@ class RadosJSON:
                         f"failed to execute command {cmd}. Output: {execErr.output}. "
                         f"Code: {execErr.returncode}. Error: {execErr.stderr}"
                     )
-                    sys.stderr.write(err_msg)
+                    print(err_msg, file=sys.stderr)
                     return None, None, False, "-1"
             else:
                 err_msg = (
                     f"failed to execute command {cmd}. Output: {execErr.output}. "
                     f"Code: {execErr.returncode}. Error: {execErr.stderr}"
                 )
-                sys.stderr.write(err_msg)
+                print(err_msg, file=sys.stderr)
                 return None, None, False, "-1"
 
         # separately add info=read caps for rgw-endpoint ip validation
@@ -1370,7 +1397,7 @@ class RadosJSON:
                     f"failed to execute command {cmd}. Output: {execErr.output}. "
                     f"Code: {execErr.returncode}. Error: {execErr.stderr}"
                 )
-                sys.stderr.write(err_msg)
+                print(err_msg, file=sys.stderr)
                 return None, None, False, "-1"
 
         jsonoutput = json.loads(output)
@@ -1478,14 +1505,16 @@ class RadosJSON:
                 timeout=30,
             )
         except requests.exceptions.Timeout:
-            sys.stderr.write(
-                f"invalid endpoint:, not able to call admin-ops api{rgw_endpoint}"
+            print(
+                f"invalid endpoint:, not able to call admin-ops api{rgw_endpoint}",
+                file=sys.stderr,
             )
             return "", "-1"
         r1 = r.json()
         if r1 is None or r1.get("info") is None:
-            sys.stderr.write(
-                f"The provided rgw endpoint, '{self._arg_parser.rgw_endpoint}', is invalid with http status code: {r.status_code}"
+            print(
+                f"The provided rgw endpoint, '{self._arg_parser.rgw_endpoint}', is invalid with http status code: {r.status_code}",
+                file=sys.stderr,
             )
             return (
                 "",
@@ -1521,8 +1550,9 @@ class RadosJSON:
             if err == "-1":
                 return "-1"
             if fsid != rgw_fsid:
-                sys.stderr.write(
-                    f"The provided rgw Endpoint, '{self._arg_parser.rgw_endpoint}', is invalid. We are validating by calling the adminops api through rgw-endpoint and validating the cluster_id '{rgw_fsid}' is equal to the ceph cluster fsid '{fsid}'"
+                print(
+                    f"The provided rgw Endpoint, '{self._arg_parser.rgw_endpoint}', is invalid. We are validating by calling the adminops api through rgw-endpoint and validating the cluster_id {bash_quote(rgw_fsid)} is equal to the ceph cluster fsid '{fsid}'",
+                    file=sys.stderr,
                 )
                 return "-1"
 
@@ -1537,8 +1567,9 @@ class RadosJSON:
             ]
             for _rgw_pool_to_validate in rgw_pools_to_validate:
                 if not self.cluster.pool_exists(_rgw_pool_to_validate):
-                    sys.stderr.write(
-                        f"The provided pool, '{_rgw_pool_to_validate}', does not exist"
+                    print(
+                        f"The provided pool, '{_rgw_pool_to_validate}', does not exist",
+                        file=sys.stderr,
                     )
                     return "-1"
 
@@ -1560,7 +1591,7 @@ class RadosJSON:
                     f"failed to execute command {cmd}. Output: {execErr.output}. "
                     f"Code: {execErr.returncode}. Error: {execErr.stderr}"
                 )
-                sys.stderr.write(err_msg)
+                print(err_msg, file=sys.stderr)
                 return "-1"
         return ""
 
@@ -1686,8 +1717,7 @@ class RadosJSON:
         self.validate_rados_namespace()
         self._excluded_keys.add("K8S_CLUSTER_NAME")
         self.get_cephfs_data_pool_details()
-        # double string needed for upstream exports of flags
-        self.out_map["ARGS"] = f'"{self.getFinalUsedArgs()}"'
+        self.out_map["ARGS"] = self.getFinalUsedArgs()
         self.out_map["CEPHX_KEY_GENERATION"] = generation
         self.out_map["NAMESPACE"] = self._arg_parser.namespace
         self.out_map["K8S_CLUSTER_NAME"] = self._arg_parser.k8s_cluster_name
@@ -1834,14 +1864,14 @@ class RadosJSON:
                         self.out_map["RGW_ENDPOINT"] = self._arg_parser.rgw_endpoint
                 else:
                     err = "Please provide all the RGW multisite parameters or none of them"
-                    sys.stderr.write(err)
+                    print(err, file=sys.stderr)
 
     def gen_shell_out(self, generation):
         self._gen_output_map(generation)
         shOutIO = StringIO()
         for k, v in self.out_map.items():
             if v and k not in self._excluded_keys:
-                shOutIO.write(f"export {k}={v}{LINESEP}")
+                shOutIO.write(f"export {k}={bash_quote(v)}{LINESEP}")
         shOut = shOutIO.getvalue()
         shOutIO.close()
         return shOut
@@ -1855,7 +1885,8 @@ class RadosJSON:
                 "name": "external-cluster-user-command",
                 "kind": "ConfigMap",
                 "data": {
-                    "args": self.out_map["ARGS"],
+                    # the JSON output has always carried args in double quotes
+                    "args": f'"{self.out_map["ARGS"]}"',
                 },
             },
             {
