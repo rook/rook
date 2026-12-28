@@ -104,4 +104,5 @@ spec:
 !!! warning
     Anyone who can create or edit a CephObjectStoreUser can use `secretTemplate` to hand the user's credentials to any
     controller that acts on Secret labels or annotations, for example one that copies the Secret into another namespace.
-    Grant write access to CephObjectStoreUsers with this in mind, or restrict `secretTemplate` with an admission policy.
+    Creating, editing or deleting a CephObjectStoreUser is an administrative operation: grant it only to trusted administrators.
+    See [Admin Access](../../Getting-Started/Prerequisites/prerequisites.md#admin-access).

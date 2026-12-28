@@ -12,6 +12,20 @@ In external mode, Rook will provide the configuration for the CSI driver and oth
 
 * Consumer cluster: The K8s cluster that will be consuming the external provider cluster
 
+## Security boundary
+
+The provider cluster and every consumer cluster that connects to it are a single administrative domain. Rook does not provide a security boundary between them:
+
+* Administrators of the provider Ceph cluster control the storage of every consumer cluster and the Ceph configuration that its clients receive. Trust them as administrators of each consumer cluster.
+* Administrators of a consumer cluster hold Ceph keys for the provider cluster. Trust them as administrators of the provider cluster, and with the data of every other consumer cluster, with or without the `--restricted-auth-permission` flag.
+* A Rook operator that manages more than one Ceph cluster, external or its own, joins all of them in the same administrative domain.
+
+Rook does not limit the Ceph keys of external mode to the least that a consumer cluster needs. Anyone who obtains one of them, for example through a compromised pod or node of a consumer cluster, obtains whatever that key reaches in the provider cluster, which can include the data of other consumer clusters. Treat a compromise of any consumer cluster as a compromise of the provider cluster and of all of its consumer clusters.
+
+Connect a Kubernetes cluster to an external Ceph cluster only when the same administrators, or administrators who fully trust each other, operate the provider cluster and all of its consumer clusters. Where consumer clusters must be isolated from each other, give each one its own Ceph cluster.
+
+Applications that use the storage, for example through PersistentVolumeClaims, are not administrators of either cluster. See [Admin Access](../../../Getting-Started/Prerequisites/prerequisites.md#admin-access) for who is an administrator.
+
 ## Prerequisites
 
 Create the desired types of storage in the provider Ceph cluster:
