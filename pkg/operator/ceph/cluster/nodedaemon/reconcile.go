@@ -156,8 +156,9 @@ func (r *ReconcileNode) reconcile(request reconcile.Request) (reconcile.Result, 
 			log.NamespacedError(request.Namespace, logger, "more than one CephCluster found in the namespace %q, choosing the first one %q", namespace, cephCluster.GetName())
 		}
 
-		allDisabled := r.removeDisabledCrashCollectorDaemons(cephCluster.Spec, namespace) && r.removeDisabledCephExporterDaemons(cephCluster.Spec, namespace)
-		if allDisabled {
+		crashCollectorDisabled := r.removeDisabledCrashCollectorDaemons(cephCluster.Spec, namespace)
+		exporterDisabled := r.removeDisabledCephExporterDaemons(cephCluster.Spec, namespace)
+		if crashCollectorDisabled && exporterDisabled {
 			continue
 		}
 
