@@ -4358,6 +4358,15 @@ spec:
                                 - Disabled
                                 - KeyGeneration
                               type: string
+                            keyStrategy:
+                              description: |-
+                                KeyStrategy controls whether Rook manages the cluster-wide `rbd-mirror-peer` CephX user.
+                                 - `Manage` (default) - Rook creates and manages the key including key rotations.
+                                 - `Remove` - Rook ensures the key is removed. Recommended when the CephCluster is not mirrored via RBD mirroring.
+                              enum:
+                                - Manage
+                                - Remove
+                              type: string
                             keyType:
                               description: |-
                                 KeyType specifies the desired CephX key cipher type.

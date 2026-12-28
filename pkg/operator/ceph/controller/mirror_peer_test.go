@@ -20,15 +20,24 @@ package controller
 import (
 	"encoding/base64"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/pkg/errors"
 	cephv1 "github.com/rook/rook/pkg/apis/ceph.rook.io/v1"
 	"github.com/rook/rook/pkg/clusterd"
 	cephclient "github.com/rook/rook/pkg/daemon/ceph/client"
+	"github.com/rook/rook/pkg/operator/k8sutil"
 	exectest "github.com/rook/rook/pkg/util/exec/test"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	v1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	k8sfake "k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
 func TestValidatePeerToken(t *testing.T) {
@@ -103,4 +112,111 @@ func TestExpandBootstrapPeerToken(t *testing.T) {
 	newTokenDecoded, err := base64.StdEncoding.DecodeString(string(newToken))
 	assert.NoError(t, err)
 	assert.Contains(t, string(newTokenDecoded), "namespace")
+}
+
+func TestCreateBootstrapPeerSecretClusterKeyStrategy(t *testing.T) {
+	sch := scheme.Scheme
+	sch.AddKnownTypes(cephv1.SchemeGroupVersion, &cephv1.CephCluster{}, &cephv1.CephClusterList{}, &cephv1.CephBlockPool{}, &cephv1.CephBlockPoolList{})
+
+	// "testing" is the cluster name used by AdminTestClusterInfo
+	newCluster := func(strategy cephv1.RBDMirrorPeerKeyStrategy) *cephv1.CephCluster {
+		c := &cephv1.CephCluster{}
+		c.Name = "testing"
+		c.Namespace = "myns"
+		c.UID = "cluster-uid"
+		c.Spec.Security.CephX.RBDMirrorPeer.KeyStrategy = strategy
+		c.Status.Cephx.RBDMirrorPeer = cephv1.CephxStatus{KeyGeneration: 1, KeyCephVersion: "20.2.0-0"}
+		return c
+	}
+
+	// existing is a Secret that is already in the namespace before the reconcile
+	run := func(t *testing.T, strategy cephv1.RBDMirrorPeerKeyStrategy, existing func(t *testing.T, owner *cephv1.CephCluster) *v1.Secret, pools ...runtime.Object) (commands []string, secrets int, status cephv1.CephxStatus, reconcileErr error) {
+		cluster := newCluster(strategy)
+		executor := &exectest.MockExecutor{
+			MockExecuteCommandWithOutput: func(command string, args ...string) (string, error) {
+				cmd := command + " " + strings.Join(args, " ")
+				commands = append(commands, cmd)
+				if strings.Contains(cmd, "auth del") {
+					return "", nil
+				}
+				return "", errors.Errorf("unexpected command %s %v", command, args)
+			},
+		}
+		clientset := k8sfake.NewSimpleClientset()
+		if existing != nil {
+			_, err := clientset.CoreV1().Secrets("myns").Create(t.Context(), existing(t, cluster), metav1.CreateOptions{})
+			require.NoError(t, err)
+		}
+		c := &clusterd.Context{
+			Executor:  executor,
+			Clientset: clientset,
+			Client:    fake.NewClientBuilder().WithScheme(sch).WithStatusSubresource(cluster).WithRuntimeObjects(append(pools, cluster)...).Build(),
+		}
+		_, reconcileErr = CreateBootstrapPeerSecret(c, cephclient.AdminTestClusterInfo("myns"), cluster, k8sutil.NewOwnerInfo(cluster, sch))
+		list, err := clientset.CoreV1().Secrets("myns").List(t.Context(), metav1.ListOptions{})
+		require.NoError(t, err)
+		updated := &cephv1.CephCluster{}
+		require.NoError(t, c.Client.Get(t.Context(), client.ObjectKeyFromObject(cluster), updated))
+		return commands, len(list.Items), updated.Status.Cephx.RBDMirrorPeer, reconcileErr
+	}
+
+	ownedSecret := func(t *testing.T, owner *cephv1.CephCluster) *v1.Secret {
+		s := GenerateBootstrapPeerSecret(owner, []byte("token"))
+		require.NoError(t, k8sutil.NewOwnerInfo(owner, sch).SetControllerReference(s))
+		return s
+	}
+
+	pool := func(mirrored bool) *cephv1.CephBlockPool {
+		p := &cephv1.CephBlockPool{}
+		p.Name = "replicapool"
+		p.Namespace = "myns"
+		p.Spec.Mirroring.Enabled = mirrored
+		return p
+	}
+
+	t.Run("Remove deletes the key, the token secret and the status", func(t *testing.T) {
+		commands, secrets, status, err := run(t, cephv1.RBDMirrorPeerKeyStrategyRemove, ownedSecret, pool(false))
+		require.NoError(t, err)
+		require.Len(t, commands, 1)
+		assert.Contains(t, commands[0], "auth del client.rbd-mirror-peer")
+		assert.Equal(t, 0, secrets)
+		assert.Equal(t, cephv1.CephxStatus{}, status)
+	})
+
+	t.Run("Remove keeps the key while a pool is mirrored", func(t *testing.T) {
+		commands, secrets, status, err := run(t, cephv1.RBDMirrorPeerKeyStrategyRemove, ownedSecret, pool(true))
+		require.NoError(t, err)
+		assert.Empty(t, commands)
+		assert.Equal(t, 0, secrets)
+		assert.Equal(t, uint32(1), status.KeyGeneration)
+	})
+
+	t.Run("Remove deletes the token secret whoever owns it", func(t *testing.T) {
+		unowned := func(t *testing.T, owner *cephv1.CephCluster) *v1.Secret {
+			return GenerateBootstrapPeerSecret(owner, []byte("token"))
+		}
+		_, secrets, _, err := run(t, cephv1.RBDMirrorPeerKeyStrategyRemove, unowned)
+		require.NoError(t, err)
+		assert.Equal(t, 0, secrets)
+	})
+
+	t.Run("Remove with no token secret is not an error", func(t *testing.T) {
+		_, secrets, _, err := run(t, cephv1.RBDMirrorPeerKeyStrategyRemove, nil)
+		require.NoError(t, err)
+		assert.Equal(t, 0, secrets)
+	})
+
+	// the default and Manage must still reach Ceph to create the key
+	for name, strategy := range map[string]cephv1.RBDMirrorPeerKeyStrategy{
+		"unset":  "",
+		"Manage": cephv1.RBDMirrorPeerKeyStrategyManage,
+	} {
+		t.Run(name+" still creates the key", func(t *testing.T) {
+			commands, secrets, _, err := run(t, strategy, nil)
+			assert.Error(t, err)
+			require.NotEmpty(t, commands)
+			assert.NotContains(t, commands[0], "auth del")
+			assert.Equal(t, 0, secrets)
+		})
+	}
 }

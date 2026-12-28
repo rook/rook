@@ -518,3 +518,8 @@ func CreateRBDMirrorBootstrapPeerWithoutPool(context *clusterd.Context, clusterI
 	// Return the base64 encoded token
 	return []byte(base64.StdEncoding.EncodeToString(decodedTokenBackToJSON)), nil
 }
+
+// DeleteRBDMirrorPeerKey deletes the cluster-wide rbd-mirror-peer user, which is not an error if it does not exist
+func DeleteRBDMirrorPeerKey(context *clusterd.Context, clusterInfo *ClusterInfo) error {
+	return AuthDelete(context, clusterInfo, getQualifiedUser(rbdMirrorPeerKeyringID))
+}
