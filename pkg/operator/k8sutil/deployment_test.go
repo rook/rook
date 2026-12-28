@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	rookversion "github.com/rook/rook/pkg/version"
 	"github.com/stretchr/testify/assert"
 	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -481,5 +482,44 @@ func createDeploymentOrDie(clientset *fake.Clientset, d *appsv1.Deployment) {
 	_, err := clientset.AppsV1().Deployments(d.Namespace).Create(context.TODO(), d, metav1.CreateOptions{})
 	if err != nil {
 		panic(err)
+	}
+}
+
+func TestDeploymentRolledOutByThisRook(t *testing.T) {
+	origVersion := rookversion.Version
+	t.Cleanup(func() { rookversion.Version = origVersion })
+	rookversion.Version = "v1.22.0-alpha.0.449.ga3f080b7c+dirty"
+
+	rolledOut := func() *appsv1.Deployment {
+		d := &appsv1.Deployment{
+			ObjectMeta: metav1.ObjectMeta{Name: "d", Generation: 2},
+			Spec:       appsv1.DeploymentSpec{Replicas: new(int32(2))},
+			Status:     appsv1.DeploymentStatus{ObservedGeneration: 2, Replicas: 2, UpdatedReplicas: 2},
+		}
+		AddRookVersionLabelToDeployment(d)
+		return d
+	}
+	tests := []struct {
+		name   string
+		modify func(d *appsv1.Deployment)
+		want   bool
+	}{
+		{name: "rolled out by this version", modify: func(*appsv1.Deployment) {}, want: true},
+		{name: "replicas default to one", modify: func(d *appsv1.Deployment) {
+			d.Spec.Replicas = nil
+			d.Status.Replicas, d.Status.UpdatedReplicas = 1, 1
+		}, want: true},
+		{name: "written by another version", modify: func(d *appsv1.Deployment) { d.Labels[RookVersionLabelKey] = "v1.21.0" }},
+		{name: "without the version label", modify: func(d *appsv1.Deployment) { delete(d.Labels, RookVersionLabelKey) }},
+		{name: "update not yet observed", modify: func(d *appsv1.Deployment) { d.Generation = 3 }},
+		{name: "pods with the previous template remain", modify: func(d *appsv1.Deployment) { d.Status.UpdatedReplicas = 1 }},
+		{name: "a replaced pod is not yet created", modify: func(d *appsv1.Deployment) { d.Status.Replicas, d.Status.UpdatedReplicas = 1, 1 }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := rolledOut()
+			tt.modify(d)
+			assert.Equal(t, tt.want, DeploymentRolledOutByThisRook(d))
+		})
 	}
 }

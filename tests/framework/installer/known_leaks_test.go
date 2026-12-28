@@ -38,7 +38,6 @@ func TestKnownLeaksAreValid(t *testing.T) {
 func TestKnownLeaksMatchTheirEvidence(t *testing.T) {
 	const (
 		rgwLog      = "logs/object-ns_rook-ceph-rgw-sharedstore-a-79b6f44759-rzvqh_5c3e1f7a-2b4d-4e8f-9a1c-6d7e8f9a0b1c_rgw_0.log"
-		keystoneLog = "logs/keystoneauth-ns_rook-ceph-rgw-default-a-569dfc54f5-4pvqm_8a9b0c1d-3e4f-4a5b-8c6d-7e8f9a0b1c2d_rgw_0.log"
 		cleanupSpec = "specs/smoke-ns_cluster-cleanup-job-kind-control-plane-s547l_0f1e2d3c-4b5a-4968-8776-a5b4c3d2e1f0.txt"
 	)
 	tests := []struct {
@@ -63,20 +62,6 @@ func TestKnownLeaksMatchTheirEvidence(t *testing.T) {
 			want: "rgw-admin-ops-access-log",
 		},
 		{
-			name: "keystone password set from the mon config store",
-			what: "k8s-secret/keystoneauth-ns/usersecret:OS_PASSWORD",
-			file: keystoneLog,
-			line: `debug  -1845> 2026-11-21T16:04:08.899+0000 7f8ed96be980 10 set_mon_vals rgw_keystone_admin_password = VALUE`,
-			want: "rgw-keystone-password-config-log",
-		},
-		{
-			name: "keystone password cleared from the config",
-			what: "k8s-secret/keystoneauth-ns/keystone-user-passwords:rook-user",
-			file: keystoneLog,
-			line: `debug   -138> 2026-11-21T16:05:15.472+0000 7f8cc143e640 10 operator() rgw_keystone_admin_password cleared (was VALUE)`,
-			want: "rgw-keystone-password-config-log",
-		},
-		{
 			name: "object user keys in the RGW access log, by pattern",
 			what: "rook-s3-secret-key",
 			file: rgwLog,
@@ -88,13 +73,6 @@ func TestKnownLeaksMatchTheirEvidence(t *testing.T) {
 			what: "generic-api-key",
 			file: rgwLog,
 			line: `debug 2026-11-21T16:00:39.519+0000 7fe1131e2640  1 beast: 0x7fded03881d0: 10.244.0.6 - admin [21/Nov/2026:16:00:39.516 +0000] "PUT /admin/user?key&uid=user1&secret-key=VALUE&format=json HTTP/1.1" 200`,
-		},
-		{
-			name: "keystone password set from the mon config store, by pattern",
-			what: "generic-password",
-			file: keystoneLog,
-			line: `debug  -1845> 2026-11-21T16:04:08.899+0000 7f8ed96be980 10 set_mon_vals rgw_keystone_admin_password = VALUE`,
-			want: "rgw-keystone-password-config-log",
 		},
 		{
 			name: "keypairs in an operator log",

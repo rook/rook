@@ -26,12 +26,14 @@ import (
 	"github.com/pkg/errors"
 	"github.com/rook/rook/pkg/clusterd"
 	"github.com/rook/rook/pkg/util"
+	rookversion "github.com/rook/rook/pkg/version"
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/utils/ptr"
 )
 
 var (
@@ -444,6 +446,15 @@ func AddRookVersionLabelToObjectMeta(meta *metav1.ObjectMeta) {
 		meta.Labels = map[string]string{}
 	}
 	addRookVersionLabel(meta.Labels)
+}
+
+// DeploymentRolledOutByThisRook is false for a deployment that an earlier Rook version last wrote,
+// even when its rollout is complete: the version label is written together with the pod template.
+func DeploymentRolledOutByThisRook(d *appsv1.Deployment) bool {
+	return d.Labels[RookVersionLabelKey] == validateLabelValue(rookversion.Version) &&
+		d.Status.ObservedGeneration >= d.Generation &&
+		d.Status.UpdatedReplicas == d.Status.Replicas &&
+		d.Status.UpdatedReplicas >= ptr.Deref(d.Spec.Replicas, 1)
 }
 
 func AddLabelToDeployment(key, value string, d *appsv1.Deployment) {

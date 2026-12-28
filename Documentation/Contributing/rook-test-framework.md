@@ -199,7 +199,7 @@ that applies:
 
 A known leak's findings do not fail the test, but the report and `findings.txt` still list them under
 the entry's name and reason. The report also lists each entry that matched nothing in that test as
-unused. A suite that never exercises an entry's leak, such as one without RGW users or keystone,
+unused. A suite that never exercises an entry's leak, such as one without RGW users,
 lists it as unused on every run, so an entry is stale only once no suite uses it; remove it then.
 
 ## Assertions

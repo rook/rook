@@ -144,6 +144,13 @@ func (c *clusterConfig) startRGWPods(realmName, zoneGroupName, zoneName string, 
 			KeystoneSecret: keystoneSecret,
 		}
 
+		// Before anything else changes, so that a rejected password leaves the store as it was:
+		// generateKeyring may rotate the gateway's cephx key, which a failed reconcile would leave
+		// unused, to be rotated again on every retry. The deployment's pods mount this Secret.
+		if err := c.reconcileKeystonePasswordSecret(rgwConfig); err != nil {
+			return errors.Wrap(err, "failed to reconcile the keystone admin password")
+		}
+
 		// We set the owner reference of the Secret to the Object controller instead of the replicaset
 		// because we watch for that resource and reconcile if anything happens to it
 		secretResourceVersion, err := c.generateKeyring(rgwConfig)

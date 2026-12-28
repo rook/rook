@@ -17,6 +17,7 @@ Read the relevant section of the
 | ------------------ | ---- |
 | build, test, and lint, and what CI enforces | [Checks that gate a pull request](Documentation/Contributing/development-flow.md#checks-that-gate-a-pull-request) |
 | change anything under `pkg/apis` | [Generated Code and CRDs](Documentation/Contributing/development-flow.md#generated-code-and-crds) |
+| make a one-time change to existing clusters on upgrade | [One-time Upgrade Migrations](Documentation/Contributing/development-flow.md#one-time-upgrade-migrations) |
 | write a commit message | [Commit structure](Documentation/Contributing/development-flow.md#commit-structure) |
 | fill in the pull request checklist | [the pull request template](.github/PULL_REQUEST_TEMPLATE.md), which says what each item claims |
 | write tests | [Assertions](Documentation/Contributing/rook-test-framework.md#assertions) |

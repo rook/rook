@@ -364,6 +364,33 @@ pattern for such an API allows mutability but does not have a defined default. M
 map entry is removed, Rook stops managing what the entry represents. To revert the config, users
 need to reconfigure it explicitly. Since this behavior is not typical, it must be documented.
 
+## One-time Upgrade Migrations
+
+Some upgrades need a one-time change to existing resources, such as removing a setting that an
+earlier Rook version stored. Do not add such a change to a controller's reconcile, where it runs on
+every reconcile until someone removes it. Add a migration to the runner in
+`pkg/operator/ceph/migration` instead:
+
+1. In the feature package, define a `migration.Migration` with an `ID` and a `Run` function. Note in
+    a comment the Rook release that added it.
+2. Add it to `Migrations` in `pkg/operator/ceph/cr_manager.go`.
+3. Remove the migration, its file and its line, once upgrades from releases before it are no longer
+    supported.
+
+The runner starts with the operator. For each CephCluster it calls `Run` for each migration that is
+not recorded yet. `Run` returns whether the change is done:
+
+* `true, nil`: the runner records the migration in the cluster's `rook-ceph-migrations` ConfigMap and
+    never runs it again for that cluster, so later changes the user makes are kept.
+* `false, nil`: the change cannot be made yet, for example until pods run the new pod template. The
+    runner calls `Run` again every 45 seconds.
+* an error: the runner logs it and calls `Run` again every 45 seconds.
+
+`Run` must be idempotent and must change nothing for resources that need no change, such as new
+ones. To wait for pods that run the pod template of the running Rook version, use
+`migration.DeploymentsRolledOut`. Records of a newer Rook version are dropped, so migrations run
+again after a downgrade to a release that has the runner.
+
 ## Integration Tests
 
 Rook's upstream continuous integration (CI) tests will run integration tests against your changes
