@@ -22,6 +22,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -949,7 +950,9 @@ func TestGenerateMinimalCephConfInitContainer(t *testing.T) {
 }
 
 func TestRgwOpsLogSidecarRedactsQueryAuth(t *testing.T) {
-	c := RgwOpsLogSidecarContainer("ops-log.log", "rook-ceph", cephv1.ClusterSpec{}, nil, v1.ResourceRequirements{})
+	c := RgwOpsLogSidecarContainer("ops-log.log", "rook-ceph", cephv1.ClusterSpec{}, nil, v1.ResourceRequirements{}, false)
+	assert.Equal(t, DefaultContainerSecurityContext(), c.SecurityContext)
+	assert.Equal(t, CephSecurityContext(), RgwOpsLogSidecarContainer("ops-log.log", "rook-ceph", cephv1.ClusterSpec{}, nil, v1.ResourceRequirements{}, true).SecurityContext)
 	script := c.Command[len(c.Command)-1]
 	assert.Equal(t, "tail -n+1 -F /var/log/ceph/ops-log.log | sed -u -E '"+opsLogRedactSedExpr+"'", script)
 
@@ -1007,4 +1010,120 @@ func TestRgwOpsLogSidecarRedactsQueryAuth(t *testing.T) {
 			assert.Equal(t, tt.want+"\n", string(out))
 		})
 	}
+}
+
+func TestDaemonDataDirsInitContainer(t *testing.T) {
+	dpm := config.DataPathMap{ContainerDataDir: "/var/lib/ceph/mon/ceph-a"}
+	mounts := []v1.VolumeMount{{Name: "data", MountPath: "/var/lib/ceph/mon/ceph-a"}}
+	wantDirs := []string{config.VarLogCephDir, config.VarLibCephCrashDir, DaemonSocketDir, "/var/lib/ceph/mon/ceph-a"}
+
+	t.Run("default chowns as root", func(t *testing.T) {
+		c := DaemonDataDirsInitContainer(dpm, "ceph/ceph:v20", v1.PullIfNotPresent, mounts, v1.ResourceRequirements{}, "", false)
+		assert.Equal(t, "chown-container-data-dir", c.Name)
+		assert.Equal(t, []string{"chown"}, c.Command)
+		assert.Equal(t, append([]string{"--verbose", "--recursive", "ceph:ceph"}, wantDirs...), c.Args)
+		assert.Equal(t, int64(0), *c.SecurityContext.RunAsUser)
+	})
+
+	t.Run("run as ceph user only checks the directories", func(t *testing.T) {
+		c := DaemonDataDirsInitContainer(dpm, "ceph/ceph:v20", v1.PullIfNotPresent, mounts, v1.ResourceRequirements{}, "", true)
+		assert.Equal(t, "check-container-data-dir", c.Name)
+		assert.Equal(t, "/bin/bash", c.Command[0])
+		assert.NotContains(t, strings.Join(c.Command, " "), "chown")
+		assert.Equal(t, wantDirs, c.Args)
+		assert.Equal(t, mounts, c.VolumeMounts)
+		assert.Equal(t, CephUserID, *c.SecurityContext.RunAsUser)
+		assert.Equal(t, CephUserID, *c.SecurityContext.RunAsGroup)
+	})
+}
+
+func TestDaemonContainerSecurityContext(t *testing.T) {
+	assert.Equal(t, DefaultContainerSecurityContext(), DaemonContainerSecurityContext(false))
+	assert.Equal(t, CephSecurityContext(), DaemonContainerSecurityContext(true))
+}
+
+func TestCephDaemonsRunAsCephUser(t *testing.T) {
+	t.Setenv("ROOK_CEPH_DAEMONS_RUN_AS_CEPH_USER", "")
+	assert.False(t, CephDaemonsRunAsCephUser())
+	t.Setenv("ROOK_CEPH_DAEMONS_RUN_AS_CEPH_USER", "true")
+	assert.True(t, CephDaemonsRunAsCephUser())
+}
+
+func TestUnprivilegedPortSysctls(t *testing.T) {
+	assert.Equal(t, []v1.Sysctl{{Name: "net.ipv4.ip_unprivileged_port_start", Value: "80"}}, UnprivilegedPortSysctls(443, 80))
+	assert.Equal(t, []v1.Sysctl{{Name: "net.ipv4.ip_unprivileged_port_start", Value: "443"}}, UnprivilegedPortSysctls(0, 443))
+	assert.Nil(t, UnprivilegedPortSysctls(8080, 0))
+	assert.Nil(t, UnprivilegedPortSysctls(1024))
+	assert.Nil(t, UnprivilegedPortSysctls())
+}
+
+func TestDaemonLogCollectorContainer(t *testing.T) {
+	c := cephv1.ClusterSpec{LogCollector: cephv1.LogCollectorSpec{Enabled: true, Periodicity: "1d"}}
+
+	t.Run("as root by default", func(t *testing.T) {
+		got := DaemonLogCollectorContainer(false, "ceph-mon.a", "rook-ceph", c, nil)
+		assert.Equal(t, LogCollectorContainer("ceph-mon.a", "rook-ceph", c, nil), got)
+		assert.Equal(t, DefaultContainerSecurityContext(), got.SecurityContext)
+	})
+
+	t.Run("as the ceph user", func(t *testing.T) {
+		got := DaemonLogCollectorContainer(true, "ceph-mon.a", "rook-ceph", c, nil)
+		assert.Equal(t, CephSecurityContext(), got.SecurityContext)
+		assert.Equal(t, fmt.Sprintf(cronLogRotateAsCephUser, "ceph-mon.a", "daily", "0", "7", ""), got.Command[5])
+		root := LogCollectorContainer("ceph-mon.a", "rook-ceph", c, nil)
+		root.SecurityContext = got.SecurityContext
+		root.Command[5] = got.Command[5]
+		assert.Equal(t, root, got)
+	})
+}
+
+// TestLogCollectorScriptAsCephUser runs the logrotate part of the log collector script as a
+// non-root user, which cannot write the logrotate config and state of the image.
+func TestLogCollectorScriptAsCephUser(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("must run as a non-root user")
+	}
+	if _, err := exec.LookPath("logrotate"); err != nil {
+		t.Skip("logrotate is not installed")
+	}
+	tmp := t.TempDir()
+	logDir := filepath.Join(tmp, "log")
+	require.NoError(t, os.Mkdir(logDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(logDir, "ceph-mon.a.log"), make([]byte, 2<<20), 0o600))
+	conf := filepath.Join(tmp, "logrotate.d-ceph")
+	require.NoError(t, os.WriteFile(conf, []byte(logDir+`/*.log {
+    rotate 7
+    daily
+    compress
+    sharedscripts
+    postrotate
+        true
+    endscript
+    missingok
+    notifempty
+    su root ceph
+}
+`), 0o600))
+	u, err := user.Current()
+	require.NoError(t, err)
+	g, err := user.LookupGroupId(u.Gid)
+	require.NoError(t, err)
+
+	script := fmt.Sprintf(cronLogRotateAsCephUser, "ceph-mon.a", "daily", "1M", "7", "")
+	// stop before the loop that rotates the logs every 15 minutes, rotate once instead
+	script = script[:strings.Index(script, "while true")] + `logrotate --verbose "$LOG_ROTATE_CEPH_FILE"`
+	script = strings.NewReplacer(
+		"/etc/logrotate.d/ceph", conf,
+		"/tmp/", tmp+"/",
+		"ceph ceph", u.Username+" "+g.Name,
+	).Replace(script)
+
+	out, err := exec.Command("bash", "-e", "-c", script).CombinedOutput()
+	require.NoError(t, err, string(out))
+	assert.FileExists(t, filepath.Join(logDir, "ceph-mon.a.log.1.gz"))
+	assert.FileExists(t, filepath.Join(tmp, "logrotate.status"))
+	conf2, err := os.ReadFile(filepath.Join(tmp, "logrotate-ceph"))
+	require.NoError(t, err)
+	assert.Contains(t, string(conf2), "su "+u.Username+" "+g.Name)
+	assert.Contains(t, string(conf2), "maxsize 1M")
 }

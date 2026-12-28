@@ -66,6 +66,113 @@ There is an environment variable that needs to be set in the operator spec that 
   value: "true"
 ```
 
+Optionally, the Ceph mon, mgr, rgw, exporter and crash collector daemons can run as the `ceph` user
+(uid/gid 167). `operator-openshift.yaml` enables this:
+
+* `ROOK_CEPH_DAEMONS_RUN_AS_CEPH_USER`: When `true`, every container of these pods runs as the `ceph`
+    user instead of as root, including the log collector, the rgw ops log sidecar, the mgr command
+    proxy and the rgw init containers for a CA bundle and vault tokens. Rook does not add the root init
+    container that changes the ownership of the daemon data directories on every start. Instead, a
+    non-root init container checks that the directories are writable. OSD pods are not affected and
+    still need the privileged security context constraints.
+    * If rgw binds a port below 1024, the rgw pods set the `net.ipv4.ip_unprivileged_port_start`
+        sysctl. Off the host network rgw binds port 8080 for HTTP, so this is only needed for a
+        `securePort` below 1024. The sysctl cannot be set on the host network, so an rgw on the host
+        network that binds a port below 1024 keeps running as root.
+    * When `ROOK_CEPH_MON_RUN_AS_ROOT` is `true`, it takes precedence and the mon pods keep running as
+        root.
+
+```yaml
+- name: ROOK_CEPH_DAEMONS_RUN_AS_CEPH_USER
+  value: "true"
+```
+
+While `ROOK_HOSTPATH_REQUIRES_PRIVILEGED` is `true`, these pods are still privileged. To run them
+unprivileged, set it to `false` and prepare `dataDirHostPath` on every node first. The kubelet creates
+missing hostPath directories as root with the SELinux type `container_var_lib_t`, which an
+unprivileged container cannot write, and with mode `0755`. This includes directories created later,
+for example for a new mon after a failover. One way is a `MachineConfig` with a script that labels
+only the directories these daemons use `container_file_t` and gives the `ceph` user write access to
+them: the mon data directories `mon-*/data`, the log and crash directories of the cluster namespace,
+and the `exporter` socket directory. A path unit runs the script as soon as an entry in
+`dataDirHostPath` changes, and a timer runs it every minute for directories that were created later
+or removed. The script only changes what is not right yet, so it does not trigger the path unit again.
+Set `d` to `dataDirHostPath` and `ns` to the namespace of the `CephCluster`:
+
+```sh
+#!/bin/sh
+d=/var/lib/rook
+ns=rook-ceph
+mkdir -p "$d/exporter" "$d/$ns/log" "$d/$ns/crash"
+for p in "$d/exporter" "$d/$ns/log" "$d/$ns/crash" "$d"/mon-*/data; do
+  [ -d "$p" ] || continue
+  stat -c %C "$p" | grep -q :container_file_t: || chcon -R -t container_file_t "$p"
+  find "$p" -xdev -type d ! -user 167 | while read -r q; do
+    a=$(getfacl -cpn "$q")
+    echo "$a" | grep -qx mask::rwx && echo "$a" | grep -qx default:user:167:rwx ||
+      setfacl -m u:167:rwx,g:167:rwx,m::rwx,d:u:167:rwx,d:g:167:rwx,d:m::rwx "$q"
+  done
+done
+```
+
+The script leaves the OSD directories and the rest of `dataDirHostPath` unchanged. The trade-off is
+that `container_file_t` without categories lets any container that can mount these directories read
+and write them, which includes the mon data with the mon keyring. Only let the Rook service accounts
+use hostPath volumes, for example with the security context constraints, so that no other pod can
+mount them.
+
+```yaml
+apiVersion: machineconfiguration.openshift.io/v1
+kind: MachineConfig
+metadata:
+  name: 99-worker-rook-hostdirs
+  labels:
+    machineconfiguration.openshift.io/role: worker # repeat for every pool that runs Ceph daemons
+spec:
+  config:
+    ignition:
+      version: 3.4.0
+    storage:
+      files:
+        - path: /usr/local/bin/rook-hostdirs
+          mode: 0755
+          contents:
+            source: data:,<the script above, URL-encoded>
+    systemd:
+      units:
+        - name: rook-hostdirs.service
+          enabled: true
+          contents: |
+            [Unit]
+            Description=Let the ceph user write the Rook hostPath directories
+            Before=kubelet.service crio.service
+            [Service]
+            Type=oneshot
+            ExecStart=/usr/local/bin/rook-hostdirs
+            [Install]
+            WantedBy=multi-user.target
+        - name: rook-hostdirs.path
+          enabled: true
+          contents: |
+            [Path]
+            PathChanged=/var/lib/rook
+            Unit=rook-hostdirs.service
+            [Install]
+            WantedBy=paths.target
+        - name: rook-hostdirs.timer
+          enabled: true
+          contents: |
+            [Timer]
+            OnBootSec=1min
+            OnUnitInactiveSec=1min
+            Unit=rook-hostdirs.service
+            [Install]
+            WantedBy=timers.target
+```
+
+Applying a `MachineConfig` reboots the nodes of the pool one at a time. In an existing cluster, apply
+it and wait for the pool to finish updating before changing `ROOK_HOSTPATH_REQUIRES_PRIVILEGED`.
+
 Now create the security context constraints and the operator:
 
 ```console

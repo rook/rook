@@ -79,7 +79,12 @@ cp --recursive --verbose $VAULT_TOKEN_OLD_PATH/sses3/..data/. $VAULT_TOKEN_NEW_P
 chmod --recursive --verbose 400 $VAULT_TOKEN_NEW_PATH/sses3/*
 chmod --verbose 700 $VAULT_TOKEN_NEW_PATH/sses3
 fi
-chmod --verbose 700 $VAULT_TOKEN_NEW_PATH
+`
+
+	// setupVaultDirOwner restricts the vault dir to the ceph user. It must run as root: as
+	// the ceph user, the files the script copies are already owned by ceph, and the dir that the
+	// pod mounts is owned by root.
+	setupVaultDirOwner = `chmod --verbose 700 $VAULT_TOKEN_NEW_PATH
 chown --recursive --verbose ceph:ceph $VAULT_TOKEN_NEW_PATH
 `
 )
@@ -212,6 +217,10 @@ func (c *clusterConfig) makeRGWPodSpec(rgwConfig *rgwConfig) (v1.PodTemplateSpec
 	}
 
 	hostNetwork := c.store.Spec.IsHostNetwork(c.clusterSpec)
+	var sysctls []v1.Sysctl
+	if c.runAsCephUser() && !hostNetwork {
+		sysctls = controller.UnprivilegedPortSysctls(c.rgwBindPorts()...)
+	}
 	podSpec := v1.PodSpec{
 		InitContainers: []v1.Container{
 			c.makeChownInitContainer(rgwConfig),
@@ -222,9 +231,11 @@ func (c *clusterConfig) makeRGWPodSpec(rgwConfig *rgwConfig) (v1.PodTemplateSpec
 			controller.DaemonVolumes(c.DataPathMap, rgwConfig.ResourceName, c.clusterSpec.DataDirHostPath),
 			c.mimeTypesVolume(),
 		),
-		HostNetwork:        hostNetwork,
-		PriorityClassName:  c.store.Spec.Gateway.PriorityClassName,
-		SecurityContext:    &v1.PodSecurityContext{},
+		HostNetwork:       hostNetwork,
+		PriorityClassName: c.store.Spec.Gateway.PriorityClassName,
+		SecurityContext: &v1.PodSecurityContext{
+			Sysctls: sysctls,
+		},
 		ServiceAccountName: serviceAccountName,
 	}
 
@@ -233,7 +244,7 @@ func (c *clusterConfig) makeRGWPodSpec(rgwConfig *rgwConfig) (v1.PodTemplateSpec
 		podSpec.Containers = append(podSpec.Containers,
 			*controller.RgwOpsLogSidecarContainer(opsLogFilename,
 				c.clusterInfo.Namespace, *c.clusterSpec, podNameEnvVars,
-				opsLogSidecar.Resources))
+				opsLogSidecar.Resources, c.runAsCephUser()))
 	}
 
 	// If the log collector is enabled we add the side-car container
@@ -241,7 +252,7 @@ func (c *clusterConfig) makeRGWPodSpec(rgwConfig *rgwConfig) (v1.PodTemplateSpec
 		shareProcessNamespace := true
 		podSpec.ShareProcessNamespace = &shareProcessNamespace
 		podSpec.Containers = append(podSpec.Containers,
-			*controller.LogCollectorContainer(getDaemonName(rgwConfig),
+			*controller.DaemonLogCollectorContainer(c.runAsCephUser(), getDaemonName(rgwConfig),
 				c.clusterInfo.Namespace, *c.clusterSpec, podNameEnvVars, opsLogAbsFilename))
 	}
 
@@ -370,18 +381,23 @@ func (c *clusterConfig) createCaBundleUpdateInitContainer(rgwConfig *rgwConfig) 
 	updatedCaBundleDir := "/tmp/new-ca-bundle/"
 	updatedBundleMount := v1.VolumeMount{Name: caBundleUpdatedVolumeName, MountPath: updatedCaBundleDir, ReadOnly: false}
 	volumeMounts = append(volumeMounts, updatedBundleMount)
+	// copy all content of caBundleExtractedDir to avoid mounting the directory itself
+	script := fmt.Sprintf("/usr/bin/update-ca-trust extract; cp -rf %s/* %s", caBundleExtractedDir, updatedCaBundleDir)
+	securityContext := controller.RootContainerSecurityContext()
+	if c.runAsCephUser() {
+		// the ceph user cannot write caBundleExtractedDir, so extract into the new dir directly
+		script = fmt.Sprintf("/usr/bin/update-ca-trust extract --output %s", updatedCaBundleDir)
+		securityContext = controller.CephSecurityContext()
+	}
 	return v1.Container{
-		Name:    "update-ca-bundle-initcontainer",
-		Command: []string{"/bin/bash", "-c"},
-		// copy all content of caBundleExtractedDir to avoid mounting the directory itself
-		Args: []string{
-			fmt.Sprintf("/usr/bin/update-ca-trust extract; cp -rf %s/* %s", caBundleExtractedDir, updatedCaBundleDir),
-		},
+		Name:            "update-ca-bundle-initcontainer",
+		Command:         []string{"/bin/bash", "-c"},
+		Args:            []string{script},
 		Image:           c.clusterSpec.CephVersion.Image,
 		ImagePullPolicy: controller.GetContainerImagePullPolicy(c.clusterSpec.CephVersion.ImagePullPolicy),
 		VolumeMounts:    volumeMounts,
 		Resources:       c.store.Spec.Gateway.Resources,
-		SecurityContext: controller.RootContainerSecurityContext(),
+		SecurityContext: securityContext,
 	}
 }
 
@@ -405,12 +421,18 @@ func (c *clusterConfig) vaultTokenInitContainer(rgwConfig *rgwConfig, kmsEnabled
 		_, sses3VaultVolMount := kms.VaultVolumeAndMountWithCustomName(c.store.Spec.Security.ServerSideEncryptionS3.ConnectionDetails, "", sseS3)
 		vaultVolMounts = append(vaultVolMounts, sses3VaultVolMount)
 	}
+	script := setupVaultTokenFile + setupVaultDirOwner
+	securityContext := controller.RootContainerSecurityContext()
+	if c.runAsCephUser() {
+		script = setupVaultTokenFile
+		securityContext = controller.CephSecurityContext()
+	}
 	return v1.Container{
 		Name: "vault-initcontainer-token-file-setup",
 		Command: []string{
 			"/bin/bash",
 			"-c",
-			fmt.Sprintf(setupVaultTokenFile,
+			fmt.Sprintf(script,
 				kms.EtcVaultDir, rgwVaultDirName),
 		},
 		Image:           c.clusterSpec.CephVersion.Image,
@@ -419,19 +441,43 @@ func (c *clusterConfig) vaultTokenInitContainer(rgwConfig *rgwConfig, kmsEnabled
 			controller.DaemonVolumeMounts(c.DataPathMap, rgwConfig.ResourceName, c.clusterSpec.DataDirHostPath), vaultVolMounts...,
 		),
 		Resources:       c.store.Spec.Gateway.Resources,
-		SecurityContext: controller.RootContainerSecurityContext(),
+		SecurityContext: securityContext,
 	}
 }
 
+// rgwBindPorts returns the ports that the rgw daemon binds, see portString: the HTTP port only on
+// the host network, since off the host network rgw binds rgwPortInternalPort instead, and the
+// secure port if TLS is enabled.
+func (c *clusterConfig) rgwBindPorts() []int32 {
+	var ports []int32
+	if c.store.Spec.Gateway.Port != 0 && c.store.Spec.IsHostNetwork(c.clusterSpec) {
+		ports = append(ports, c.store.Spec.Gateway.Port)
+	}
+	if c.store.Spec.IsTLSEnabled() {
+		ports = append(ports, c.store.Spec.Gateway.SecurePort)
+	}
+	return ports
+}
+
+// runAsCephUser reports whether the rgw pod runs as the 'ceph' user. On the host network the
+// unprivileged port sysctl cannot be set, so a gateway that binds a port below 1024 there keeps
+// running as root.
+func (c *clusterConfig) runAsCephUser() bool {
+	if !controller.CephDaemonsRunAsCephUser() {
+		return false
+	}
+	return !c.store.Spec.IsHostNetwork(c.clusterSpec) || controller.UnprivilegedPortSysctls(c.rgwBindPorts()...) == nil
+}
+
 func (c *clusterConfig) makeChownInitContainer(rgwConfig *rgwConfig) v1.Container {
-	return controller.ChownCephDataDirsInitContainer(
+	return controller.DaemonDataDirsInitContainer(
 		*c.DataPathMap,
 		c.clusterSpec.CephVersion.Image,
 		controller.GetContainerImagePullPolicy(c.clusterSpec.CephVersion.ImagePullPolicy),
 		controller.DaemonVolumeMounts(c.DataPathMap, rgwConfig.ResourceName, c.clusterSpec.DataDirHostPath),
 		c.store.Spec.Gateway.Resources,
-		controller.RootContainerSecurityContext(),
 		"",
+		c.runAsCephUser(),
 	)
 }
 
@@ -491,7 +537,7 @@ func (c *clusterConfig) makeDaemonContainer(rgwConfig *rgwConfig) (v1.Container,
 		StartupProbe:    startupProbe,
 		LivenessProbe:   noLivenessProbe(),
 		ReadinessProbe:  readinessProbe,
-		SecurityContext: controller.DefaultContainerSecurityContext(),
+		SecurityContext: controller.DaemonContainerSecurityContext(c.runAsCephUser()),
 		WorkingDir:      cephconfig.VarLogCephDir,
 	}
 
