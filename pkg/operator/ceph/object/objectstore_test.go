@@ -16,8 +16,10 @@ limitations under the License.
 package object
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -33,6 +35,7 @@ import (
 	"github.com/rook/rook/pkg/util/exec"
 	exectest "github.com/rook/rook/pkg/util/exec/test"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -512,6 +515,176 @@ func TestConfigureStoreWithSharedPools(t *testing.T) {
 		assert.True(t, zoneGroupGetCalled)
 		assert.True(t, zoneGroupSetCalled)
 	})
+}
+
+func TestConfigureSharedPoolsForZoneReloadsGatewaysOnlyWhenDedupPoolIsReset(t *testing.T) {
+	sharedPools := cephv1.ObjectSharedPoolsSpec{MetadataPoolName: "test-meta", DataPoolName: "test-data"}
+
+	tests := []struct {
+		name string
+		// pools the zone's system and placement pools are on before the reconcile
+		zoneMetaPool, zoneDataPool string
+		dedupPool                  string
+		// the forced commit fails, and then so does the zone set that restores dedup_pool
+		failCommit, failRestore bool
+		wantDedupPool           string
+		wantZoneSet             bool
+		wantCommit              bool
+		wantErr                 string
+	}{
+		{
+			name:         "dedup_pool in the shared metadata pool is reset and the gateways reload",
+			zoneMetaPool: "test-meta", zoneDataPool: "test-data",
+			dedupPool:     "test-meta:store-a.dedup",
+			wantDedupPool: "store-a.rgw.dedup",
+			wantZoneSet:   true,
+			wantCommit:    true,
+		},
+		{
+			name:         "failed reload restores dedup_pool so the next reconcile retries",
+			zoneMetaPool: "test-meta", zoneDataPool: "test-data",
+			dedupPool:     "test-meta:store-a.dedup",
+			failCommit:    true,
+			wantDedupPool: "store-a.rgw.dedup",
+			wantZoneSet:   true,
+			wantCommit:    true,
+			wantErr:       "restored it so the next reconcile retries; do not run dedup on zone store-a until a reconcile succeeds",
+		},
+		{
+			name:         "failed reload and failed restore: the gateways must be restarted",
+			zoneMetaPool: "test-meta", zoneDataPool: "test-data",
+			dedupPool:     "test-meta:store-a.dedup",
+			failCommit:    true,
+			failRestore:   true,
+			wantDedupPool: "store-a.rgw.dedup",
+			wantZoneSet:   true,
+			wantCommit:    true,
+			wantErr:       "restart the gateways before running dedup",
+		},
+		{
+			name:         "dedup_pool already on its own pool: nothing to reload",
+			zoneMetaPool: "test-meta", zoneDataPool: "test-data",
+			dedupPool:     "store-a.rgw.dedup",
+			wantDedupPool: "store-a.rgw.dedup",
+			wantZoneSet:   false,
+			wantCommit:    false,
+		},
+		{
+			name:         "dedup_pool overridden to a pool of its own: nothing to reload",
+			zoneMetaPool: "test-meta", zoneDataPool: "test-data",
+			dedupPool:     "my-dedup",
+			wantDedupPool: "my-dedup",
+			wantZoneSet:   false,
+			wantCommit:    false,
+		},
+		{
+			name:         "zone change that leaves dedup_pool alone does not force a reload",
+			zoneMetaPool: "old-meta", zoneDataPool: "old-data",
+			dedupPool:     "store-a.rgw.dedup",
+			wantDedupPool: "store-a.rgw.dedup",
+			wantZoneSet:   true,
+			wantCommit:    false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			zone := map[string]any{}
+			require.NoError(t, json.Unmarshal([]byte(fmt.Sprintf(objectZoneSharedPoolsJsonTempl, tt.zoneMetaPool, tt.zoneDataPool)), &zone))
+			zone[zoneDedupPoolField] = tt.dedupPool
+			zoneJSON, err := json.Marshal(zone)
+			require.NoError(t, err)
+
+			var calls []string
+			var setZones []map[string]any
+			readInfile := func(args []string) string {
+				for _, arg := range args {
+					if file, ok := strings.CutPrefix(arg, "--infile="); ok {
+						inBytes, err := os.ReadFile(file)
+						require.NoError(t, err)
+						return string(inBytes)
+					}
+				}
+				require.Fail(t, "no --infile argument", "%v", args)
+				return ""
+			}
+			executor := &exectest.MockExecutor{
+				MockExecuteCommandWithOutput: func(command string, args ...string) (string, error) {
+					if args[0] == "osd" && args[1] == "lspools" {
+						return `[{"poolnum":14,"poolname":"test-meta"},{"poolnum":15,"poolname":"test-data"}]`, nil
+					}
+					return "", errors.Errorf("unexpected ceph command %q", args)
+				},
+				MockExecuteCommandWithTimeout: func(timeout time.Duration, command string, args ...string) (string, error) {
+					switch {
+					case args[0] == "zone" && args[1] == "get":
+						return string(zoneJSON), nil
+					case args[0] == "zone" && args[1] == "set":
+						calls = append(calls, "zone set")
+						in := readInfile(args)
+						var setZone map[string]any
+						require.NoError(t, json.Unmarshal([]byte(in), &setZone))
+						setZones = append(setZones, setZone)
+						if tt.failRestore && len(setZones) > 1 {
+							return "", &kexec.CodeExitError{Err: errors.New("fake zone set failure"), Code: int(syscall.EPERM)}
+						}
+						return in, nil
+					case args[0] == "zonegroup" && args[1] == "get":
+						return objectZonegroupJson, nil
+					case args[0] == "zonegroup" && args[1] == "set":
+						calls = append(calls, "zonegroup set")
+						return readInfile(args), nil
+					case args[0] == "period" && args[1] == "update" && args[2] == "--commit":
+						calls = append(calls, "period commit")
+						if tt.failCommit {
+							// a commit on a stale period epoch fails with EINVAL
+							return "", &kexec.CodeExitError{Err: errors.New("fake period commit failure"), Code: int(syscall.EINVAL)}
+						}
+						return "", nil
+					}
+					return "", errors.Errorf("unexpected ceph command %q", args)
+				},
+			}
+			objContext := &Context{
+				Context:     &clusterd.Context{Executor: executor},
+				Name:        "store-a",
+				Realm:       "store-a",
+				ZoneGroup:   "store-a",
+				Zone:        "store-a",
+				clusterInfo: client.AdminTestClusterInfo("mycluster"),
+			}
+
+			err = ConfigureSharedPoolsForZone(objContext, sharedPools)
+
+			assert.Equal(t, tt.wantZoneSet, slices.Contains(calls, "zone set"))
+			if tt.wantZoneSet {
+				require.NotEmpty(t, setZones)
+				assert.Equal(t, tt.wantDedupPool, setZones[0][zoneDedupPoolField])
+			}
+			if !tt.wantCommit {
+				require.NoError(t, err)
+				assert.NotContains(t, calls, "period commit")
+				return
+			}
+			// exactly one commit, after everything it reloads was written
+			commits := slices.DeleteFunc(slices.Clone(calls), func(c string) bool { return c != "period commit" })
+			assert.Len(t, commits, 1)
+			commitAt := slices.Index(calls, "period commit")
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				assert.Equal(t, len(calls)-1, commitAt)
+				return
+			}
+
+			require.ErrorContains(t, err, tt.wantErr)
+			assert.ErrorContains(t, err, "fake period commit failure")
+			if tt.failRestore {
+				assert.ErrorContains(t, err, "fake zone set failure")
+			}
+			// the failed commit is followed by a zone set that writes the original dedup_pool back
+			require.Equal(t, []string{"zone set"}, calls[commitAt+1:])
+			assert.Equal(t, tt.dedupPool, setZones[len(setZones)-1][zoneDedupPoolField])
+		})
+	}
 }
 
 func TestDeleteStore(t *testing.T) {

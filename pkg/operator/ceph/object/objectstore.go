@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"iter"
 	"os"
 	"reflect"
 	"sort"
@@ -96,9 +97,14 @@ var (
 		"group_pool":          ".meta.group",         // introduced in Ceph v19
 		"restore_pool":        ".log.restore",        // introduced in Ceph v20
 		"bucket_logging_pool": ".log.bucket-logging", // introduced in Ceph v20
-		"dedup_pool":          ".dedup",              // introduced in Ceph v20
 	}
 )
+
+// zoneDedupPoolField is the zone pool field RGW dedup (introduced in Ceph v20) works in. It is
+// deliberately absent from zonePoolNSSuffix and stays on a pool of its own: a dedup run ends by
+// deleting the whole RADOS pool the field names, ignoring its namespace
+// (https://tracker.ceph.com/issues/84034), so pointing it into a shared pool deletes that pool.
+const zoneDedupPoolField = "dedup_pool"
 
 type idType struct {
 	ID string `json:"id"`
@@ -888,7 +894,32 @@ func ConfigureSharedPoolsForZone(objContext *Context, sharedPools cephv1.ObjectS
 		}
 	}
 
+	// A running gateway keeps the zone in memory, and its dedup thread deletes the dedup_pool it
+	// read there. Pool fields are not part of the period, so no period change follows the reset and
+	// CommitConfigChanges would commit nothing; a forced commit is what makes the gateways reload.
+	prevDedupPool, _ := zoneConfig[zoneDedupPoolField].(string)
+	if newDedupPool, _ := zoneUpdated[zoneDedupPoolField].(string); newDedupPool != prevDedupPool {
+		log.NamedInfo(objContext.NsName(), logger, "committing the RGW configuration period so the gateways of zone %q reload its dedup_pool", objContext.Zone)
+		if err := commitPeriod(objContext); err != nil {
+			return restoreDedupPool(objContext, zoneUpdated, prevDedupPool, err)
+		}
+	}
+
 	return nil
+}
+
+// restoreDedupPool writes the zone's dedup_pool back to prevDedupPool after the commit meant to
+// reload the gateways failed, and returns commitErr. The gateways still hold prevDedupPool, and
+// with the reset already stored the next reconcile would find nothing to change and never commit;
+// restored, it repeats the reset and the commit.
+func restoreDedupPool(objContext *Context, zone map[string]any, prevDedupPool string, commitErr error) error {
+	zone[zoneDedupPoolField] = prevDedupPool
+	if _, err := updateZoneJSON(objContext, zone); err != nil {
+		return fmt.Errorf("unable to reload the gateways of zone %s after resetting its dedup_pool, or to restore it so the next reconcile retries; restart the gateways before running dedup: %w; restoring: %w",
+			objContext.Zone, commitErr, err)
+	}
+	return fmt.Errorf("unable to reload the gateways of zone %s after resetting its dedup_pool; restored it so the next reconcile retries; do not run dedup on zone %s until a reconcile succeeds: %w",
+		objContext.Zone, objContext.Zone, commitErr)
 }
 
 // listPoolNames returns the names of all pools in the cluster.
@@ -905,35 +936,36 @@ func listPoolNames(objContext *Context) (sets.Set[string], error) {
 }
 
 func sharedPoolsExist(existingPools sets.Set[string], sharedPools cephv1.ObjectSharedPoolsSpec) error {
-	// sharedPools.MetadataPoolName, DataPoolName, and sharedPools.PoolPlacements.DataNonECPoolName are optional.
-	// ignore optional pools with empty name:
-	missing := func(pool string) bool { return pool != "" && !existingPools.Has(pool) }
-
-	if missing(sharedPools.MetadataPoolName) {
-		return fmt.Errorf("sharedPool do not exist: %s", sharedPools.MetadataPoolName)
+	for pool, where := range sharedPoolNames(sharedPools) {
+		if !existingPools.Has(pool) {
+			return fmt.Errorf("sharedPool does not exist: pool %s%s", pool, where)
+		}
 	}
-	if missing(sharedPools.DataPoolName) {
-		return fmt.Errorf("sharedPool do not exist: %s", sharedPools.DataPoolName)
-	}
+	return nil
+}
 
-	for _, pp := range sharedPools.PoolPlacements {
-		if missing(pp.MetadataPoolName) {
-			return fmt.Errorf("sharedPool does not exist: pool %s for placement %s", pp.MetadataPoolName, pp.Name)
+// sharedPoolNames yields every pool the shared pools spec names, with where the spec names it
+// (empty, or " for placement <name>" or " for StorageClass <name>"). The optional pools a spec leaves
+// unnamed are skipped.
+func sharedPoolNames(sharedPools cephv1.ObjectSharedPoolsSpec) iter.Seq2[string, string] {
+	return func(yield func(pool, where string) bool) {
+		named := func(pool, where string) bool { return pool == "" || yield(pool, where) }
+
+		if !named(sharedPools.MetadataPoolName, "") || !named(sharedPools.DataPoolName, "") {
+			return
 		}
-		if missing(pp.DataPoolName) {
-			return fmt.Errorf("sharedPool do not exist: pool %s for placement %s", pp.DataPoolName, pp.Name)
-		}
-		if missing(pp.DataNonECPoolName) {
-			return fmt.Errorf("sharedPool do not exist: pool %s for placement %s", pp.DataNonECPoolName, pp.Name)
-		}
-		for _, sc := range pp.StorageClasses {
-			if missing(sc.DataPoolName) {
-				return fmt.Errorf("sharedPool do not exist: pool %s for StorageClass %s", sc.DataPoolName, sc.Name)
+		for _, pp := range sharedPools.PoolPlacements {
+			where := " for placement " + pp.Name
+			if !named(pp.MetadataPoolName, where) || !named(pp.DataPoolName, where) || !named(pp.DataNonECPoolName, where) {
+				return
+			}
+			for _, sc := range pp.StorageClasses {
+				if !named(sc.DataPoolName, " for StorageClass "+sc.Name) {
+					return
+				}
 			}
 		}
 	}
-
-	return nil
 }
 
 // adjustZoneDefaultPools points the zone's system pool fields (user index, metadata root, logs, ...)
@@ -944,6 +976,8 @@ func sharedPoolsExist(existingPools sets.Set[string], sharedPools cephv1.ObjectS
 // when the default placement changes. On a fresh zone every field references a <zone>.rgw.* pool that
 // does not exist yet, because the zone is configured before the RGW deployment is created and RGW is
 // what would create those pools, so the first reconcile sets all fields.
+//
+// dedup_pool is not shared: see zoneDedupPoolField and unshareDedupPool.
 func adjustZoneDefaultPools(nsName types.NamespacedName, zone map[string]any, spec cephv1.ObjectSharedPoolsSpec, existingPools sets.Set[string]) (map[string]any, error) {
 	name, err := getObjProperty[string](zone, "name")
 	if err != nil {
@@ -954,6 +988,8 @@ func adjustZoneDefaultPools(nsName types.NamespacedName, zone map[string]any, sp
 	if err != nil {
 		return nil, fmt.Errorf("unable to deep copy zone %s: %w", name, err)
 	}
+
+	unshareDedupPool(nsName, zone, name, spec)
 
 	defaultMetaPool := getDefaultMetadataPool(spec)
 	if defaultMetaPool == "" {
@@ -984,6 +1020,7 @@ func adjustZoneDefaultPools(nsName types.NamespacedName, zone map[string]any, sp
 	}
 
 	// check for unknown pool properties in zone json
+	knownPools := ZoneJsonPoolKeys()
 	for field, val := range zone {
 		if _, ok := val.(string); !ok {
 			// not a string property
@@ -993,7 +1030,7 @@ func adjustZoneDefaultPools(nsName types.NamespacedName, zone map[string]any, sp
 			// not a pool property
 			continue
 		}
-		if _, ok := zonePoolNSSuffix[field]; !ok {
+		if !knownPools.Has(field) {
 			log.NamedWarning(nsName, logger, "zone config %q contains unknown pool %q", name, field)
 		}
 	}
@@ -1001,8 +1038,66 @@ func adjustZoneDefaultPools(nsName types.NamespacedName, zone map[string]any, sp
 	return zone, nil
 }
 
+// unshareDedupPool resets the zone's dedup_pool to RGW's default <zone>.rgw.dedup when a dedup run,
+// which deletes the whole pool dedup_pool names, would delete other data with it: when its pool is
+// named in the shared pools spec, is referenced by the zone's placement_pools or by another of its
+// system pool fields, or when its namespace is <zone>.dedup, the value earlier releases wrote into
+// the shared metadata pool. A dedup_pool on any other pool is a deliberate override and is left
+// alone, and the reset value is one, so it holds.
+func unshareDedupPool(nsName types.NamespacedName, zone map[string]any, zoneName string, spec cephv1.ObjectSharedPoolsSpec) {
+	dedupPool := zoneName + ".rgw.dedup"
+	prev, ok := zone[zoneDedupPoolField].(string)
+	if !ok || prev == "" || prev == dedupPool {
+		return
+	}
+	prevPool, prevNS, _ := strings.Cut(prev, ":")
+
+	if prevNS != zoneName+".dedup" && !poolsHoldingZoneData(zone, spec).Has(prevPool) {
+		return
+	}
+
+	zone[zoneDedupPoolField] = dedupPool
+	log.NamedInfo(nsName, logger, "zone %q pool field %q reset from %q to %q: a dedup run deletes the whole pool it names, and %q may hold other data",
+		zoneName, zoneDedupPoolField, prev, dedupPool, prevPool)
+}
+
+// poolsHoldingZoneData returns the pools, RADOS namespace stripped, that the shared pools spec names
+// or that the zone's system pool fields and placement_pools reference. Malformed placement entries
+// are skipped: what they reference cannot be known.
+func poolsHoldingZoneData(zone map[string]any, spec cephv1.ObjectSharedPoolsSpec) sets.Set[string] {
+	pools := sets.New[string]()
+	for pool := range sharedPoolNames(spec) {
+		pools.Insert(pool)
+	}
+
+	for field := range zonePoolNSSuffix {
+		if val, ok := zone[field].(string); ok {
+			pool, _, _ := strings.Cut(val, ":")
+			pools.Insert(pool)
+		}
+	}
+
+	placements, _ := zone["placement_pools"].([]any)
+	for _, p := range placements {
+		placement, ok := p.(map[string]any)
+		if !ok {
+			continue
+		}
+		val, err := parseZonePlacementPoolVal(placement)
+		if err != nil {
+			continue
+		}
+		pools.Insert(val.pools()...)
+	}
+
+	pools.Delete("")
+	return pools
+}
+
+// ZoneJsonPoolKeys returns the zone pool fields rook knows: those it namespaces into the shared
+// metadata pool, and dedup_pool, which it deliberately leaves on a pool of its own.
 func ZoneJsonPoolKeys() sets.Set[string] {
-	s := sets.New[string]()
+	s := sets.New(zoneDedupPoolField)
 	for k := range zonePoolNSSuffix {
 		s.Insert(k)
 	}
