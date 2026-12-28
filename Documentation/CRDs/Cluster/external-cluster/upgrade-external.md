@@ -23,7 +23,18 @@ Upgrading the cluster would be different for restricted caps and non-restricted 
 
     !!! note
         1) An existing non-restricted user cannot be converted to a restricted user by upgrading.
-        2) The upgrade flag should only be used to append new permissions to users. It shouldn't be used for changing a CSI user already applied permissions. For example, be careful not to change pools(s) that a user has access to.
+        2) The upgrade flag should only be used to append new permissions to users, apart from the mgr cap of the CSI users, which it replaces (see below). It shouldn't be used for changing a CSI user already applied permissions. For example, be careful not to change pools(s) that a user has access to.
+
+## Narrowed mgr caps of CSI users
+
+CSI users created by earlier versions of the script have the mgr cap `allow rw`, which permits every mgr module command. The script now grants each CSI user only the mgr access its driver uses:
+
+* RBD provisioner users get `profile rbd`. A user created with `--restricted-auth-permission` gets it for the pool that holds its images (the `--rbd-metadata-ec-pool-name` pool if one was given, otherwise the `--rbd-data-pool-name` pool) and its rados namespace.
+* CephFS users get one `allow command` grant for each mgr command that ceph-csi sends. A user created with `--restricted-auth-permission` and `--cephfs-filesystem-name` gets them for that filesystem only. The provisioner user created without `--restricted-auth-permission` also gets the `nfs export` commands that ceph-csi's NFS driver sends.
+
+When `--upgrade` updates a CSI user that the script grants a mgr cap, it replaces the user's mgr cap rather than appending to it, so running the upgrade above removes `allow rw` from existing CSI users. It also upgrades the keys of earlier `--cephx-key-rotate` generations of the default CSI users. A restricted user's keys of earlier generations are upgraded by running the upgrade again for each of them with `--run-as-user`.
+
+Because ceph-csi fails on any mgr command that its user is not granted, run the upgrade on the provider cluster before upgrading Rook on the consumer cluster, so that the CSI users already have the commands that the newer ceph-csi sends.
 
 ## Upgrade cluster to utilize a new feature (optional)
 

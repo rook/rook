@@ -57,22 +57,22 @@ const (
 
 func TestCephCSIKeyringRBDNodeCaps(t *testing.T) {
 	caps := cephCSIKeyringRBDNodeCaps()
-	assert.Equal(t, caps, []string{"mon", "profile rbd", "mgr", "allow rw", "osd", "profile rbd"})
+	assert.Equal(t, caps, []string{"mon", "profile rbd", "mgr", "profile rbd", "osd", "profile rbd"})
 }
 
 func TestCephCSIKeyringRBDProvisionerCaps(t *testing.T) {
 	caps := cephCSIKeyringRBDProvisionerCaps()
-	assert.Equal(t, caps, []string{"mon", "profile rbd, allow command 'osd blocklist'", "mgr", "allow rw", "osd", "profile rbd"})
+	assert.Equal(t, caps, []string{"mon", "profile rbd, allow command 'osd blocklist'", "mgr", "profile rbd", "osd", "profile rbd"})
 }
 
 func TestCephCSIKeyringCephFSNodeCaps(t *testing.T) {
 	caps := cephCSIKeyringCephFSNodeCaps()
-	assert.Equal(t, caps, []string{"mon", "allow r", "mgr", "allow rw", "osd", "allow rwx tag cephfs metadata=*, allow rw tag cephfs data=*", "mds", "allow rw"})
+	assert.Equal(t, caps, []string{"mon", "allow r", "mgr", "allow module volumes rw", "osd", "allow rwx tag cephfs metadata=*, allow rw tag cephfs data=*", "mds", "allow rw"})
 }
 
 func TestCephCSIKeyringCephFSProvisionerCaps(t *testing.T) {
 	caps := cephCSIKeyringCephFSProvisionerCaps()
-	assert.Equal(t, caps, []string{"mon", "allow r, allow command 'osd blocklist'", "mgr", "allow rw", "osd", "allow rw tag cephfs metadata=*", "mds", "allow *"})
+	assert.Equal(t, caps, []string{"mon", "allow r, allow command 'osd blocklist'", "mgr", "allow module volumes rw, allow module nfs rw", "osd", "allow rw tag cephfs metadata=*", "mds", "allow *"})
 }
 
 func Test_deleteOwnedCSISecretsByCephCluster(t *testing.T) {
@@ -431,6 +431,46 @@ func TestGetCSIKeyInfoAndDeleteOldKey(t *testing.T) {
 			assert.NoError(t, err)
 			assert.Equal(t, test.wantDeleted, keyDeleted)
 			assert.Equal(t, test.wantDeleted, delKeyArgList)
+		})
+	}
+}
+
+func TestUpdatePriorKeyCaps(t *testing.T) {
+	ctx, clusterInfo, _ := loadTestClusterDetails()
+	executor := &exectest.MockExecutor{}
+	ctx.Executor = executor
+	caps := cephCSIKeyringRBDNodeCaps()
+
+	tests := []struct {
+		name        string
+		allKeys     []string
+		keysDeleted []string
+		latest      string
+		failCaps    string
+		wantUpdated []string
+	}{
+		{"no prior keys", []string{"client.csi-rbd-node"}, []string{}, "client.csi-rbd-node", "", []string{}},
+		{"prior keys kept", []string{"client.csi-rbd-node", "client.csi-rbd-node.1", "client.csi-rbd-node.2"}, []string{}, "client.csi-rbd-node.2", "", []string{"client.csi-rbd-node", "client.csi-rbd-node.1"}},
+		{"deleted keys skipped", []string{"client.csi-rbd-node", "client.csi-rbd-node.1", "client.csi-rbd-node.2"}, []string{"client.csi-rbd-node"}, "client.csi-rbd-node.2", "", []string{"client.csi-rbd-node.1"}},
+		{"failure on one key does not stop the others", []string{"client.csi-rbd-node", "client.csi-rbd-node.1", "client.csi-rbd-node.2"}, []string{}, "client.csi-rbd-node.2", "client.csi-rbd-node", []string{"client.csi-rbd-node", "client.csi-rbd-node.1"}},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			updated := []string{}
+			executor.MockExecuteCommandWithOutput = func(command string, args ...string) (string, error) {
+				if args[0] == "auth" && args[1] == "caps" {
+					assert.Equal(t, caps, args[3:3+len(caps)])
+					updated = append(updated, args[2])
+					if args[2] == test.failCaps {
+						return "", errors.New("mock auth caps failure")
+					}
+					return "", nil
+				}
+				panic(fmt.Sprintf("unexpected command %s %v", command, args))
+			}
+			updatePriorKeyCaps(ctx, clusterInfo, test.allKeys, test.keysDeleted, test.latest, caps)
+			assert.Equal(t, test.wantUpdated, updated)
 		})
 	}
 }

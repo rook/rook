@@ -18,6 +18,7 @@ package csi
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -137,6 +138,8 @@ func createCSIKeyring(
 		logger.Errorf("failed to delete keys during CSI key rotation. %v. Continuing with key rotation", err)
 	}
 
+	updatePriorKeyCaps(context, clusterInfo, allKeyWithBaseName, keysDeleted, latestClientId, keyCaps)
+
 	currentKeyCount := len(allKeyWithBaseName) - len(keysDeleted)
 	if currentKeyCount <= 0 {
 		logger.Warningf("currentKeyCount is %d is less than or equal to 0; this could be due to an error in key generation", currentKeyCount)
@@ -148,7 +151,9 @@ func createCSIKeyring(
 func cephCSIKeyringRBDNodeCaps() []string {
 	return []string{
 		"mon", "profile rbd",
-		"mgr", "allow rw",
+		// On kernels that cannot map deep-flatten images, NodeStageVolume flattens them through
+		// the rbd_support mgr module.
+		"mgr", "profile rbd",
 		"osd", "profile rbd",
 	}
 }
@@ -156,7 +161,7 @@ func cephCSIKeyringRBDNodeCaps() []string {
 func cephCSIKeyringRBDProvisionerCaps() []string {
 	return []string{
 		"mon", "profile rbd, allow command 'osd blocklist'",
-		"mgr", "allow rw",
+		"mgr", "profile rbd",
 		"osd", "profile rbd",
 	}
 }
@@ -164,7 +169,9 @@ func cephCSIKeyringRBDProvisionerCaps() []string {
 func cephCSIKeyringCephFSNodeCaps() []string {
 	return []string{
 		"mon", "allow r",
-		"mgr", "allow rw",
+		// NodeStageVolume reads subvolume info and sets subvolume metadata through the volumes mgr
+		// module.
+		"mgr", "allow module volumes rw",
 		"osd", "allow rwx tag cephfs metadata=*, allow rw tag cephfs data=*",
 		"mds", "allow rw",
 	}
@@ -173,7 +180,8 @@ func cephCSIKeyringCephFSNodeCaps() []string {
 func cephCSIKeyringCephFSProvisionerCaps() []string {
 	return []string{
 		"mon", "allow r, allow command 'osd blocklist'",
-		"mgr", "allow rw",
+		// The NFS CSI driver provisions with this user, so it needs the nfs module as well.
+		"mgr", "allow module volumes rw, allow module nfs rw",
 		"osd", "allow rw tag cephfs metadata=*",
 		// MDS require all(*) permissions to be able to execute admin socket commands like ceph tell required for client eviction in cephFS.
 		"mds", "allow *",
@@ -464,6 +472,22 @@ func deleteOldKeyGen(context *clusterd.Context, clusterInfo *client.ClusterInfo,
 		listOfKeysDeleted = append(listOfKeysDeleted, sortedClientList[i]) // Delete the lowest-numbered keys first
 	}
 	return listOfKeysDeleted, nil
+}
+
+// updatePriorKeyCaps gives the keys kept from earlier generations the current caps, since they stay
+// valid until Rook deletes them.
+func updatePriorKeyCaps(
+	context *clusterd.Context, clusterInfo *client.ClusterInfo,
+	allKeyWithBaseName, keysDeleted []string, latestClientID string, keyCaps []string,
+) {
+	for _, clientID := range allKeyWithBaseName {
+		if clientID == latestClientID || slices.Contains(keysDeleted, clientID) {
+			continue
+		}
+		if err := client.AuthUpdateCaps(context, clusterInfo, clientID, keyCaps); err != nil {
+			logger.Errorf("failed to update caps for prior CSI client %q key. %v", clientID, err)
+		}
+	}
 }
 
 // calculate the number of keys to delete, given current num keys and desired (max) prior count
