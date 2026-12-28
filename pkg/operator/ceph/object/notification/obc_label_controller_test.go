@@ -216,6 +216,29 @@ func TestCephBucketNotificationOBCLabelController(t *testing.T) {
 		verifyEvents(t, []string{startEvent, failedEvent})
 	})
 
+	t.Run("a topic without an ARN gets no notification attached", func(t *testing.T) {
+		resetValues()
+		// the status a CephBucketTopic is left with when another manages the
+		// RGW topic of the same name
+		unusableTopic := bucketTopic.DeepCopy()
+		unusableTopic.Status = &cephv1.BucketTopicStatus{Phase: k8sutil.ReconcileFailedStatus}
+		objects := []runtime.Object{
+			cephCluster,
+			obc,
+			ob,
+			bucketNotification,
+			unusableTopic,
+		}
+
+		res, err := testOBCLabelReconciler(objects, testBucketName)
+		assert.Error(t, err)
+		assert.True(t, res.Requeue)
+		assert.True(t, getWasInvoked)
+		assert.Empty(t, createdNotifications)
+		assert.Empty(t, deletedNotifications)
+		verifyEvents(t, []string{startEvent, failedEvent})
+	})
+
 	t.Run("provision OBC with notification label", func(t *testing.T) {
 		resetValues()
 		objects := []runtime.Object{
