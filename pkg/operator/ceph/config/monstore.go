@@ -288,16 +288,40 @@ func (m *MonStore) SetAll(who string, settings map[string]string) error {
 // unquoted, and Ceph's parser ends a line at a carriage return as well as a line feed, so a line
 // break would let the text after it be read as a new line, such as a section heading. A value with
 // a line feed is quoted in a form Ceph cannot parse, which fails the whole file.
+// A backtick is rejected as well, not because of Ceph, which accepts it, but because the INI library
+// wraps a key or value that has one in triple quotes, which Ceph would read as part of it.
 // Keys may not contain square brackets either, since Ceph's parser reads those as heading syntax.
 // The error names the key but never the value, because the value may come from a Secret.
 func ValidateSetting(key, value string) error {
-	if strings.ContainsAny(key, "\r\n[]") {
-		return errors.Errorf("config option %q must not contain a line break or a square bracket", key)
+	if strings.ContainsAny(key, "\r\n[]`") {
+		return errors.Errorf("config option %q must not contain a line break, a square bracket or a backtick", key)
 	}
-	if strings.ContainsAny(value, "\r\n") {
-		return errors.Errorf("value of config option %q must not contain a line break", key)
+	if strings.ContainsAny(value, "\r\n`") {
+		return errors.Errorf("value of config option %q must not contain a line break or a backtick", key)
 	}
 	return nil
+}
+
+// confValueEscaper escapes the characters that Ceph's config file parser reads specially in a
+// value, with a backslash, which it reads as the character after it: "#" and ";" start a comment
+// even inside quotes, a backslash would be dropped, and a quote at the start would start a quoted
+// value. The parser has no other quoting. In particular it reads a backtick, which INI libraries
+// use to quote a value that has a "#" or ";", as part of the value.
+var confValueEscaper = strings.NewReplacer(`\`, `\\`, "#", `\#`, ";", `\;`, `"`, `\"`, "'", `\'`)
+
+// formatConfValue returns the text to write in the config file for a value, which is the value with
+// its special characters escaped. Ceph removes the whitespace around an unquoted value but keeps
+// it in a quoted one, which it reads with the same escapes, so a value with surrounding whitespace
+// is quoted here to keep it. Otherwise the INI library would quote it, and it wraps a value that
+// has a quote in backticks, which Ceph would store as part of the value. Once escaped, every quote
+// has a backslash before it, but the library counts it as a quote all the same. The check is the
+// library's, which treats more characters as whitespace than Ceph does; quoting those is harmless.
+func formatConfValue(val string) string {
+	escaped := confValueEscaper.Replace(val)
+	if strings.TrimSpace(escaped) != escaped {
+		return `"` + escaped + `"`
+	}
+	return escaped
 }
 
 func (m *MonStore) setAll(who string, settings map[string]string) ([]string, error) {
@@ -330,14 +354,19 @@ func (m *MonStore) setAll(who string, settings map[string]string) ([]string, err
 		}
 	}()
 
-	configFile := ini.Empty()
+	// The values are escaped for Ceph's parser, so the library must write them as they are instead of
+	// quoting those with a "#" or ";" in backticks.
+	configFile := ini.Empty(ini.LoadOptions{
+		IgnoreInlineComment:     true,
+		PreserveSurroundedQuote: true,
+	})
 	s, err := configFile.NewSection(who)
 	if err != nil {
 		return []string{}, err
 	}
 
 	for key, val := range settings {
-		if _, err := s.NewKey(key, val); err != nil {
+		if _, err := s.NewKey(key, formatConfValue(val)); err != nil {
 			return []string{}, errors.Wrapf(err, "failed to add key %s", key)
 		}
 	}

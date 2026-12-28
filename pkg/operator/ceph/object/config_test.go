@@ -493,6 +493,12 @@ func TestValidateMonConfigOptions(t *testing.T) {
 		{"line break in rgwConfigFromSecret key", cephv1.ObjectStoreSpec{
 			Gateway: cephv1.GatewaySpec{RgwConfigFromSecret: map[string]v1.SecretKeySelector{"#\r[global]\rmon_max_pg_per_osd": secretRef}},
 		}, `invalid gateway.rgwConfigFromSecret: config option "#\r[global]\rmon_max_pg_per_osd"`},
+		{"backtick in rgwConfig key", cephv1.ObjectStoreSpec{
+			Gateway: cephv1.GatewaySpec{RgwConfig: map[string]string{"rgw_dns`name": "s3cr3t"}},
+		}, `invalid gateway.rgwConfig: config option "rgw_dns` + "`" + `name"`},
+		{"backtick in rgwConfig value", cephv1.ObjectStoreSpec{
+			Gateway: cephv1.GatewaySpec{RgwConfig: map[string]string{"rgw_dns_name": "s3cr3t`"}},
+		}, `invalid gateway.rgwConfig: value of config option "rgw_dns_name"`},
 		{"line break in keystone url", cephv1.ObjectStoreSpec{
 			Auth: cephv1.AuthSpec{Keystone: &cephv1.KeystoneSpec{Url: "s3cr3t\n[global]\nmon_max_pg_per_osd = 1000", AcceptedRoles: []string{"admin"}}},
 		}, `invalid auth.keystone.url: value of config option "rgw_keystone_url"`},
