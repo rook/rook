@@ -2,8 +2,7 @@
 
 This tree holds the new-style integration tests for rook's object storage
 features; follow the conventions here exactly. Object storage is also exercised
-by the keystone, helm, and upgrade suites, which keep their own old-style
-tests.
+by the keystone and upgrade suites, which keep their own old-style tests.
 
 ## Execution model
 
@@ -71,11 +70,12 @@ Shared utilities live under `util/`:
   publish in their status, shared by more than one package.
 - `sharedstore` — the CephObjectStore fixture: the shared store, and the
   private store a private-store package builds (`Config.Kind` selects a zoned
-  or classic store). Create waits for the store to be Ready and publish an
-  endpoint, and Destroy asserts it deletes, so every store the suites build
-  covers the store lifecycle. A package that needs a second multisite store
-  builds it directly, as `zone` does: the fixture's zoned store owns the
-  cluster's `rgw.root` pool CR, so only one of them can exist at a time.
+  or classic store). Create waits for the store to be Ready, publish an
+  endpoint, and bring up all `Config.Instances` gateways, and Destroy asserts
+  it deletes, so every store the suites build covers the store lifecycle. A
+  package that needs a second multisite store builds it directly, as `zone`
+  does: the fixture's zoned store owns the cluster's `rgw.root` pool CR, so
+  only one of them can exist at a time.
 - `multisite` — the realm, zone group, and zone chain that the `realm`,
   `zonegroup`, and `zone` packages build (`NewChain`), and their deletion
   checks: `CheckDeletionBlocked` for a CR that waits for its dependents, and
