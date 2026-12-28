@@ -18,7 +18,7 @@ rules:
     verbs: ["get", "update"]
   - apiGroups: [""]
     resources: ["configmaps"]
-    verbs: ["get", "list", "watch", "create", "update", "delete"]
+    verbs: ["get", "create", "update"]
   - apiGroups: ["ceph.rook.io"]
     resources: ["cephclusters", "cephclusters/finalizers"]
     verbs: ["get", "list", "create", "update", "delete"]
@@ -109,18 +109,34 @@ metadata:
   labels:
     {{- include "library.rook-ceph.labels" . | nindent 4 }}
 rules:
+  # cmd-reporter writes its result to a ConfigMap named after its job. RBAC cannot limit create by
+  # name, so get and update are limited to the names of the ceph version and network canary jobs.
   - apiGroups:
       - ""
     resources:
-      - pods
       - configmaps
     verbs:
-      - get
-      - list
-      - watch
       - create
+  - apiGroups:
+      - ""
+    resources:
+      - configmaps
+    # A new cmd-reporter job must add its result ConfigMap name here. This Role also ships with
+    # the rook-ceph-cluster chart, which is upgraded after the operator, so the name must be
+    # released before an operator that runs the job.
+    resourceNames:
+      - rook-ceph-detect-version
+      - ceph-file-controller-detect-version
+      - ceph-filesystem-mirror-controller-detect-version
+      - ceph-nfs-controller-detect-version
+      - ceph-nvmeof-gateway-controller-detect-version
+      - ceph-object-controller-detect-version
+      - ceph-rbd-mirror-controller-detect-version
+      - rook-ceph-network-public-canary
+      - rook-ceph-network-cluster-canary
+    verbs:
+      - get
       - update
-      - delete
 ---
 # Aspects of the ceph osd purge job that work within the cluster namespace
 kind: Role
