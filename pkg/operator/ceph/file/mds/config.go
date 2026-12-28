@@ -31,18 +31,26 @@ import (
 )
 
 const (
+	// The osd cap cephadm grants the MDS: rw on every pool with the cephfs application enabled.
+	// Not scoped to one file system: Ceph may give a standby MDS to another file system as a
+	// last resort.
+	mdsOSDCaps      = `allow rw tag cephfs *=*`
 	keyringTemplate = `
 [mds.%s]
 key = %s
 caps mon = "allow profile mds"
-caps osd = "allow *"
+caps osd = "` + mdsOSDCaps + `"
 caps mds = "allow"
 `
 )
 
+func mdsKeyringCaps() []string {
+	return []string{"osd", mdsOSDCaps, "mds", "allow", "mon", "allow profile mds"}
+}
+
 func (c *Cluster) generateKeyring(m *mdsConfig) (string, error) {
 	user := fmt.Sprintf("mds.%s", m.DaemonID)
-	access := []string{"osd", "allow *", "mds", "allow", "mon", "allow profile mds"}
+	access := mdsKeyringCaps()
 
 	s := keyring.GetSecretStore(c.context, c.clusterInfo, c.ownerInfo)
 
