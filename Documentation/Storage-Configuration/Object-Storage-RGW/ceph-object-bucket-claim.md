@@ -97,6 +97,11 @@ spec:
         ]
       }
     bucketOwner: "rgw-user"
+    bucketTags: |
+      {
+        "team": "photo-booth",
+        "cost-center": "1234"
+      }
 ```
 
 1. `name` of the `ObjectBucketClaim`. This name becomes the name of the Secret and ConfigMap.
@@ -119,6 +124,7 @@ If both `bucketName` and `generateBucketName` are blank or omitted then the stor
     * `bucketPolicy`: (disabled by default) A raw JSON format string that defines an AWS S3 format the bucket policy. If set, the policy string will override any existing policy set on the bucket and any default bucket policy that the bucket provisioner potentially would have automatically generated.
     * `bucketLifecycle`: (disabled by default) A raw JSON format string that defines an AWS S3 format bucket lifecycle configuration. Note that the rules must be sorted by `ID` in order to be idempotent.
     * `bucketOwner`: (disabled by default)  The name of a pre-existing ceph rgw user account that will own the bucket. A `CephObjectStoreUser` resource may be used to create an ceph rgw user account. If the bucket already exists and is owned by the user this OBC previously used, such as when `bucketOwner` is added to or changed on an existing OBC, the bucket will be re-linked to the specified user; a bucket owned by any other user is not re-linked, and the OBC fails to provision. Allowing this field lets OBC authors obtain the credentials of, and act as, any ceph rgw user they can name, including users that Rook manages internally, so allow it only when every OBC author is trusted with the whole object store, and in a multisite configuration with every object store in its realm.
+    * `bucketTags`: (disabled by default) A JSON object of string keys and values that sets the bucket's tags. A bucket may have at most 50 tags, and each key must be 1 to 128 bytes and each value at most 256 bytes. Once this field is allowed, Rook manages the tags of every bucket an OBC provisions, including an existing bucket the OBC takes over with `bucketOwner`, and including when the OBC does not set the field: tags not in `bucketTags` are removed, including tags that were set with the S3 API, and OBCs that share a bucket this way overwrite each other's tags. An OBC whose StorageClass names an existing bucket never changes that bucket's tags, so such an OBC that sets `bucketTags` fails to provision.
 
 Several OBC `additionalConfig` fields are disabled by default. Default-disabled additional config
 fields may be risky for administrators to allow users control over, and they should be enabled only

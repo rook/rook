@@ -21,6 +21,9 @@ type bucket struct {
 	provisioner      *Provisioner
 	options          *apibkt.BucketOptions
 	additionalConfig *additionalConfigSpec
+	// granted is set on the Grant path: the OBC's StorageClass names an existing bucket that every
+	// OBC of the StorageClass shares
+	granted bool
 }
 
 // Retrieve the s3 access credentials for the rgw user.  The rgw user will be
