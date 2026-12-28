@@ -38,6 +38,12 @@ To orchestrate the storage platform, Rook requires the following access in the c
 
 Before starting the Rook operator or cluster, create the security context constraints needed by the Rook pods. The following yaml is found in `operator-openshift.yaml` under `/deploy/examples`.
 
+!!! warning
+    Give access to Rook namespaces only to highly-trusted administrators.
+    The Security Context Constraints (SCCs) for Rook allow for highly-privileged containers.
+    Any user or workload with permission to create Pods in a namespace named by the SCCs
+    may use Rook's Service Accounts to gain permissions equivalent to cluster-admin.
+
 !!! hint
     Older versions of OpenShift may require `apiVersion: v1`.
 

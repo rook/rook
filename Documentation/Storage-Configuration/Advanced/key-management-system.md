@@ -42,6 +42,20 @@ Supported KMS providers:
 
 Rook supports storing OSD encryption keys in [HashiCorp Vault KMS](https://www.vaultproject.io/).
 
+!!! warning
+    Give permission to edit the KMS settings of a CephCluster or CephObjectStore only to
+    highly-trusted administrators. The Rook operator connects to `VAULT_ADDR` itself with its own
+    credentials, for example to store OSD encryption keys, so these settings decide where those
+    credentials go. Use an `https://` address for the Vault server and do not set
+    `VAULT_SKIP_VERIFY`, so that the credentials and encryption keys cannot be intercepted on the
+    network.
+
+!!! note
+    This does not apply to the pod-local Vault Agent address used with `VAULT_AUTH_METHOD: agent`
+    for object store
+    [SSE-S3](../../CRDs/Object-Storage/ceph-object-store-crd.md#sse-s3-with-vault-agent), which
+    stays `http://127.0.0.1:<port>`.
+
 ### Authentication methods
 
 Rook support two authentication methods:
@@ -242,8 +256,11 @@ data:
   cert: <PEM base64 encoded CA certificate>
 ```
 
-Note: if you are using self-signed certificates (not known/approved by a proper CA) you must pass `VAULT_SKIP_VERIFY: true`.
-Communications will remain encrypted but the validity of the certificate will not be verified.
+!!! important
+    If you are using self-signed certificates (not known/approved by a proper CA), provide the
+    certificate with `VAULT_CACERT` rather than passing `VAULT_SKIP_VERIFY: true`. With
+    `VAULT_SKIP_VERIFY`, communications remain encrypted but the validity of the certificate is not
+    verified, so anyone on the network path can impersonate Vault.
 
 ## IBM Key Protect
 
