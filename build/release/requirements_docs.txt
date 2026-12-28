@@ -8,3 +8,4 @@ mkdocs-material-extensions
 mkdocs-minify-plugin
 mkdocs-redirects
 pygit2
+markdown>=3.11.4 # not directly required, pinned by Snyk to avoid a vulnerability
