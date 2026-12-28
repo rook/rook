@@ -46,6 +46,42 @@ func TestGetServiceMonitor(t *testing.T) {
 	assert.Equal(t, namespace, *servicemonitor.Spec.Endpoints[0].RelabelConfigs[0].Replacement)
 }
 
+func TestBackfillServiceMonitorOwnerReferences(t *testing.T) {
+	controller := true
+	ownerRef := metav1.OwnerReference{
+		APIVersion: "ceph.rook.io/v1",
+		Kind:       "CephCluster",
+		Name:       "my-cluster",
+		UID:        "my-uid",
+		Controller: &controller,
+	}
+	desired := &monitoringv1.ServiceMonitor{
+		ObjectMeta: metav1.ObjectMeta{OwnerReferences: []metav1.OwnerReference{ownerRef}},
+	}
+
+	t.Run("adds the owner reference when there is none", func(t *testing.T) {
+		existing := &monitoringv1.ServiceMonitor{}
+		backfillServiceMonitorOwnerReferences(existing, desired)
+		assert.Equal(t, []metav1.OwnerReference{ownerRef}, existing.OwnerReferences)
+	})
+
+	t.Run("does not replace an existing controller", func(t *testing.T) {
+		otherController := true
+		other := metav1.OwnerReference{
+			APIVersion: "v1",
+			Kind:       "ConfigMap",
+			Name:       "other",
+			UID:        "other-uid",
+			Controller: &otherController,
+		}
+		existing := &monitoringv1.ServiceMonitor{
+			ObjectMeta: metav1.ObjectMeta{OwnerReferences: []metav1.OwnerReference{other}},
+		}
+		backfillServiceMonitorOwnerReferences(existing, desired)
+		assert.Equal(t, []metav1.OwnerReference{other}, existing.OwnerReferences)
+	})
+}
+
 func TestApplyMonitoringTiming(t *testing.T) {
 	newServiceMonitor := func() *monitoringv1.ServiceMonitor {
 		return &monitoringv1.ServiceMonitor{Spec: monitoringv1.ServiceMonitorSpec{

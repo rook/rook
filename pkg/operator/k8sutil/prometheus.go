@@ -132,9 +132,21 @@ func CreateOrUpdateServiceMonitor(context *clusterd.Context, ctx context.Context
 
 	oldSm.Spec = serviceMonitorDefinition.Spec
 	oldSm.ObjectMeta.Labels = serviceMonitorDefinition.ObjectMeta.Labels
+	backfillServiceMonitorOwnerReferences(oldSm, serviceMonitorDefinition)
 	sm, err := client.MonitoringV1().ServiceMonitors(namespace).Update(ctx, oldSm, metav1.UpdateOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("failed to update servicemonitor. %v", err)
 	}
 	return sm, nil
+}
+
+// backfillServiceMonitorOwnerReferences copies the owner references of the desired
+// ServiceMonitor onto an existing one that has no controller owner yet. Without this,
+// a ServiceMonitor created before Rook set owner references is adopted but never garbage
+// collected with its owner.
+func backfillServiceMonitorOwnerReferences(existing, desired *monitoringv1.ServiceMonitor) {
+	if metav1.GetControllerOf(existing) != nil {
+		return
+	}
+	existing.ObjectMeta.OwnerReferences = append(existing.ObjectMeta.OwnerReferences, desired.ObjectMeta.OwnerReferences...)
 }
