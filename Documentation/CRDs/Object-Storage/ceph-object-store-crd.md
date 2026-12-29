@@ -233,6 +233,19 @@ The gateway settings correspond to the RGW daemon settings.
 * `placement`: The Kubernetes placement settings to determine where the RGW pods should be started in the cluster.
 * `resources`: Set resource requests/limits for the Gateway Pod(s), see [Resource Requirements/Limits](../Cluster/ceph-cluster-crd.md#resource-requirementslimits).
 * `priorityClassName`: Set priority class name for the Gateway Pod(s)
+* `preStopDelaySeconds`: The time in seconds that the RGW waits before shutting down when its pod is terminated.
+    RGW stops accepting connections as soon as it receives `SIGTERM`, so a delay avoids failed requests
+    while the pod is being removed from the service endpoints during a rolling restart.
+* `terminationGracePeriodSeconds`: Set the termination grace period of the Gateway Pod(s). If not set,
+    the Kubernetes default of 30 seconds applies. `preStopDelaySeconds` must be less than this value,
+    and the remaining time is what RGW has to finish in-flight requests.
+
+    ```yaml
+    gateway:
+      preStopDelaySeconds: 15
+      terminationGracePeriodSeconds: 45
+    ```
+
 * `additionalVolumeMounts`: additional volumes to be mounted to the RGW pod. The root directory for
     each additional volume mount is `/var/rgw`. Each volume mount has a `subPath` that defines the
     subdirectory where that volume's files will be mounted. A `subPath` must not contain a `..` path

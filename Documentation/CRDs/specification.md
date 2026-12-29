@@ -8944,6 +8944,33 @@ string
 </tr>
 <tr>
 <td>
+<code>preStopDelaySeconds</code><br/>
+<em>
+int64
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>PreStopDelaySeconds is the time the rgw waits before shutting down when its pod is terminated,
+so that the pod can be removed from the service endpoints first. It must be less than
+terminationGracePeriodSeconds.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>terminationGracePeriodSeconds</code><br/>
+<em>
+int64
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>TerminationGracePeriodSeconds is the termination grace period of the rgw pods. If not set,
+the Kubernetes default of 30 seconds applies.</p>
+</td>
+</tr>
+<tr>
+<td>
 <code>externalRgwEndpoints</code><br/>
 <em>
 <a href="#ceph.rook.io/v1.EndpointAddress">

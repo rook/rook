@@ -15,6 +15,8 @@ Notes for the v1.22.0 release, including breaking changes and new features.
 
 ## Features
 
+- `CephObjectStore` gained `spec.gateway.preStopDelaySeconds` and `spec.gateway.terminationGracePeriodSeconds` to
+  delay the shutdown of the RGW pods and set their termination grace period.
 - `CephObjectStoreUser` gained `spec.secretTemplate`, which adds labels and annotations to the Secret that holds the
   user's credentials, for example to opt the Secret in to a tool that copies Secrets into other namespaces. Keys that
   Rook sets or acts on are reserved.

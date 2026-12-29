@@ -227,6 +227,7 @@ func (c *clusterConfig) makeRGWPodSpec(rgwConfig *rgwConfig) (v1.PodTemplateSpec
 		SecurityContext:    &v1.PodSecurityContext{},
 		ServiceAccountName: serviceAccountName,
 	}
+	podSpec.TerminationGracePeriodSeconds = c.store.Spec.Gateway.TerminationGracePeriodSeconds
 
 	if opsLogSidecar := c.store.Spec.Gateway.OpsLogSidecar; opsLogSidecar != nil {
 		// Add the side-car container named ops-log
@@ -641,6 +642,12 @@ func (c *clusterConfig) makeDaemonContainer(rgwConfig *rgwConfig) (v1.Container,
 	// iteration order can change the pod template and roll the RGW pods without a spec change.
 	for _, flag := range slices.Sorted(maps.Keys(c.store.Spec.Gateway.RgwCommandFlags)) {
 		container.Args = append(container.Args, cephconfig.NewFlag(flag, c.store.Spec.Gateway.RgwCommandFlags[flag]))
+	}
+
+	if delay := c.store.Spec.Gateway.PreStopDelaySeconds; delay != nil && *delay > 0 {
+		container.Lifecycle = &v1.Lifecycle{
+			PreStop: &v1.LifecycleHandler{Sleep: &v1.SleepAction{Seconds: *delay}},
+		}
 	}
 
 	return container, nil

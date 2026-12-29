@@ -15082,6 +15082,14 @@ spec:
                       description: The port the rgw service will be listening on (http)
                       format: int32
                       type: integer
+                    preStopDelaySeconds:
+                      description: |-
+                        PreStopDelaySeconds is the time the rgw waits before shutting down when its pod is terminated,
+                        so that the pod can be removed from the service endpoints first. It must be less than
+                        terminationGracePeriodSeconds.
+                      format: int64
+                      minimum: 0
+                      type: integer
                     priorityClassName:
                       description: PriorityClassName sets priority classes on the rgw pods
                       type: string
@@ -15251,7 +15259,14 @@ spec:
                       description: The name of the secret that stores the ssl certificate for secure rgw connections
                       nullable: true
                       type: string
+                    terminationGracePeriodSeconds:
+                      format: int64
+                      minimum: 0
+                      type: integer
                   type: object
+                  x-kubernetes-validations:
+                    - message: preStopDelaySeconds must be less than terminationGracePeriodSeconds, which defaults to 30
+                      rule: '!has(self.preStopDelaySeconds) || self.preStopDelaySeconds < (has(self.terminationGracePeriodSeconds) ? self.terminationGracePeriodSeconds : 30)'
                 healthCheck:
                   description: The RGW health probes
                   nullable: true

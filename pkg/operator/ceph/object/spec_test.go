@@ -2161,3 +2161,54 @@ func TestServiceUniqueIDFlag(t *testing.T) {
 		assert.NotContains(t, container.Args, "--service-unique-id=$(POD_NAME)")
 	})
 }
+
+func TestRGWPreStopDelayAndTerminationGracePeriod(t *testing.T) {
+	newConfig := func(store *cephv1.CephObjectStore) *clusterConfig {
+		executorFunc := func(command string, args ...string) (string, error) {
+			return `{"id":"test-id"}`, nil
+		}
+		executorFuncTimeout := func(timeout time.Duration, command string, args ...string) (string, error) {
+			return `{"id": "test-id"}`, nil
+		}
+		return &clusterConfig{
+			context: &clusterd.Context{Executor: &exectest.MockExecutor{
+				MockExecuteCommandWithOutput:         executorFunc,
+				MockExecuteCommandWithCombinedOutput: executorFunc,
+				MockExecuteCommandWithTimeout:        executorFuncTimeout,
+			}},
+			store:       store,
+			rookVersion: "rook/rook:myversion",
+			clusterSpec: &cephv1.ClusterSpec{
+				CephVersion: cephv1.CephVersionSpec{Image: "quay.io/ceph/ceph:v19"},
+			},
+			clusterInfo: clienttest.CreateTestClusterInfo(1),
+			DataPathMap: cephconfig.NewStatelessDaemonDataPathMap(cephconfig.RgwType, "default", "rook-ceph", "/var/lib/rook/"),
+		}
+	}
+	rgwConfig := &rgwConfig{ResourceName: "rook-ceph-rgw-default", DaemonID: "default"}
+
+	t.Run("not set", func(t *testing.T) {
+		c := newConfig(simpleStore())
+		pod, err := c.makeRGWPodSpec(rgwConfig)
+		assert.NoError(t, err)
+		assert.Nil(t, pod.Spec.TerminationGracePeriodSeconds)
+		assert.Equal(t, rgwContainerName, pod.Spec.Containers[0].Name)
+		assert.Nil(t, pod.Spec.Containers[0].Lifecycle)
+	})
+
+	t.Run("set", func(t *testing.T) {
+		store := simpleStore()
+		store.Spec.Gateway.PreStopDelaySeconds = new(int64(15))
+		store.Spec.Gateway.TerminationGracePeriodSeconds = new(int64(60))
+		c := newConfig(store)
+
+		pod, err := c.makeRGWPodSpec(rgwConfig)
+		assert.NoError(t, err)
+		assert.Equal(t, int64(60), *pod.Spec.TerminationGracePeriodSeconds)
+		assert.Equal(t, rgwContainerName, pod.Spec.Containers[0].Name)
+		assert.Equal(t, int64(15), pod.Spec.Containers[0].Lifecycle.PreStop.Sleep.Seconds)
+		for _, ctr := range pod.Spec.InitContainers {
+			assert.Nil(t, ctr.Lifecycle, ctr.Name)
+		}
+	})
+}

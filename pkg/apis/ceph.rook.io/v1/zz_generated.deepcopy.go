@@ -3147,6 +3147,16 @@ func (in *GatewaySpec) DeepCopyInto(out *GatewaySpec) {
 		}
 	}
 	in.Resources.DeepCopyInto(&out.Resources)
+	if in.PreStopDelaySeconds != nil {
+		in, out := &in.PreStopDelaySeconds, &out.PreStopDelaySeconds
+		*out = new(int64)
+		**out = **in
+	}
+	if in.TerminationGracePeriodSeconds != nil {
+		in, out := &in.TerminationGracePeriodSeconds, &out.TerminationGracePeriodSeconds
+		*out = new(int64)
+		**out = **in
+	}
 	if in.ExternalRgwEndpoints != nil {
 		in, out := &in.ExternalRgwEndpoints, &out.ExternalRgwEndpoints
 		*out = make([]EndpointAddress, len(*in))
