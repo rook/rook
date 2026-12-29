@@ -683,10 +683,9 @@ func (c *ClusterController) deleteOSDEncryptionKeyFromKMS(currentCluster *cephv1
 		}
 	}
 
-	// We need to fetch the IBM_KP_SERVICE_API_KEY value and KMIP kms related values too.
+	// The IBM Key Protect and KMIP clients read their credentials from the token Secret, so check
+	// that they are present before attempting any deletion
 	if currentCluster.Spec.Security.KeyManagementService.IsIBMKeyProtectKMS() || currentCluster.Spec.Security.KeyManagementService.IsKMIPKMS() {
-		// This will validate the connection details again and will add the IBM_KP_SERVICE_API_KEY to the spec and
-		// token details required for KMIP kms are added too.
 		err = kms.ValidateConnectionDetails(ctx, c.context, &currentCluster.Spec.Security.KeyManagementService, currentCluster.Namespace)
 		if err != nil {
 			return errors.Wrap(err, "failed to validate kms connection details to delete the secret")
