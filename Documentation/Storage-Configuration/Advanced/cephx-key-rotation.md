@@ -31,6 +31,14 @@ When keys are rotated from AES to AES256K, Ceph daemons and clients will continu
 type internally for two to three hours. This is normal. Ceph refers to these as rotating service
 tokens.
 
+!!! note
+    Rook only switches Ceph's rotating service tickets to AES256K once all mon, mgr, OSD, and MDS
+    daemons run a Ceph version that supports AES256K. Key rotations from AES to AES256K are not
+    supported while any of these daemons are not updated, e.g., due to the
+    `ceph.rook.io/do-not-reconcile` label or a cordoned node. If daemons are unreconciled,
+    restart the Rook operator after they are updated to trigger a reconcile that will upgrade
+    service tickets to AES256K.
+
 ## Key rotation overview
 
 CephX authentication keys can be rotated when desired on a one-off basis. To provide this
