@@ -17,14 +17,23 @@ limitations under the License.
 package osd
 
 import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/pkg/errors"
 	"github.com/rook/rook/pkg/clusterd"
+	cephclient "github.com/rook/rook/pkg/daemon/ceph/client"
+	"github.com/rook/rook/pkg/daemon/ceph/osd/kms"
+	oposd "github.com/rook/rook/pkg/operator/ceph/cluster/osd"
 	exectest "github.com/rook/rook/pkg/util/exec/test"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 var luksDump = `LUKS header information
@@ -270,4 +279,98 @@ func TestIsCephEncryptedBlock(t *testing.T) {
 		isCephEncryptedBlock := isCephEncryptedBlock(context, "811e7dc0-ea13-4951-b000-24a8565d0735", "/dev/sda1")
 		assert.True(t, isCephEncryptedBlock)
 	})
+}
+
+func TestKMSDetailsFromEnv(t *testing.T) {
+	t.Run("ibm kp - service API key is passed as a credential", func(t *testing.T) {
+		t.Setenv(kms.Provider, kms.TypeIBM)
+		t.Setenv(kms.IbmKeyProtectInstanceIdKey, "instance-id")
+		t.Setenv(kms.IbmKeyProtectServiceApiKey, "env-api-key")
+
+		connectionDetails, credentials, err := kmsDetailsFromEnv(t.TempDir())
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{kms.Provider: kms.TypeIBM, kms.IbmKeyProtectInstanceIdKey: "instance-id"}, connectionDetails)
+		assert.Equal(t, map[string]string{kms.IbmKeyProtectServiceApiKey: "env-api-key"}, credentials)
+	})
+
+	t.Run("ibm kp - service API key env variable is not set", func(t *testing.T) {
+		t.Setenv(kms.Provider, kms.TypeIBM)
+		t.Setenv(kms.IbmKeyProtectInstanceIdKey, "instance-id")
+
+		_, _, err := kmsDetailsFromEnv(t.TempDir())
+		assert.EqualError(t, err, "ibm key protect \"IBM_KP_SERVICE_API_KEY\" environment variable is not set")
+	})
+
+	t.Run("kmip - certificates and key files are passed as credentials", func(t *testing.T) {
+		kmipDir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(kmipDir, kms.KmipCACertFileName), []byte("ca-cert"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(kmipDir, kms.KmipClientCertFileName), []byte("client-cert"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(kmipDir, kms.KmipClientKeyFileName), []byte("client-key"), 0o600))
+		t.Setenv("KMIP_"+kms.Provider, kms.TypeKMIP)
+		t.Setenv("KMIP_KMIP_ENDPOINT", "pykmip.local:5696")
+
+		connectionDetails, credentials, err := kmsDetailsFromEnv(kmipDir)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{kms.Provider: kms.TypeKMIP, "KMIP_ENDPOINT": "pykmip.local:5696"}, connectionDetails)
+		assert.Equal(t, map[string]string{
+			kms.KmipCACert:     "ca-cert",
+			kms.KmipClientCert: "client-cert",
+			kms.KmipClientKey:  "client-key",
+		}, credentials)
+	})
+
+	t.Run("kmip - certificate file is missing", func(t *testing.T) {
+		t.Setenv("KMIP_"+kms.Provider, kms.TypeKMIP)
+		t.Setenv("KMIP_KMIP_ENDPOINT", "pykmip.local:5696")
+
+		_, _, err := kmsDetailsFromEnv(t.TempDir())
+		assert.ErrorContains(t, err, "failed to read file \"ca.crt\"")
+	})
+}
+
+// TestSetKEKinEnvIBMKeyProtect checks that the service API key from the pod's environment, kept out
+// of the connection details, still reaches the IAM token endpoint.
+func TestSetKEKinEnvIBMKeyProtect(t *testing.T) {
+	// The IAM token endpoint records the API key it is given, and the Key Protect endpoint returns
+	// the key "key", base64 encoded.
+	apiKeys := make(chan string, 1)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/identity/token", func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		select {
+		case apiKeys <- r.PostForm.Get("apikey"):
+		default:
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"access_token":"access","refresh_token":"refresh","token_type":"Bearer","expires_in":3600,"expiration":%d}`, time.Now().Add(time.Hour).Unix())
+	})
+	mux.HandleFunc("/api/v2/keys/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"metadata":{"collectionType":"application/vnd.ibm.kms.key+json","collectionTotal":1},"resources":[{"id":"key-id","payload":"a2V5"}]}`)
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	t.Setenv(kms.Provider, kms.TypeIBM)
+	t.Setenv(kms.IbmKeyProtectInstanceIdKey, "instance-id")
+	t.Setenv(kms.IbmKeyProtectServiceApiKey, "env-api-key")
+	t.Setenv(kms.IbmKeyProtectBaseUrlKey, server.URL)
+	t.Setenv(kms.IbmKeyProtectTokenUrlKey, server.URL)
+	t.Setenv(oposd.PVCNameEnvVarName, "pvc")
+	// registers the restore of the variable that setKEKinEnv sets
+	t.Setenv(oposd.CephVolumeEncryptedKeyEnvVarName, "")
+
+	err := setKEKinEnv(&clusterd.Context{}, &cephclient.ClusterInfo{Context: t.Context()})
+	require.NoError(t, err)
+	assert.Equal(t, "a2V5", os.Getenv(oposd.CephVolumeEncryptedKeyEnvVarName))
+	// The token request completes before setKEKinEnv returns, so its API key is already queued
+	select {
+	case apiKey := <-apiKeys:
+		assert.Equal(t, "env-api-key", apiKey)
+	default:
+		assert.Fail(t, "no IAM token request")
+	}
 }

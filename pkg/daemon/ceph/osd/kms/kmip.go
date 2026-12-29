@@ -146,6 +146,15 @@ func InitKMIP(config map[string]string) (*kmipKMS, error) {
 	return kms, nil
 }
 
+// initKMIP initializes the KMIP KMS with the config's connection details and credentials.
+func (c *Config) initKMIP() (*kmipKMS, error) {
+	clientConfig, err := c.clientConnectionDetails()
+	if err != nil {
+		return nil, err
+	}
+	return InitKMIP(clientConfig)
+}
+
 // IsKMIP determines whether the configured KMS is KMIP.
 func (c *Config) IsKMIP() bool { return c.Provider == TypeKMIP }
 
