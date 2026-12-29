@@ -109,8 +109,8 @@ cephClusterMetadata:
   annotations: {}
   labels: {}
 
-# Specify these values to override the Ceph image in the cephClusterSpec below.
-# If specifying these values, do not include the cephVersion section in the cephClusterSpec.
+# The Ceph image for the CephCluster and the default image for the toolbox.
+# If the cephClusterSpec below includes a non-empty cephVersion section, the CephCluster uses that section instead of these values.
 cephImage:
   # The repository from which to pull the ceph image
   repository: quay.io/ceph/ceph
