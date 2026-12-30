@@ -50,9 +50,12 @@ const (
 	topologyLabelPrefix = "topology.rook.io/"
 )
 
-// ExtractOSDTopologyFromLabels extracts rook topology from labels and returns a map from topology type to value
-func ExtractOSDTopologyFromLabels(labels map[string]string) (map[string]string, string) {
-	topology, topologyAffinity := extractTopologyFromLabels(labels)
+// ExtractOSDTopologyFromLabels extracts rook topology from labels and returns a map from topology type to value.
+// failureDomainLabel, when non-empty, overrides the default topology.kubernetes.io/zone label
+// for the zone CRUSH level. This is needed for stretch clusters that use a custom label
+// (e.g., topology.rook.io/zone) to avoid conflicts with cloud-provider-managed labels.
+func ExtractOSDTopologyFromLabels(labels map[string]string, failureDomainLabel string) (map[string]string, string) {
+	topology, topologyAffinity := extractTopologyFromLabels(labels, failureDomainLabel)
 
 	// Ensure the topology names are normalized for CRUSH
 	for name, value := range topology {
@@ -88,14 +91,28 @@ func kubernetesTopologyLabelToCRUSHLabel(label string) string {
 	return crushLabel[len(crushLabel)-1]
 }
 
-// extractTopologyFromLabels extracts rook topology from labels and returns a map from topology type to value
-func extractTopologyFromLabels(labels map[string]string) (map[string]string, string) {
+// extractTopologyFromLabels extracts rook topology from labels and returns a map from topology type to value.
+// When failureDomainLabel is set and differs from the default zone label, it replaces
+// topology.kubernetes.io/zone in the label list so the CRUSH zone bucket uses the custom label's value.
+func extractTopologyFromLabels(labels map[string]string, failureDomainLabel string) (map[string]string, string) {
 	topology := make(map[string]string)
 
 	// The topology affinity for the osd is the lowest topology label found in the hierarchy,
 	// not including the host name
 	var topologyAffinity string
 	allKubernetesTopologyLabels := allKubernetesTopologyLabelsOrdered()
+
+	// If a custom failureDomainLabel is configured (e.g., for stretch clusters),
+	// replace the default zone label with the custom one so OSDs get CRUSH zone
+	// names that match the mon crush_location.
+	if failureDomainLabel != "" && failureDomainLabel != corev1.LabelTopologyZone {
+		for i, label := range allKubernetesTopologyLabels {
+			if label == corev1.LabelTopologyZone {
+				allKubernetesTopologyLabels[i] = failureDomainLabel
+				break
+			}
+		}
+	}
 
 	// get the labels for the CRUSH map hierarchy
 	// iterate in a way so the last topology found will be the lowest level in the hierarchy

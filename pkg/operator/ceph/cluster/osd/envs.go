@@ -51,6 +51,7 @@ const (
 	OSDStoreTypeVarName                 = "ROOK_OSD_STORE_TYPE"
 	MigrateOSDIDVarName                 = "ROOK_MIGRATE_OSD"
 	CrushRootVarName                    = "ROOK_CRUSHMAP_ROOT"
+	FailureDomainLabelVarName           = "ROOK_FAILURE_DOMAIN_LABEL"
 	tcmallocMaxTotalThreadCacheBytesEnv = "TCMALLOC_MAX_TOTAL_THREAD_CACHE_BYTES"
 	wipeDevicesFromOtherClustersVarName = "ROOK_WIPE_DEVICES_FROM_OTHER_CLUSTERS"
 )
@@ -70,6 +71,7 @@ func (c *Cluster) getConfigEnvVars(osdProps osdProperties, dataDir string, prepa
 		k8sutil.ConfigOverrideEnvVar(),
 		k8sutil.NodeEnvVar(),
 		{Name: CrushRootVarName, Value: client.GetCrushRootFromSpec(&c.spec)},
+		{Name: FailureDomainLabelVarName, Value: opmon.GetFailureDomainLabel(c.spec)},
 	}
 	if prepare {
 		envVars = append(envVars, []v1.EnvVar{

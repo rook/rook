@@ -53,7 +53,7 @@ func TestCleanTopologyLabels(t *testing.T) {
 		"topology.rook.io/chassis":    "test",
 		"topology.rook.io/pod":        "test",
 	}
-	topology, affinity := ExtractOSDTopologyFromLabels(nodeLabels)
+	topology, affinity := ExtractOSDTopologyFromLabels(nodeLabels, "")
 	assert.Equal(t, 6, len(topology))
 	assert.Equal(t, "r-region", topology["region"])
 	assert.Equal(t, "host-name", topology["host"])
@@ -66,7 +66,7 @@ func TestCleanTopologyLabels(t *testing.T) {
 	assert.Equal(t, "", topology["room"])
 
 	t.Setenv("ROOK_CUSTOM_HOSTNAME_LABEL", "my_custom_hostname_label")
-	topology, affinity = ExtractOSDTopologyFromLabels(nodeLabels)
+	topology, affinity = ExtractOSDTopologyFromLabels(nodeLabels, "")
 	assert.Equal(t, 6, len(topology))
 	assert.Equal(t, "r-region", topology["region"])
 	assert.Equal(t, "host-custom-name", topology["host"])
@@ -81,7 +81,7 @@ func TestCleanTopologyLabels(t *testing.T) {
 
 func TestTopologyLabels(t *testing.T) {
 	nodeLabels := map[string]string{}
-	topology, affinity := extractTopologyFromLabels(nodeLabels)
+	topology, affinity := extractTopologyFromLabels(nodeLabels, "")
 	assert.Equal(t, 0, len(topology))
 	assert.Equal(t, "", affinity)
 
@@ -90,7 +90,7 @@ func TestTopologyLabels(t *testing.T) {
 		"region": "badregion",
 		"zone":   "badzone",
 	}
-	topology, affinity = extractTopologyFromLabels(nodeLabels)
+	topology, affinity = extractTopologyFromLabels(nodeLabels, "")
 	assert.Equal(t, 0, len(topology))
 	assert.Equal(t, "", affinity)
 
@@ -99,7 +99,7 @@ func TestTopologyLabels(t *testing.T) {
 		"topology.rook.io/region": "r1",
 		"topology.rook.io/zone":   "z1",
 	}
-	topology, affinity = extractTopologyFromLabels(nodeLabels)
+	topology, affinity = extractTopologyFromLabels(nodeLabels, "")
 	assert.Equal(t, 0, len(topology))
 	assert.Equal(t, "", affinity)
 
@@ -111,7 +111,7 @@ func TestTopologyLabels(t *testing.T) {
 		"topology.rook.io/row":        "row1",
 		"topology.rook.io/datacenter": "d1",
 	}
-	topology, affinity = extractTopologyFromLabels(nodeLabels)
+	topology, affinity = extractTopologyFromLabels(nodeLabels, "")
 	assert.Equal(t, 5, len(topology))
 	assert.Equal(t, "r1", topology["region"])
 	assert.Equal(t, "myhost", topology["host"])
@@ -124,9 +124,29 @@ func TestTopologyLabels(t *testing.T) {
 	nodeLabels = map[string]string{
 		"topology.rook.io/row/bad": "r1",
 	}
-	topology, affinity = extractTopologyFromLabels(nodeLabels)
+	topology, affinity = extractTopologyFromLabels(nodeLabels, "")
 	assert.Equal(t, 0, len(topology))
 	assert.Equal(t, "", affinity)
+}
+
+func TestCustomFailureDomainLabel(t *testing.T) {
+	nodeLabels := map[string]string{
+		"topology.kubernetes.io/region": "us-south",
+		"topology.kubernetes.io/zone":   "us-south-1",
+		"topology.rook.io/zone":         "zone-b",
+		"kubernetes.io/hostname":        "worker-1",
+	}
+
+	// Without custom label: zone comes from topology.kubernetes.io/zone
+	topology, _ := ExtractOSDTopologyFromLabels(nodeLabels, "")
+	assert.Equal(t, "us-south-1", topology["zone"])
+	assert.Equal(t, "us-south", topology["region"])
+
+	// With custom label: zone comes from topology.rook.io/zone
+	topology, affinity := ExtractOSDTopologyFromLabels(nodeLabels, "topology.rook.io/zone")
+	assert.Equal(t, "zone-b", topology["zone"])
+	assert.Equal(t, "us-south", topology["region"])
+	assert.Equal(t, "topology.rook.io/zone=zone-b", affinity)
 }
 
 func TestGetDefaultTopologyLabels(t *testing.T) {

@@ -386,7 +386,8 @@ func getLocation(ctx context.Context, clientset kubernetes.Interface) (string, s
 
 	rootLabel := os.Getenv(oposd.CrushRootVarName)
 
-	loc, topologyAffinity, err := oposd.GetLocationWithNode(ctx, clientset, os.Getenv(k8sutil.NodeNameEnvVar), rootLabel, hostNameLabel)
+	failureDomainLabel := os.Getenv(oposd.FailureDomainLabelVarName)
+	loc, topologyAffinity, err := oposd.GetLocationWithNode(ctx, clientset, os.Getenv(k8sutil.NodeNameEnvVar), rootLabel, hostNameLabel, failureDomainLabel)
 	if err != nil {
 		return "", "", err
 	}
