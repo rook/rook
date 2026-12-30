@@ -31,6 +31,7 @@ import (
 	cephv1 "github.com/rook/rook/pkg/apis/ceph.rook.io/v1"
 	"github.com/rook/rook/pkg/clusterd"
 	cephclient "github.com/rook/rook/pkg/daemon/ceph/client"
+	opmon "github.com/rook/rook/pkg/operator/ceph/cluster/mon"
 	osdconfig "github.com/rook/rook/pkg/operator/ceph/cluster/osd/config"
 	"github.com/rook/rook/pkg/operator/ceph/cluster/osd/topology"
 	"github.com/rook/rook/pkg/operator/ceph/config/keyring"
@@ -834,7 +835,7 @@ func (c *Cluster) getOSDInfo(d *appsv1.Deployment) (OSDInfo, error) {
 	osd.Location, locationFound = getOSDLocationFromArgs(container.Args)
 
 	if !locationFound {
-		location, _, err := getLocationFromPod(c.clusterInfo.Context, c.context.Clientset, d, cephclient.GetCrushRootFromSpec(&c.spec))
+		location, _, err := getLocationFromPod(c.clusterInfo.Context, c.context.Clientset, d, cephclient.GetCrushRootFromSpec(&c.spec), opmon.GetFailureDomainLabel(c.spec))
 		if err != nil {
 			log.NamespacedError(c.clusterInfo.Namespace, logger, "failed to get location. %v", err)
 		} else {
@@ -939,7 +940,7 @@ func getBlockPathFromActivateInitContainer(d *appsv1.Deployment) (string, error)
 	return "", errors.Errorf("failed to find activate init container")
 }
 
-func getLocationFromPod(ctx context.Context, clientset kubernetes.Interface, d *appsv1.Deployment, crushRoot string) (string, string, error) {
+func getLocationFromPod(ctx context.Context, clientset kubernetes.Interface, d *appsv1.Deployment, crushRoot, failureDomainLabel string) (string, string, error) {
 	pods, err := clientset.CoreV1().Pods(d.Namespace).List(ctx, metav1.ListOptions{LabelSelector: fmt.Sprintf("%s=%s", OsdIdLabelKey, d.Labels[OsdIdLabelKey])})
 	if err != nil || len(pods.Items) == 0 {
 		return "", "", err
@@ -956,7 +957,7 @@ func getLocationFromPod(ctx context.Context, clientset kubernetes.Interface, d *
 			hostName = pvcName
 		}
 	}
-	return GetLocationWithNode(ctx, clientset, nodeName, crushRoot, hostName)
+	return GetLocationWithNode(ctx, clientset, nodeName, crushRoot, hostName, failureDomainLabel)
 }
 
 func getTopologyFromNode(ctx context.Context, clientset kubernetes.Interface, d *appsv1.Deployment, osd OSDInfo) (string, error) {
@@ -983,17 +984,21 @@ func getTopologyFromNode(ctx context.Context, clientset kubernetes.Interface, d 
 	if err != nil {
 		return "", errors.Wrap(err, "failed to get the node for topology affinity")
 	}
-	_, topologyAffinity := topology.ExtractOSDTopologyFromLabels(node.Labels)
+	_, topologyAffinity := topology.ExtractOSDTopologyFromLabels(node.Labels, "")
 	log.NamespacedInfo(d.Namespace, logger, "found osd %d topology affinity at %q", osd.ID, topologyAffinity)
 	return topologyAffinity, nil
 }
 
 // GetLocationWithNode gets the topology information about the node. The return values are:
 //
-//	 location: The CRUSH properties for the OSD to apply
-//	 topologyAffinity: The label to be applied to the OSD daemon to guarantee it will start in the same
-//			topology as the OSD prepare job.
-func GetLocationWithNode(ctx context.Context, clientset kubernetes.Interface, nodeName string, crushRoot, crushHostname string) (string, string, error) {
+//	location: The CRUSH properties for the OSD to apply
+//	topologyAffinity: The label to be applied to the OSD daemon to guarantee it will start in the same
+//		topology as the OSD prepare job.
+//
+// The failureDomainLabel parameter, when non-empty, overrides the default
+// topology.kubernetes.io/zone label for the zone CRUSH level. This ensures OSD CRUSH zone names
+// match the mon crush_location in stretch clusters that use a custom failure domain label.
+func GetLocationWithNode(ctx context.Context, clientset kubernetes.Interface, nodeName string, crushRoot, crushHostname, failureDomainLabel string) (string, string, error) {
 	node, err := getNode(ctx, clientset, nodeName)
 	if err != nil {
 		return "", "", errors.Wrap(err, "could not get the node for topology labels")
@@ -1014,7 +1019,7 @@ func GetLocationWithNode(ctx context.Context, clientset kubernetes.Interface, no
 	locArgs := []string{fmt.Sprintf("root=%s", crushRoot), fmt.Sprintf("host=%s", hostName)}
 
 	nodeLabels := node.GetLabels()
-	topologyAffinity := updateLocationWithNodeLabels(&locArgs, nodeLabels)
+	topologyAffinity := updateLocationWithNodeLabels(&locArgs, nodeLabels, failureDomainLabel)
 
 	loc := strings.Join(locArgs, " ")
 	logger.Infof("CRUSH location=%s", loc)
@@ -1068,8 +1073,8 @@ func (c *Cluster) resolveDeviceClass(crDeviceClass, nodeName string) (string, er
 	return "", nil
 }
 
-func updateLocationWithNodeLabels(location *[]string, nodeLabels map[string]string) string {
-	topology, topologyAffinity := topology.ExtractOSDTopologyFromLabels(nodeLabels)
+func updateLocationWithNodeLabels(location *[]string, nodeLabels map[string]string, failureDomainLabel string) string {
+	topology, topologyAffinity := topology.ExtractOSDTopologyFromLabels(nodeLabels, failureDomainLabel)
 
 	keys := make([]string, 0, len(topology))
 	for k := range topology {
