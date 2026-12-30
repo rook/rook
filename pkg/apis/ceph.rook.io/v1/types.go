@@ -1193,6 +1193,16 @@ type PoolSpec struct {
 	// +nullable
 	CrushRoot string `json:"crushRoot,omitempty"`
 
+	// Zone specifies that this pool is local to the given zone in a stretch cluster.
+	// A zone-local pool stores data only within the specified zone, allowing replica sizes
+	// other than 4 (e.g., 1, 2, 3) and erasure coded pools.
+	// The zone name must match one of the non-arbiter zones defined in the stretch cluster spec.
+	// This field is only valid when the cluster is configured as a stretch cluster.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	Zone string `json:"zone,omitempty"`
+
 	// The device class the OSD should set to for use in the pool
 	// +optional
 	// +nullable
