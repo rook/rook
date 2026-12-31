@@ -123,8 +123,15 @@ The `cephObjectStores` array in the values file will define a list of CephObject
 | `ingress.annotations` | Ingress annotations | `{}` |
 | `ingress.host.name` | Ingress hostname | `""` |
 | `ingress.host.path` | Ingress path prefix | `/` |
+| `ingress.hosts` | List of hosts, each with a `name`, `path` and `pathType`. Use instead of `ingress.host` for more than one hostname | `[]` |
 | `ingress.tls` | Ingress tls | `/` |
 | `ingress.ingressClassName` | Ingress tls | `""` |
+| `route.enabled` | Enable an HTTPRoute for the object store | `false` |
+| `route.host.name` | HTTPRoute hostname | `""` |
+| `route.host.path` | HTTPRoute path | `/` |
+| `route.host.pathType` | HTTPRoute path type | `PathPrefix` |
+| `route.hosts` | List of HTTPRoute hosts, each with a `name`, `path` and `pathType`. Use instead of `route.host` for more than one hostname. The path and type must be the same for all hosts | `[]` |
+| `route.parentRefs` | Gateways that the HTTPRoute attaches to | `[]` |
 
 ### **Ceph Object Multisite**
 

@@ -1,0 +1,127 @@
+suite: ceph object store ingress
+templates:
+  - cephobjectstore-ingress.yaml
+tests:
+  - it: renders a single host
+    set:
+      cephObjectStores:
+        - name: my-store
+          spec:
+            gateway:
+              port: 80
+          ingress:
+            enabled: true
+            host:
+              name: s3.example.com
+              path: /s3
+              pathType: Exact
+    asserts:
+      - equal:
+          path: spec.rules
+          value:
+            - host: "s3.example.com"
+              http:
+                paths:
+                  - path: /s3
+                    backend:
+                      service:
+                        name: rook-ceph-rgw-my-store
+                        port:
+                          number: 80
+                    pathType: Exact
+
+  - it: renders multiple hosts
+    set:
+      cephObjectStores:
+        - name: my-store
+          spec:
+            gateway:
+              port: 80
+          ingress:
+            enabled: true
+            hosts:
+              - name: s3.example.com
+              - name: "*.s3.example.com"
+    asserts:
+      - equal:
+          path: spec.rules
+          value:
+            - host: "s3.example.com"
+              http:
+                paths:
+                  - path: /
+                    backend:
+                      service:
+                        name: rook-ceph-rgw-my-store
+                        port:
+                          number: 80
+                    pathType: Prefix
+            - host: "*.s3.example.com"
+              http:
+                paths:
+                  - path: /
+                    backend:
+                      service:
+                        name: rook-ceph-rgw-my-store
+                        port:
+                          number: 80
+                    pathType: Prefix
+
+  - it: fails when both host and hosts are set
+    set:
+      cephObjectStores:
+        - name: my-store
+          spec:
+            gateway:
+              port: 80
+          ingress:
+            enabled: true
+            host:
+              name: s3.example.com
+              path: /s3
+              pathType: Exact
+            hosts:
+              - name: s3.example.com
+              - name: "*.s3.example.com"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'cephObjectStores "my-store": set only one of ingress.host and ingress.hosts'
+
+  - it: allows a different path for each host
+    set:
+      cephObjectStores:
+        - name: my-store
+          spec:
+            gateway:
+              port: 80
+          ingress:
+            enabled: true
+            hosts:
+              - name: s3.example.com
+              - name: "*.s3.example.com"
+                path: /s3
+                pathType: Exact
+    asserts:
+      - equal:
+          path: spec.rules
+          value:
+            - host: "s3.example.com"
+              http:
+                paths:
+                  - path: /
+                    backend:
+                      service:
+                        name: rook-ceph-rgw-my-store
+                        port:
+                          number: 80
+                    pathType: Prefix
+            - host: "*.s3.example.com"
+              http:
+                paths:
+                  - path: /s3
+                    backend:
+                      service:
+                        name: rook-ceph-rgw-my-store
+                        port:
+                          number: 80
+                    pathType: Exact

@@ -1,5 +1,10 @@
 {{- range .Values.cephObjectStores -}}
 {{- if (. | dig "ingress" "enabled" false) }}
+{{- $store := . }}
+{{- if and .ingress.host .ingress.hosts }}
+{{- fail (printf "cephObjectStores %q: set only one of ingress.host and ingress.hosts" .name) }}
+{{- end }}
+{{- $hosts := .ingress.hosts | default (list .ingress.host) }}
 ---
 kind: Ingress
 apiVersion: networking.k8s.io/v1
@@ -12,16 +17,18 @@ metadata:
   {{- end }}
 spec:
   rules:
-    - host: {{ .ingress.host.name | quote }}
+    {{- range $hosts }}
+    - host: {{ .name | quote }}
       http:
         paths:
-          - path: {{ .ingress.host.path | default "/" }}
+          - path: {{ .path | default "/" }}
             backend:
               service:
-                name: rook-ceph-rgw-{{ .name }}
+                name: rook-ceph-rgw-{{ $store.name }}
                 port:
-                  number: {{ .ingress.port | default .spec.gateway.securePort | default .spec.gateway.port }}
-            pathType: {{ .ingress.host.pathType | default "Prefix" }}
+                  number: {{ $store.ingress.port | default $store.spec.gateway.securePort | default $store.spec.gateway.port }}
+            pathType: {{ .pathType | default "Prefix" }}
+    {{- end }}
   {{- with .ingress.ingressClassName }}
   ingressClassName: {{ . }}
   {{- end }}

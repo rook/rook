@@ -1,5 +1,17 @@
 {{- range .Values.cephObjectStores -}}
 {{- if (. | dig "route" "enabled" false) }}
+{{- $store := . }}
+{{- if and .route.host .route.hosts }}
+{{- fail (printf "cephObjectStores %q: set only one of route.host and route.hosts" .name) }}
+{{- end }}
+{{- $hosts := .route.hosts | default (list .route.host) }}
+{{- $path := (first $hosts).path | default "/" }}
+{{- $pathType := (first $hosts).pathType | default "PathPrefix" }}
+{{- range $hosts }}
+{{- if or (ne $path (.path | default "/")) (ne $pathType (.pathType | default "PathPrefix")) }}
+{{- fail (printf "cephObjectStores %q: all route.hosts must have the same path and pathType" $store.name) }}
+{{- end }}
+{{- end }}
 ---
 kind: HTTPRoute
 apiVersion: gateway.networking.k8s.io/v1
@@ -12,7 +24,9 @@ metadata:
   {{- end }}
 spec:
   hostnames:
-    - {{ .route.host.name | quote }}
+    {{- range $hosts }}
+    - {{ .name | quote }}
+    {{- end }}
   parentRefs:
     {{- .route.parentRefs | toYaml | nindent 4 }}
   rules:
@@ -24,7 +38,7 @@ spec:
           weight: 1
       matches:
         - path:
-            type: {{ .route.host.pathType | default "PathPrefix" }}
-            value: {{ .route.host.path | default "/" }}
+            type: {{ $pathType }}
+            value: {{ $path }}
 {{- end }}
 {{- end }}
