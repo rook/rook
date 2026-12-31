@@ -734,6 +734,16 @@ cephObjectStores:
       #   name: objectstore.example.com
       #   path: /
       #   pathType: Prefix
+      # To use more than one hostname, set "hosts" instead of "host".
+      # For bucket hostnames such as my-bucket.objectstore.example.com, also add objectstore.example.com
+      # to "spec.hosting.dnsNames" and the wildcard hostname to "tls".
+      # hosts:
+      #   - name: objectstore.example.com
+      #     path: /
+      #     pathType: Prefix
+      #   - name: "*.objectstore.example.com"
+      #     path: /
+      #     pathType: Prefix
       # tls:
       # - hosts:
       #     - objectstore.example.com
@@ -750,6 +760,17 @@ cephObjectStores:
       #   name: objectstore.example.com
       #   path: /
       #   pathType: PathPrefix
+      # To use more than one hostname, set "hosts" instead of "host".
+      # For bucket hostnames such as my-bucket.objectstore.example.com, also add objectstore.example.com
+      # to "spec.hosting.dnsNames".
+      # All hosts must have the same path and pathType, since an HTTPRoute applies its paths to every hostname.
+      # hosts:
+      #   - name: objectstore.example.com
+      #     path: /
+      #     pathType: PathPrefix
+      #   - name: "*.objectstore.example.com"
+      #     path: /
+      #     pathType: PathPrefix
       # parentRefs:
       #   - name: internal
       #     namespace: kube-system

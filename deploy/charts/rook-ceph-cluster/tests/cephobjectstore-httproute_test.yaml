@@ -1,0 +1,98 @@
+suite: ceph object store route
+templates:
+  - cephobjectstore-httproute.yaml
+tests:
+  - it: renders a single host
+    set:
+      cephObjectStores:
+        - name: my-store
+          spec:
+            gateway:
+              port: 80
+          route:
+            enabled: true
+            parentRefs:
+              - name: internal
+            host:
+              name: s3.example.com
+              path: /s3
+              pathType: Exact
+    asserts:
+      - equal:
+          path: spec.hostnames
+          value:
+            - "s3.example.com"
+      - equal:
+          path: spec.rules[0].matches
+          value:
+            - path:
+                type: Exact
+                value: /s3
+
+  - it: renders multiple hosts
+    set:
+      cephObjectStores:
+        - name: my-store
+          spec:
+            gateway:
+              port: 80
+          route:
+            enabled: true
+            parentRefs:
+              - name: internal
+            hosts:
+              - name: s3.example.com
+              - name: "*.s3.example.com"
+    asserts:
+      - equal:
+          path: spec.hostnames
+          value:
+            - "s3.example.com"
+            - "*.s3.example.com"
+      - equal:
+          path: spec.rules[0].matches
+          value:
+            - path:
+                type: PathPrefix
+                value: /
+
+  - it: fails when both host and hosts are set
+    set:
+      cephObjectStores:
+        - name: my-store
+          spec:
+            gateway:
+              port: 80
+          route:
+            enabled: true
+            parentRefs:
+              - name: internal
+            host:
+              name: s3.example.com
+              path: /s3
+              pathType: Exact
+            hosts:
+              - name: s3.example.com
+              - name: "*.s3.example.com"
+    asserts:
+      - failedTemplate:
+          errorMessage: 'cephObjectStores "my-store": set only one of route.host and route.hosts'
+
+  - it: fails when hosts have different paths
+    set:
+      cephObjectStores:
+        - name: my-store
+          spec:
+            gateway:
+              port: 80
+          route:
+            enabled: true
+            parentRefs:
+              - name: internal
+            hosts:
+              - name: s3.example.com
+              - name: "*.s3.example.com"
+                path: /s3
+    asserts:
+      - failedTemplate:
+          errorMessage: 'cephObjectStores "my-store": all route.hosts must have the same path and pathType'
