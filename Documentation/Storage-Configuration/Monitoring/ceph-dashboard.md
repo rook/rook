@@ -66,9 +66,11 @@ spec:
 * `port` The port that the dashboard is served on may be changed from the
     default using the `port` setting. The corresponding K8s service exposing the
     port will automatically be updated.
-* `ssl` The dashboard may be served without SSL (useful for when you deploy the
-    dashboard behind a proxy already served using SSL) by setting the `ssl` option
-    to be false.
+* `ssl` The dashboard may be served without SSL by setting the `ssl` option to be
+    false. Set `ssl: true` if you use SAML2 single sign-on behind a proxy, and make the
+    proxy connect to the dashboard over HTTPS. Otherwise the login fails with
+    `The response was received at http://... instead of https://...`.
+    See the [Istio example](#istio).
 * `sslCertificateRef` The dashboard may use a certificate from a Kubernetes Secret
     of `type: kubernetes.io/tls` in the same namespace as the CephCluster. The Secret
     must contain `tls.crt` and `tls.key`. If unset, Rook creates a self-signed certificate.
@@ -259,3 +261,48 @@ rook-ceph.example.com      kubernetes.io/tls   2         4m
 ```
 
 You can now browse to `https://rook-ceph.example.com/` to log into the dashboard.
+
+### Istio
+
+If you already have an Istio gateway that serves HTTPS, use a `VirtualService` to route to the
+dashboard. The `DestinationRule` makes Istio connect to the dashboard over HTTPS as well, which
+SAML2 single sign-on needs.
+
+This example expects `ssl: true` and the default port `8443`:
+
+```yaml
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: rook-ceph-mgr-dashboard
+  namespace: rook-ceph
+spec:
+  hosts:
+    - rook-ceph.example.com
+  gateways:
+    - istio-system/my-gateway
+  http:
+    - route:
+        - destination:
+            host: rook-ceph-mgr-dashboard.rook-ceph.svc.cluster.local
+            port:
+              number: 8443
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: rook-ceph-mgr-dashboard
+  namespace: rook-ceph
+spec:
+  host: rook-ceph-mgr-dashboard.rook-ceph.svc.cluster.local
+  trafficPolicy:
+    tls:
+      mode: SIMPLE
+      # The dashboard certificate is self-signed by default
+      insecureSkipVerify: true
+```
+
+Replace `rook-ceph.example.com` and `istio-system/my-gateway` with your own host and gateway.
+
+If `sslCertificateRef` points to a CA-signed certificate, remove `insecureSkipVerify` and set
+`credentialName` to a secret with your CA certificate, in the same namespace as the Istio gateway.
