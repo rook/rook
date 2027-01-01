@@ -28,6 +28,7 @@ import (
 	rookclient "github.com/rook/rook/pkg/client/clientset/versioned/fake"
 	"github.com/rook/rook/pkg/client/clientset/versioned/scheme"
 	"github.com/rook/rook/pkg/clusterd"
+	opcontroller "github.com/rook/rook/pkg/operator/ceph/controller"
 	"github.com/rook/rook/pkg/operator/ceph/csi"
 	"github.com/rook/rook/pkg/operator/k8sutil"
 	testop "github.com/rook/rook/pkg/operator/test"
@@ -342,6 +343,13 @@ func TestFilesystemSubvolumeGroupController(t *testing.T) {
 		err := csi.CreateCsiConfigMap(ctx, namespace, c.Clientset, ownerInfo)
 		assert.NoError(t, err)
 
+		monEndpoints := &v1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Name: opcontroller.EndpointConfigMapName, Namespace: namespace},
+			Data:       map[string]string{opcontroller.EndpointDataKey: "a=10.1.115.104:3300"},
+		}
+		_, err = c.Clientset.CoreV1().ConfigMaps(namespace).Create(ctx, monEndpoints, metav1.CreateOptions{})
+		assert.NoError(t, err)
+
 		res, err := r.Reconcile(ctx, req)
 		assert.NoError(t, err)
 		assert.False(t, res.Requeue)
@@ -353,6 +361,11 @@ func TestFilesystemSubvolumeGroupController(t *testing.T) {
 
 		_, err = c.Clientset.CoreV1().ConfigMaps(namespace).Get(ctx, csi.ConfigName, metav1.GetOptions{})
 		assert.NoError(t, err)
+
+		// the client profile gets the msgr2 mount option since the mon uses the v2 port
+		err = r.client.Get(ctx, types.NamespacedName{Name: buildClusterID(cephFilesystemSubVolumeGroup), Namespace: namespace}, csiOpClientProfile)
+		assert.NoError(t, err)
+		assert.Equal(t, map[string]string{"ms_mode": "prefer-crc"}, csiOpClientProfile.Spec.CephFs.KernelMountOptions)
 	})
 
 	t.Run("success - test with multus ceph cluster", func(t *testing.T) {

@@ -33,6 +33,7 @@ import (
 	cephv1 "github.com/rook/rook/pkg/apis/ceph.rook.io/v1"
 	"github.com/rook/rook/pkg/clusterd"
 	cephclient "github.com/rook/rook/pkg/daemon/ceph/client"
+	"github.com/rook/rook/pkg/daemon/ceph/util"
 	"github.com/rook/rook/pkg/operator/ceph/cluster/osd/topology"
 	"github.com/rook/rook/pkg/operator/ceph/version"
 	"github.com/rook/rook/pkg/operator/k8sutil"
@@ -188,7 +189,9 @@ func CreateOrLoadClusterInfo(clusterdContext *clusterd.Context, context context.
 	clusterInfo.NetworkSpec = cephClusterSpec.Network
 
 	// update clusterInfo with cephClusterSpec.CSI settings
-	clusterInfo.CSIDriverSpec = loadCsiSettings(namespace, cephClusterSpec)
+	// an external cluster requires msgr2 if any mon uses the v2 port
+	requireMsgr2 := cephClusterSpec.RequireMsgr2() || (cephClusterSpec.External.Enable && hasMsgr2Mon(clusterInfo.InternalMonitors))
+	clusterInfo.CSIDriverSpec = loadCsiSettings(namespace, cephClusterSpec, requireMsgr2)
 
 	// If an admin key was provided we don't need to load the other resources
 	// Some people might want to give the admin key
@@ -212,7 +215,18 @@ func CreateOrLoadClusterInfo(clusterdContext *clusterd.Context, context context.
 	return clusterInfo, maxMonID, monMapping, nil
 }
 
-func loadCsiSettings(namespace string, cephClusterSpec *cephv1.ClusterSpec) cephv1.CSIDriverSpec {
+// hasMsgr2Mon returns whether any mon endpoint uses the msgr2 port
+func hasMsgr2Mon(mons map[string]*cephclient.MonInfo) bool {
+	for _, m := range mons {
+		// m.Endpoint=10.1.115.104:3300
+		if util.GetPortFromEndpoint(m.Endpoint) == cephclient.Msgr2port {
+			return true
+		}
+	}
+	return false
+}
+
+func loadCsiSettings(namespace string, cephClusterSpec *cephv1.ClusterSpec, requireMsgr2 bool) cephv1.CSIDriverSpec {
 	settings := cephClusterSpec.CSI
 	if len(settings.ReadAffinity.CrushLocationLabels) == 0 {
 		settings.ReadAffinity.CrushLocationLabels = strings.Split(topology.GetDefaultTopologyLabels(), ",")
@@ -225,7 +239,7 @@ func loadCsiSettings(namespace string, cephClusterSpec *cephv1.ClusterSpec) ceph
 			if cephClusterSpec.NetworkEncryptionEnabled() {
 				log.NamespacedInfo(namespace, logger, "setting default cephfs kernel mount options to 'ms_mode=secure' since encryption is enabled")
 				settings.CephFS.KernelMountOptions = "ms_mode=secure"
-			} else if cephClusterSpec.RequireMsgr2() {
+			} else if requireMsgr2 {
 				log.NamespacedInfo(namespace, logger, "setting default cephfs kernel mount options to 'ms_mode=prefer-crc'")
 				settings.CephFS.KernelMountOptions = "ms_mode=prefer-crc"
 			}
@@ -484,7 +498,8 @@ func ParseMonEndpoints(input string) map[string]*cephclient.MonInfo {
 }
 
 // PopulateExternalClusterInfo waits for the external cluster's connection info to become
-// available, retrying until it is found or the context is canceled.
+// available, retrying until it is found or the context is canceled. If any mon uses the
+// msgr2 port, it also sets RequireMsgr2 on the given cluster spec.
 func PopulateExternalClusterInfo(cephClusterSpec *cephv1.ClusterSpec, context *clusterd.Context, ctx context.Context, namespace string, ownerInfo *k8sutil.OwnerInfo) (*cephclient.ClusterInfo, error) {
 	for {
 		// Checking for the context makes sure we don't loop forever with a canceled context
@@ -500,6 +515,16 @@ func PopulateExternalClusterInfo(cephClusterSpec *cephv1.ClusterSpec, context *c
 		}
 		log.NamespacedInfo(namespace, logger, "found the cluster info to connect to the external cluster. will use %q to check health and monitor status. mons=%+v", clusterInfo.CephCred.Username, clusterInfo.AllMonitors())
 		clusterInfo.OwnerInfo = ownerInfo
+
+		// update the msgr2 flag
+		if hasMsgr2Mon(clusterInfo.InternalMonitors) {
+			if cephClusterSpec.Network.Connections == nil {
+				cephClusterSpec.Network.Connections = &cephv1.ConnectionsSpec{}
+			}
+			cephClusterSpec.Network.Connections.RequireMsgr2 = true
+			log.NamespacedDebug(namespace, logger, "a v2 port was found for a mon endpoint, so msgr2 is required")
+			clusterInfo.NetworkSpec = cephClusterSpec.Network
+		}
 
 		return clusterInfo, nil
 	}
