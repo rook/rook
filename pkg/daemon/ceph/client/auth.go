@@ -99,19 +99,46 @@ func AuthGetCaps(context *clusterd.Context, clusterInfo *ClusterInfo, name strin
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to unmarshal auth get response")
 	}
+	if len(data) == 0 {
+		return nil, errors.New("ceph auth get output is empty")
+	}
+	rawCaps, ok := data[0]["caps"]
+	if !ok {
+		return nil, errors.New("ceph auth get output is missing caps")
+	}
+	capsMap, ok := rawCaps.(map[string]any)
+	if !ok {
+		return nil, errors.New("ceph auth get caps is not an object")
+	}
 	caps = make(map[string]string)
 
-	if data[0]["caps"].(map[string]any)["mon"] != nil {
-		caps["mon"] = data[0]["caps"].(map[string]any)["mon"].(string)
+	if raw, ok := capsMap["mon"]; ok {
+		value, ok := raw.(string)
+		if !ok {
+			return nil, errors.Errorf("ceph auth get cap %q is not a string", "mon")
+		}
+		caps["mon"] = value
 	}
-	if data[0]["caps"].(map[string]any)["mds"] != nil {
-		caps["mds"] = data[0]["caps"].(map[string]any)["mds"].(string)
+	if raw, ok := capsMap["mds"]; ok {
+		value, ok := raw.(string)
+		if !ok {
+			return nil, errors.Errorf("ceph auth get cap %q is not a string", "mds")
+		}
+		caps["mds"] = value
 	}
-	if data[0]["caps"].(map[string]any)["mgr"] != nil {
-		caps["mgr"] = data[0]["caps"].(map[string]any)["mgr"].(string)
+	if raw, ok := capsMap["mgr"]; ok {
+		value, ok := raw.(string)
+		if !ok {
+			return nil, errors.Errorf("ceph auth get cap %q is not a string", "mgr")
+		}
+		caps["mgr"] = value
 	}
-	if data[0]["caps"].(map[string]any)["osd"] != nil {
-		caps["osd"] = data[0]["caps"].(map[string]any)["osd"].(string)
+	if raw, ok := capsMap["osd"]; ok {
+		value, ok := raw.(string)
+		if !ok {
+			return nil, errors.Errorf("ceph auth get cap %q is not a string", "osd")
+		}
+		caps["osd"] = value
 	}
 
 	return caps, err
