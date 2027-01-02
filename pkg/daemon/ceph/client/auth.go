@@ -99,19 +99,27 @@ func AuthGetCaps(context *clusterd.Context, clusterInfo *ClusterInfo, name strin
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to unmarshal auth get response")
 	}
+	if len(data) == 0 {
+		return nil, errors.New("ceph auth get output is empty")
+	}
+	rawCaps, ok := data[0]["caps"]
+	if !ok {
+		return nil, errors.New("ceph auth get output is missing caps")
+	}
+	capsMap, ok := rawCaps.(map[string]any)
+	if !ok {
+		return nil, errors.New("ceph auth get caps is not an object")
+	}
 	caps = make(map[string]string)
 
-	if data[0]["caps"].(map[string]any)["mon"] != nil {
-		caps["mon"] = data[0]["caps"].(map[string]any)["mon"].(string)
-	}
-	if data[0]["caps"].(map[string]any)["mds"] != nil {
-		caps["mds"] = data[0]["caps"].(map[string]any)["mds"].(string)
-	}
-	if data[0]["caps"].(map[string]any)["mgr"] != nil {
-		caps["mgr"] = data[0]["caps"].(map[string]any)["mgr"].(string)
-	}
-	if data[0]["caps"].(map[string]any)["osd"] != nil {
-		caps["osd"] = data[0]["caps"].(map[string]any)["osd"].(string)
+	for _, capType := range []string{"mon", "mds", "mgr", "osd"} {
+		if raw, ok := capsMap[capType]; ok {
+			value, ok := raw.(string)
+			if !ok {
+				return nil, errors.Errorf("unexpected type %T for %s cap of %q", raw, capType, name)
+			}
+			caps[capType] = value
+		}
 	}
 
 	return caps, err
@@ -172,7 +180,11 @@ func AuthRotate(context *clusterd.Context, clusterInfo *ClusterInfo, name, keyTy
 		logger.Infof("auth rotate %s returned more than 1 result; continuing using the first result", name)
 	}
 
-	return data[0]["key"].(string), nil
+	key, ok := data[0]["key"].(string)
+	if !ok {
+		return "", errors.Errorf("unexpected type %T for key in auth response", data[0]["key"])
+	}
+	return key, nil
 }
 
 // AuthDelete will delete the given user.
@@ -191,7 +203,11 @@ func parseAuthKey(buf []byte) (string, error) {
 	if err := json.Unmarshal(buf, &resp); err != nil {
 		return "", errors.Wrap(err, "failed to unmarshal get/create key response")
 	}
-	return resp["key"].(string), nil
+	key, ok := resp["key"].(string)
+	if !ok {
+		return "", errors.Errorf("unexpected type %T for key in auth response", resp["key"])
+	}
+	return key, nil
 }
 
 // AuthList will list all the ceph users.

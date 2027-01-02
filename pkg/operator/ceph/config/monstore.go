@@ -152,11 +152,21 @@ func (m *MonStore) GetDaemon(who string) ([]Option, error) {
 	}
 	daemonOptions := []Option{}
 	for k := range result {
-		v := result[k].(map[string]any)
-		optionWho := v["section"].(string)
+		v, ok := result[k].(map[string]any)
+		if !ok {
+			return []Option{}, errors.Errorf("config option %q is not an object", k)
+		}
+		optionWho, ok := v["section"].(string)
+		if !ok {
+			return []Option{}, errors.Errorf("config option %q section is not a string", k)
+		}
 		// Only get specialized options (don't take global one)
 		if optionWho == who {
-			daemonOptions = append(daemonOptions, Option{optionWho, k, v["value"].(string)})
+			value, ok := v["value"].(string)
+			if !ok {
+				return []Option{}, errors.Errorf("config option %q value is not a string", k)
+			}
+			daemonOptions = append(daemonOptions, Option{optionWho, k, value})
 		}
 	}
 	return daemonOptions, nil

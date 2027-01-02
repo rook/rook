@@ -25,6 +25,37 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestAuthGetCaps(t *testing.T) {
+	tests := []struct {
+		name    string
+		output  string
+		want    map[string]string
+		wantErr bool
+	}{
+		{name: "valid", output: `[{"caps":{"mon":"allow *","mds":"allow","mgr":"allow","osd":"allow *"}}]`, want: map[string]string{"mon": "allow *", "mds": "allow", "mgr": "allow", "osd": "allow *"}},
+		{name: "absent cap", output: `[{"caps":{"mon":"allow *"}}]`, want: map[string]string{"mon": "allow *"}},
+		{name: "empty", output: `[]`, wantErr: true},
+		{name: "missing caps", output: `[{}]`, wantErr: true},
+		{name: "non-string cap", output: `[{ "caps": { "mon": 123 } }]`, wantErr: true},
+		{name: "caps not object", output: `[{ "caps": 123 }]`, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			executor := &exectest.MockExecutor{}
+			executor.MockExecuteCommandWithOutput = func(command string, args ...string) (string, error) {
+				return tt.output, nil
+			}
+			caps, err := AuthGetCaps(&clusterd.Context{Executor: executor}, AdminTestClusterInfo("mycluster"), "client.admin")
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, caps)
+		})
+	}
+}
+
 func TestAuthDumpKeys(t *testing.T) {
 	executor := &exectest.MockExecutor{}
 	context := &clusterd.Context{Executor: executor}
