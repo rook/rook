@@ -112,33 +112,14 @@ func AuthGetCaps(context *clusterd.Context, clusterInfo *ClusterInfo, name strin
 	}
 	caps = make(map[string]string)
 
-	if raw, ok := capsMap["mon"]; ok {
-		value, ok := raw.(string)
-		if !ok {
-			return nil, errors.Errorf("ceph auth get cap %q is not a string", "mon")
+	for _, name := range []string{"mon", "mds", "mgr", "osd"} {
+		if raw, ok := capsMap[name]; ok {
+			value, ok := raw.(string)
+			if !ok {
+				return nil, errors.Errorf("unexpected type %T for %s cap", raw, name)
+			}
+			caps[name] = value
 		}
-		caps["mon"] = value
-	}
-	if raw, ok := capsMap["mds"]; ok {
-		value, ok := raw.(string)
-		if !ok {
-			return nil, errors.Errorf("ceph auth get cap %q is not a string", "mds")
-		}
-		caps["mds"] = value
-	}
-	if raw, ok := capsMap["mgr"]; ok {
-		value, ok := raw.(string)
-		if !ok {
-			return nil, errors.Errorf("ceph auth get cap %q is not a string", "mgr")
-		}
-		caps["mgr"] = value
-	}
-	if raw, ok := capsMap["osd"]; ok {
-		value, ok := raw.(string)
-		if !ok {
-			return nil, errors.Errorf("ceph auth get cap %q is not a string", "osd")
-		}
-		caps["osd"] = value
 	}
 
 	return caps, err
