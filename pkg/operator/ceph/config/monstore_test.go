@@ -191,6 +191,17 @@ func TestMonStore_GetDaemon(t *testing.T) {
 	assert.Contains(t, execedCmd, " config get mon.* ")
 }
 
+func TestMonStore_GetDaemonNonStringValue(t *testing.T) {
+	executor := &exectest.MockExecutor{}
+	executor.MockExecuteCommandWithTimeout = func(timeout time.Duration, command string, args ...string) (string, error) {
+		return `{"debug":{"value":123,"section":"global","mask":{},"can_update_at_runtime":true}}`, nil
+	}
+	ctx := &clusterd.Context{Executor: executor}
+	monStore := GetMonStore(ctx, client.AdminTestClusterInfo("mycluster"))
+	_, err := monStore.GetDaemon("global")
+	require.Error(t, err)
+}
+
 func TestMonStore_DeleteDaemon(t *testing.T) {
 	executor := &exectest.MockExecutor{}
 	clientset := testop.New(t, 1)
