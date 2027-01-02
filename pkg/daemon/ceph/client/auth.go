@@ -112,13 +112,13 @@ func AuthGetCaps(context *clusterd.Context, clusterInfo *ClusterInfo, name strin
 	}
 	caps = make(map[string]string)
 
-	for _, name := range []string{"mon", "mds", "mgr", "osd"} {
-		if raw, ok := capsMap[name]; ok {
+	for _, capType := range []string{"mon", "mds", "mgr", "osd"} {
+		if raw, ok := capsMap[capType]; ok {
 			value, ok := raw.(string)
 			if !ok {
-				return nil, errors.Errorf("unexpected type %T for %s cap", raw, name)
+				return nil, errors.Errorf("unexpected type %T for %s cap of %q", raw, capType, name)
 			}
-			caps[name] = value
+			caps[capType] = value
 		}
 	}
 
