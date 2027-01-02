@@ -180,7 +180,11 @@ func AuthRotate(context *clusterd.Context, clusterInfo *ClusterInfo, name, keyTy
 		logger.Infof("auth rotate %s returned more than 1 result; continuing using the first result", name)
 	}
 
-	return data[0]["key"].(string), nil
+	key, ok := data[0]["key"].(string)
+	if !ok {
+		return "", errors.Errorf("unexpected type %T for key in auth response", data[0]["key"])
+	}
+	return key, nil
 }
 
 // AuthDelete will delete the given user.
@@ -199,7 +203,11 @@ func parseAuthKey(buf []byte) (string, error) {
 	if err := json.Unmarshal(buf, &resp); err != nil {
 		return "", errors.Wrap(err, "failed to unmarshal get/create key response")
 	}
-	return resp["key"].(string), nil
+	key, ok := resp["key"].(string)
+	if !ok {
+		return "", errors.Errorf("unexpected type %T for key in auth response", resp["key"])
+	}
+	return key, nil
 }
 
 // AuthList will list all the ceph users.
