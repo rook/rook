@@ -27,9 +27,9 @@ import (
 
 func TestAuthGetCaps(t *testing.T) {
 	tests := []struct {
-		name string
-		output string
-		want map[string]string
+		name    string
+		output  string
+		want    map[string]string
 		wantErr bool
 	}{
 		{name: "valid", output: `[{"caps":{"mon":"allow *","mds":"allow","mgr":"allow","osd":"allow *"}}]`, want: map[string]string{"mon": "allow *", "mds": "allow", "mgr": "allow", "osd": "allow *"}},
