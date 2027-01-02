@@ -144,16 +144,19 @@ func ForceDeleteAccount(uid types.UID, nsName types.NamespacedName, adminOpsCont
 
 	// if the job completed successfully, the account should be gone, but check to be sure
 	_, err = GetAccount(clusterInfo.Context, adminOpsContext, accountID)
-	if err != nil {
-		if errors.Is(err, admin.ErrNoSuchKey) {
-			log.NamedInfo(nsName, logger, "account %q successfully purged", accountID)
-			// delete the job now that the account is gone
-			if err := k8sutil.DeleteBatchJob(clusterInfo.Context, adminOpsContext.Context.Context.Clientset, job.Namespace, job.Name, true); err != nil {
-				return false, errors.Wrapf(err, "failed to delete purge-data job %q for account %q", job.Name, accountID)
-			}
-			// this function will take exit from here
-			return false, nil
+	if err == nil {
+		// the job completed yet the account is still present, so the purge did not take effect.
+		// keep the job so its logs remain available, and surface an error to requeue the reconcile.
+		return false, errors.Errorf("purge-data job %q for account %q completed but the account still exists", job.Name, accountID)
+	}
+	if errors.Is(err, admin.ErrNoSuchKey) {
+		log.NamedInfo(nsName, logger, "account %q successfully purged", accountID)
+		// delete the job now that the account is gone
+		if err := k8sutil.DeleteBatchJob(clusterInfo.Context, adminOpsContext.Context.Context.Clientset, job.Namespace, job.Name, true); err != nil {
+			return false, errors.Wrapf(err, "failed to delete purge-data job %q for account %q", job.Name, accountID)
 		}
+		// this function will take exit from here
+		return false, nil
 	}
 
 	// do not delete the job if the account still exists, so we can check the job logs for errors

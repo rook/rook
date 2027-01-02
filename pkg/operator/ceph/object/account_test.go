@@ -17,7 +17,11 @@ limitations under the License.
 package object
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,12 +30,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ceph/go-ceph/rgw/admin"
 	cephv1 "github.com/rook/rook/pkg/apis/ceph.rook.io/v1"
 	"github.com/rook/rook/pkg/clusterd"
 	cephclient "github.com/rook/rook/pkg/daemon/ceph/client"
 	"github.com/rook/rook/pkg/operator/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	batch "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -246,6 +252,47 @@ func TestForceDeleteAccount(t *testing.T) {
 		assert.NoError(t, err)
 		assert.True(t, requeue)
 		jobs, err := opsCtx.Context.Context.Clientset.BatchV1().Jobs(purgeTestNamespace).List(t.Context(), metav1.ListOptions{})
+		require.NoError(t, err)
+		assert.Len(t, jobs.Items, 1)
+	})
+
+	t.Run("reports an error when the account still exists after the job completes", func(t *testing.T) {
+		opsCtx := newOpsContext(t)
+		// the admin ops API reports the account is still present (HTTP 200)
+		client, err := admin.New("rook-ceph-rgw-my-store.mycluster.svc", "53S6B9S809NUP19IJ2K3", "1bXPegzsGClvoGAiJdHQD1uOW2sQBLAZM9j9VtXR",
+			&MockClient{MockDo: func(req *http.Request) (*http.Response, error) {
+				if req.Method == http.MethodGet && strings.Contains(req.URL.Path, "/admin/account") {
+					body := fmt.Sprintf(`{"id":%q,"name":"my-account"}`, validAccountID)
+					return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader([]byte(body)))}, nil
+				}
+				return nil, fmt.Errorf("unexpected request: method %q path %q", req.Method, req.URL.Path)
+			}})
+		require.NoError(t, err)
+		opsCtx.AdminOpsClient = client
+
+		// the first reconcile creates the purge job and requeues
+		requeue, err := ForceDeleteAccount("0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0", nsName, opsCtx, validAccountID, spec)
+		require.NoError(t, err)
+		require.True(t, requeue)
+
+		// mark the created job complete so the next reconcile checks whether the account is gone
+		jobsClient := opsCtx.Context.Context.Clientset.BatchV1().Jobs(purgeTestNamespace)
+		jobs, err := jobsClient.List(t.Context(), metav1.ListOptions{})
+		require.NoError(t, err)
+		require.Len(t, jobs.Items, 1)
+		job := jobs.Items[0]
+		job.Status.Conditions = []batch.JobCondition{{Type: batch.JobComplete, Status: corev1.ConditionTrue}}
+		_, err = jobsClient.Update(t.Context(), &job, metav1.UpdateOptions{})
+		require.NoError(t, err)
+
+		// the account is still present, so the purge did not take effect; this must not be
+		// reported as a successful deletion
+		requeue, err = ForceDeleteAccount("0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0", nsName, opsCtx, validAccountID, spec)
+		assert.Error(t, err)
+		assert.False(t, requeue)
+
+		// the job is kept so its logs remain available for debugging
+		jobs, err = jobsClient.List(t.Context(), metav1.ListOptions{})
 		require.NoError(t, err)
 		assert.Len(t, jobs.Items, 1)
 	})
