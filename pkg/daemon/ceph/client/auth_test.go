@@ -36,7 +36,8 @@ func TestAuthGetCaps(t *testing.T) {
 		{name: "absent cap", output: `[{"caps":{"mon":"allow *"}}]`, want: map[string]string{"mon": "allow *"}},
 		{name: "empty", output: `[]`, wantErr: true},
 		{name: "missing caps", output: `[{}]`, wantErr: true},
-		{name: "non-string cap", output: `[{"caps":{"mon":123}}]`, wantErr: true},
+		{name: "non-string cap", output: `[{ "caps": { "mon": 123 } }]`, wantErr: true},
+		{name: "caps not object", output: `[{ "caps": 123 }]`, wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
